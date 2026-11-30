@@ -164,6 +164,14 @@ class MainLibraryStateReducerTest {
     }
 
     @Test
+    fun scanRequestIsRejectedWhileAScanOrScrapeIsRunning() {
+        assertTrue(MainLibraryStateReducer.acceptsScanRequest(MainLibraryUiState(), scrapeRunning = false))
+        assertFalse(MainLibraryStateReducer.acceptsScanRequest(MainLibraryUiState(scanning = true), scrapeRunning = false))
+        assertFalse(MainLibraryStateReducer.acceptsScanRequest(MainLibraryUiState(), scrapeRunning = true))
+        assertFalse(MainLibraryStateReducer.acceptsScanRequest(MainLibraryUiState(scanning = true), scrapeRunning = true))
+    }
+
+    @Test
     fun mergeChangedFieldsKeepsConcurrentCoverWhenOnlyTitleChanged() {
         val before = first.copy(coverUri = "file:///old.jpg", coverSource = "old")
         val scraped = before.copy(coverUri = "file:///new.jpg", coverSource = "vndb")

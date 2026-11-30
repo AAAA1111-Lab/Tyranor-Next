@@ -1170,6 +1170,7 @@
     <string name="patch_error_write_game_dir">Unable to write to the game directory. Add the game folder again and grant write permission</string>
     <string name="game_add_content_description">Add game</string>
     <string name="game_add_dialog_title">Add game</string>
+    <string name="game_add_folder_summary">Choose a folder and scan the library</string>
     <string name="game_add_pc">Add PC game</string>
     <string name="game_add_pc_summary">Choose a game folder and specify the exe</string>
     <string name="game_add_android">Add Android game</string>
@@ -1629,7 +1630,7 @@
     <string name="onboarding_coach_games_folder_title">Start by adding a folder</string>
     <string name="onboarding_coach_games_folder_body">On first use, tap Add folder to add a game directory and automatically scan for supported games.</string>
     <string name="onboarding_coach_games_title">When manual addition is needed</string>
-    <string name="onboarding_coach_games_body">The top plus button adds a PC game with an exe or an installed Android app manually. For supported engine games, use Add folder to scan them into the library.</string>
+    <string name="onboarding_coach_games_body">The top plus dialog can add a folder and scan it, or add a PC game with an exe / an installed Android app manually. For supported engine games, prefer Add folder.</string>
     <string name="onboarding_coach_games_search_title">Find a game</string>
     <string name="onboarding_coach_games_search_body">Use search to filter the games in your library by name.</string>
     <string name="onboarding_coach_games_cover_title">Fill in covers</string>

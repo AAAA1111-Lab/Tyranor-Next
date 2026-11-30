@@ -362,9 +362,15 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
         return true
     }
 
-    /** 扫描放在 viewModelScope/FIFO 队列中，离开游戏页或 Activity 重建时不会由页面 Scope 取消。 */
-    fun scanLibrary() {
-        if (_uiState.value.scanning || CoverScrapeTaskManager.state.value.running) return
+    /**
+     * 扫描放在 viewModelScope/FIFO 队列中，离开游戏页或 Activity 重建时不会由页面 Scope 取消。
+     * 返回请求是否被受理：扫描或封面刮削进行中时拒绝（页面读到的忙碌状态可能滞后于此），
+     * 调用方据此决定是否稍后重试。
+     */
+    fun scanLibrary(): Boolean {
+        if (!MainLibraryStateReducer.acceptsScanRequest(_uiState.value, CoverScrapeTaskManager.state.value.running)) {
+            return false
+        }
         val revision = stateRevision.incrementAndGet()
         _uiState.update { it.copy(scanning = true) }
         enqueuePersistence(revision = revision, finishesScan = true) {
@@ -372,6 +378,7 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
                 EngineScanner.rescanLibrary(appContext)
             }
         }
+        return true
     }
 
     fun acknowledgeScrapeEvent(eventId: Long) {
@@ -556,6 +563,10 @@ internal object MainLibraryStateReducer {
         searchHitUris = state.searchHitUris?.takeIf { sameSearchTitles(state.games, games) },
         confirmedEngineTypes = confirmedEngineTypes,
     )
+
+    /** 全量扫描与封面刮削互斥：任一进行中都不受理新的扫描请求。 */
+    fun acceptsScanRequest(state: MainLibraryUiState, scrapeRunning: Boolean): Boolean =
+        !state.scanning && !scrapeRunning
 
     fun acceptGames(state: MainLibraryUiState, games: List<ScanGame>): MainLibraryUiState {
         // 刮削结果可能在清除记录落库之前拍下快照；游玩时间由后续库快照校准。

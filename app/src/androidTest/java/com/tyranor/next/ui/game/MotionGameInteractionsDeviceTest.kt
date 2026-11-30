@@ -146,7 +146,7 @@ class MotionGameInteractionsDeviceTest {
                         onGameUpdated = {},
                         onGameDeleted = {},
                         onQuickLaunchToggle = { true },
-                        onScanLibrary = {},
+                        onScanLibrary = { true },
                         onScrapeEventShown = {},
                         onSearchQueryChanged = {},
                         onAddManualGame = { true },

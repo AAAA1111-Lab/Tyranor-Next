@@ -252,7 +252,7 @@ fun GameScreen(
     onGameBindingUpdated: (String, ScanGame) -> Unit = { _, updated -> onGameUpdated(updated) },
     onGameDeleted: (ScanGame) -> Unit,
     onQuickLaunchToggle: (ScanGame) -> Boolean,
-    onScanLibrary: () -> Unit,
+    onScanLibrary: () -> Boolean,
     onScrapeEventShown: (Long) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onAddManualGame: (ScanGame) -> Boolean,
@@ -314,6 +314,17 @@ fun GameScreen(
         onScanLibrary()
     }
 
+    // 目录保存与扫描解耦：保存成功后只登记「待补扫」。忙碌中的扫描是基于旧目录集合开始的，
+    // 不能拿它抵账——标记保留到扫描与刮削都空闲时再发起一次新的全量扫描（此时新目录已被
+    // saveRoot 写入），避免「添加了目录却看不到游戏」。只有请求被受理才清除标记：这里的
+    // 忙碌状态可能滞后于 ViewModel，请求被拒（恰好有扫描/刮削开始）时标记保留，状态变化后重试。
+    var scanAfterRootAddPending by remember { mutableStateOf(false) }
+    LaunchedEffect(scanAfterRootAddPending, libraryState.scanning, scrapeTaskState.running) {
+        if (scanAfterRootAddPending && !libraryState.scanning && !scrapeTaskState.running) {
+            if (onScanLibrary()) scanAfterRootAddPending = false
+        }
+    }
+
     val dirPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let { u ->
             scope.launch {
@@ -325,10 +336,10 @@ fun GameScreen(
                                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                         )
                     }
-                    // 保存根目录后立即全量扫描
+                    // 保存根目录后立即全量扫描（忙时由上面的待补扫登记兜底）
                     GameLibraryFacade.saveRoot(context, u)
                 }
-                scanLibrary()
+                scanAfterRootAddPending = true
             }
         }
     }
@@ -744,6 +755,8 @@ private fun GameLibraryContent(
     when (addGameStep) {
         AddGameStep.CHOICE -> AddGameDialog(
             onDismiss = { addGameStep = null },
+            // 扫描添加直接走目录选择（SAF），无需二级弹窗：先关本弹窗再启动选择器
+            onAddFolder = { addGameStep = null; dirPickerLaunch() },
             onAddPc = { addGameStep = AddGameStep.PC },
             onAddAndroid = { addGameStep = AddGameStep.ANDROID },
         )

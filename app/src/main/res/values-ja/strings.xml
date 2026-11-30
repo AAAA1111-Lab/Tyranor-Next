@@ -1170,6 +1170,7 @@
     <string name="patch_error_write_game_dir">ゲームフォルダへ書き込めません。ゲームフォルダを追加し直して書き込み権限を付与してください</string>
     <string name="game_add_content_description">ゲームを追加</string>
     <string name="game_add_dialog_title">ゲームを追加</string>
+    <string name="game_add_folder_summary">フォルダーを選択して自動スキャン</string>
     <string name="game_add_pc">PC ゲームを追加</string>
     <string name="game_add_pc_summary">ゲームフォルダーと exe を指定</string>
     <string name="game_add_android">Android ゲームを追加</string>
@@ -1629,7 +1630,7 @@
     <string name="onboarding_coach_games_folder_title">まずフォルダーを追加</string>
     <string name="onboarding_coach_games_folder_body">初めて使うときは「フォルダーを追加」でゲームフォルダーを追加すると、対応ゲームを自動スキャンします。</string>
     <string name="onboarding_coach_games_title">手動追加が必要なとき</string>
-    <string name="onboarding_coach_games_body">上部のプラスは、exe を指定する PC ゲームやインストール済み Android アプリの手動追加用です。対応エンジンのゲームは「フォルダーを追加」からスキャンして登録してください。</string>
+    <string name="onboarding_coach_games_body">上部のプラスではフォルダーを追加してスキャンでき、exe を指定した PC ゲームやインストール済み Android アプリの手動追加も行えます。対応エンジンのゲームは「フォルダーを追加」でのスキャンを推奨します。</string>
     <string name="onboarding_coach_games_search_title">ゲームを探す</string>
     <string name="onboarding_coach_games_search_body">検索欄でライブラリ内のゲームを名前から絞り込めます。</string>
     <string name="onboarding_coach_games_cover_title">カバーを補完</string>

@@ -19,12 +19,14 @@ import com.tyranor.next.ui.common.motion.skipEntranceOnDrag
 import com.tyranor.next.ui.common.motion.staggeredEntrance
 
 /**
- * 「添加游戏」分支弹窗（游戏页顶栏入口）：选择添加 PC 游戏（SAF 目录 + exe）或
- * 安卓游戏（已安装应用列表）。选择后关闭本弹窗，由调用方挂载对应二级弹窗。
+ * 「添加游戏」分支弹窗（游戏页顶栏入口）：选择扫描添加（SAF 目录，自动识别受支持引擎）、
+ * 添加 PC 游戏（SAF 目录 + exe，不受支持的类型走 Wine）或安卓游戏（已安装应用列表）。
+ * 选择后关闭本弹窗，由调用方挂载对应二级弹窗或直接进入目录选择。
  */
 @Composable
 internal fun AddGameDialog(
     onDismiss: () -> Unit,
+    onAddFolder: () -> Unit,
     onAddPc: () -> Unit,
     onAddAndroid: () -> Unit,
 ) {
@@ -39,7 +41,7 @@ internal fun AddGameDialog(
             )
         },
         text = {
-            // 两个分支入口依次弹入
+            // 分支入口依次弹入；扫描添加为推荐路径，置于首位
             ProvideEntrance {
             Column(
                 modifier = Modifier.fillMaxWidth().skipEntranceOnDrag(),
@@ -47,6 +49,15 @@ internal fun AddGameDialog(
             ) {
                 AppNavItem(
                     modifier = Modifier.staggeredEntrance(0),
+                    title = stringResource(R.string.game_add_folder),
+                    summary = stringResource(R.string.game_add_folder_summary),
+                    leadingIcon = R.drawable.ic_sheet_folder,
+                    containerColor = DialogItemSurface,
+                    indication = null,
+                    onClick = { exitHandle.closeThen(onAddFolder) },
+                )
+                AppNavItem(
+                    modifier = Modifier.staggeredEntrance(1),
                     title = stringResource(R.string.game_add_pc),
                     summary = stringResource(R.string.game_add_pc_summary),
                     leadingIcon = R.drawable.ic_sheet_pc,
@@ -55,7 +66,7 @@ internal fun AddGameDialog(
                     onClick = { exitHandle.closeThen(onAddPc) },
                 )
                 AppNavItem(
-                    modifier = Modifier.staggeredEntrance(1),
+                    modifier = Modifier.staggeredEntrance(2),
                     title = stringResource(R.string.game_add_android),
                     summary = stringResource(R.string.game_add_android_summary),
                     leadingIcon = R.drawable.ic_sheet_phone,
