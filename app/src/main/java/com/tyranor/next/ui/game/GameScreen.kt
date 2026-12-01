@@ -318,7 +318,9 @@ fun GameScreen(
     // 不能拿它抵账——标记保留到扫描与刮削都空闲时再发起一次新的全量扫描（此时新目录已被
     // saveRoot 写入），避免「添加了目录却看不到游戏」。只有请求被受理才清除标记：这里的
     // 忙碌状态可能滞后于 ViewModel，请求被拒（恰好有扫描/刮削开始）时标记保留，状态变化后重试。
-    var scanAfterRootAddPending by remember { mutableStateOf(false) }
+    // 用 rememberSaveable：页面重建（配置变更/Recents 恢复）后标记仍在，避免保存了目录却
+    // 丢掉待补扫请求。
+    var scanAfterRootAddPending by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(scanAfterRootAddPending, libraryState.scanning, scrapeTaskState.running) {
         if (scanAfterRootAddPending && !libraryState.scanning && !scrapeTaskState.running) {
             if (onScanLibrary()) scanAfterRootAddPending = false
