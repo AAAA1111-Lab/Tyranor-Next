@@ -331,7 +331,7 @@ MAGES. 引擎（经开源重新实现项目 impacto）由外置 Impacto 宿主 A
 - **Effekseer 关闭时的形态是「静默桩」，不是把全局抹掉**：MZ 的 `main.js` 在 `initEffekseerRuntime()` 里无判空地调 `effekseer.initRuntime(wasmUrl, onLoad, onError)`，`onLoad` 是 `SceneManager.run(Scene_Boot)` 的唯一入口。若把 `window.effekseer` 置成 `undefined`，该行抛 TypeError、启动链断在场景之前（页面只是黑着，只有启动超时把黑屏揭开）。因此关闭时保留一个带 `initRuntime` 的对象、按成功路径回调 `onLoad`，但 `createContext` 返回空值——`Graphics` 对空 context 是容忍的（`Sprite_Animation` 直接不播），且真的不实例化 WASM。
 - **NW.js 垫片需覆盖 MZ 各版本 `main.js` 实际调用的接口面**：MZ 1.2.0 起 `Main.run()` 会调 `nw.Window.get().on("close", …)`（`hookNwjsClose`），窗口对象因此必须提供 `on` / `once` / `addListener` / `removeListener` / `removeAllListeners` / `emit`；缺 `on` 会让 `run()` 在第一句就抛，`loadMainScripts()` 一个脚本都不加载（`rmmz_core.js` 连请求都不发出）。`nw.App.argv` / `nw.App.quit()` / `chrome.runtime.reload()` 一类调用被 `Utils.isNwjs()` 门控，宿主把它钉为 `false` 后不可达。
 - MV/MZ 存档互通默认关闭，支持全局/单游戏设置；开启后启动前与回前台进行双向同步，并等待引擎会话结束。按槽位比较时间与哈希；删除副本隔离到 `deleted/`，同步清单损坏时中止文件修改。
-- Ethornell 的 App 存档管理已开放，生效目录为 `<游戏根>/savedata`，提供备份/恢复/删除；运行时的 `UserData/**`、`BGI.gdb` 和 `BGI####.cad` 相对路径位于该目录中，不自动导入资源根原有的 `UserData`，不承诺 PC 存档格式互通。旧私有数据在启动或存档操作前一次性迁入，不覆盖目标同名文件，完成后删档不会再次恢复旧数据；旧源保留以防迁移冲突。游戏目录不可用或不可写时失败，不回退私有目录；移除游戏库条目不删除游戏目录内的存档。
+- Ethornell 的 App 存档管理已开放，生效目录为 `<游戏根>/savedata`，提供备份/恢复/删除；运行时的 `UserData/**`、`BGI.gdb`、`BGI####.cad`、顶层 `BGIError.txt` 和 `bgi-resource/savedata/**` 相对路径位于该目录中，不自动导入资源根原有的 `UserData`，不承诺 PC 存档格式互通。旧私有数据在启动或存档操作前一次性迁入，不覆盖目标同名文件，完成后删档不会再次恢复旧数据；旧源保留以防迁移冲突。游戏目录不可用或不可写时失败，不回退私有目录；移除游戏库条目不删除游戏目录内的存档。
 - Ethornell 游戏目录内 user-root 的 ZIP 导入/导出另受 native 原子写上限约束：单个文件不得超过 **64 MiB**；超限返回类型化 `SAVE_FILE_TOO_LARGE`，导入不替换旧存档，导出不先截断目标。ZIP 总量 **1 GiB** 预算不等于该 native 单次写上限。
 
 ### 存档同步（WebDAV）
@@ -408,7 +408,13 @@ App 存档管理与 native 共用 `<游戏根>/savedata` user-root。宿主和 n
 
 上游运行库提供较新 BGI 脚本、文字排版与 MP4 播放支持。Amachoco ABI 的 Graph91:00 由上游处理，取一个整数参数设置强制呈现标志。系统请求降低音量时，宿主按音频焦点暂停会话。上游内核支持虚拟根及用户存档读取映射，受限模式的用户存档缺失时不回退到原始资源文件，命名归档使用其原有读取路径。游戏槽位格式和读档行为仍需按具体作品验证。
 
+Ethornell 宿主菜单的「游戏菜单」（右键）与「回看」（向上滚轮）是显式单次动作：若关闭菜单时宿主尚未 resumed、窗口没有焦点或当前 Surface 无效／未挂接，动作等待三个条件同时满足后执行一次，宿主销毁时取消待执行动作。注入前按 `EthornellSession` FIFO 仅清除 `PAUSE_FOCUS`，保留 `ACTIVITY` / `AUDIO` / `DIALOG` 暂停位；坐标使用当前有效 Surface 的中心，不复用旧触点或黑边位置。普通游戏输入在暂停时仍丢弃，恢复后不重放。
+
+触控保留单指左键与物理鼠标独立路径，新增双指轻点右键和双指竖直滑动滚轮；后者与 Framebuffer 共用 `MultiTouchWheelTracker` 的 48px 步进、方向和状态判据。第二指按下会取消待发或撤销已按下的首指左键，实际滚动后抬手不再补发右键。CANCEL、越界及宿主生命周期清理不得留下卡键。上述行为的 JVM 回归或合成设备事件测试只验证宿主状态与事件编排，不证明商业游戏兼容性。
+
 游戏目录 `savedata/` user-root、文件白名单与回退行为仍按 native FilePolicy 约束。通过别名查找的用户槽位若在 `savedata` 中缺失，不会回退读取资源中的同名槽位；普通资源及命名归档继续走原路径。验收范围包括槽位保存、界面识别、立即读回与退出后重开读回；宿主文件打开钩子不是此修复的一部分。
+
+存档或 `BGI.gdb` 中的字体编号可能来自 Windows 字体枚举而超出宿主内置字体表。游戏脚本文本绘制路径对未登记的非负字体编号不再中止，继续以宿主字体渲染；该编号不匹配命名字体变换，按默认度量处理。负值、测量（91:9B/92:99）与注册路径不适用此容忍，仍按未登记返回原错误。字体 intern 与命名注册保持严格语义。`B0:CF` 仍清空字体文件资源缓存，但不重置已登记的字体 id 表。原生子窗口文本（B0:1A）与输入框（B0:20）的字体校验仍严格。加载存档后继续绘制依赖此行为，宿主不修改存档内的字体编号。
 
 ## 11. 回归验收清单
 
