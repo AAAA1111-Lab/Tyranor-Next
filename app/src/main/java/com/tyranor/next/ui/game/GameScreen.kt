@@ -208,6 +208,7 @@ import com.tyranor.next.ui.cover.coverErrorMessage
 import com.tyranor.next.ui.cover.coverSourceTitle
 import com.tyranor.next.ui.main.MainLibraryUiState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
@@ -315,15 +316,20 @@ fun GameScreen(
     }
 
     // 目录保存与扫描解耦：保存成功后只登记「待补扫」。忙碌中的扫描是基于旧目录集合开始的，
-    // 不能拿它抵账——标记保留到扫描与刮削都空闲时再发起一次新的全量扫描（此时新目录已被
-    // saveRoot 写入），避免「添加了目录却看不到游戏」。只有请求被受理才清除标记：这里的
-    // 忙碌状态可能滞后于 ViewModel，请求被拒（恰好有扫描/刮削开始）时标记保留，状态变化后重试。
+    // 不能拿它抵账——标记保留到请求被受理时再发起一次新的全量扫描（此时新目录已被 saveRoot
+    // 写入），避免「添加了目录却看不到游戏」。请求可能因扫描/刮削刚开始被拒，而组合观察到的
+    // 忙碌状态可能滞后甚至错过；因此在 pending 期间轮询重试（onScanLibrary 内部按实时状态
+    // 判断），不依赖 Compose 是否观察到中间忙碌状态。
     // 用 rememberSaveable：页面重建（配置变更/Recents 恢复）后标记仍在，避免保存了目录却
     // 丢掉待补扫请求。
     var scanAfterRootAddPending by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(scanAfterRootAddPending, libraryState.scanning, scrapeTaskState.running) {
-        if (scanAfterRootAddPending && !libraryState.scanning && !scrapeTaskState.running) {
-            if (onScanLibrary()) scanAfterRootAddPending = false
+    LaunchedEffect(scanAfterRootAddPending) {
+        while (scanAfterRootAddPending) {
+            if (onScanLibrary()) {
+                scanAfterRootAddPending = false
+            } else {
+                delay(SCAN_RETRY_MS)
+            }
         }
     }
 
@@ -426,6 +432,9 @@ fun GameScreen(
 }
 
 private const val TAG = "GameScreen"
+
+/** 待补扫请求被拒后的重试间隔（扫描/刮削状态由 ViewModel 按实时值判定）。 */
+private const val SCAN_RETRY_MS = 500L
 
 /**
  * Renders the library's loading, empty, and populated states and its search and add-game controls.
