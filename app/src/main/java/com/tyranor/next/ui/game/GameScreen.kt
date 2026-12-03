@@ -318,31 +318,33 @@ fun GameScreen(
         onScanLibrary()
     }
 
-    // 目录保存与扫描解耦：保存成功后只登记「待补扫」的根 URI。忙碌中的扫描是基于旧目录集合
-    // 开始的，不能拿它抵账——标记保留到请求被受理时再发起一次新的全量扫描（此时新目录已被
+    // 目录保存与扫描解耦：保存成功后只登记「待补扫」的根 URI 集合。忙碌中的扫描是基于旧目录
+    // 集合开始的，不能拿它抵账——标记保留到请求被受理时再发起一次新的全量扫描（此时新目录已被
     // saveRoot 写入），避免「添加了目录却看不到游戏」。请求可能因扫描/刮削刚开始被拒，而组合
     // 观察到的忙碌状态可能滞后甚至错过；因此在 pending 期间轮询重试（onScanLibrary 内部按实时
-    // 状态判断），不依赖 Compose 是否观察到中间忙碌状态。记录 URI 是为了在用户于请求被受理前
-    // 移除该目录时放弃补扫，避免无意义地重建其他根。
+    // 状态判断），不依赖 Compose 是否观察到中间忙碌状态。记录 URI 集合是为了：用户于请求被受理
+    // 前移除某个目录时只丢弃该目录，仍在配置中的其他待扫目录继续重试。
     // 用 rememberSaveable：页面重建（配置变更/Recents 恢复）后标记仍在，避免保存了目录却
     // 丢掉待补扫请求。
-    var scanAfterRootAddUri by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(scanAfterRootAddUri) {
-        val pendingUri = scanAfterRootAddUri ?: return@LaunchedEffect
-        while (scanAfterRootAddUri == pendingUri) {
-            // 目录在请求被受理前已被移除：放弃补扫。
-            val stillConfigured = withContext(Dispatchers.IO) {
-                GameLibraryFacade.loadRoots(context).contains(pendingUri)
+    var scanAfterRootAddUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    LaunchedEffect(scanAfterRootAddUris) {
+        while (true) {
+            val pending = scanAfterRootAddUris
+            if (pending.isEmpty()) break
+            // 只保留仍在配置中的待扫目录；全部被移除时放弃补扫。
+            val configured = withContext(Dispatchers.IO) {
+                GameLibraryFacade.loadRoots(context)
             }
-            if (!stillConfigured) {
-                scanAfterRootAddUri = null
+            val stillPending = pending.filter { it in configured }
+            if (stillPending.size != pending.size) {
+                scanAfterRootAddUris = ArrayList(stillPending)
+            }
+            if (stillPending.isEmpty()) break
+            if (onScanLibrary()) {
+                scanAfterRootAddUris = arrayListOf()
                 break
             }
-            if (onScanLibrary()) {
-                scanAfterRootAddUri = null
-            } else {
-                delay(SCAN_RETRY_MS)
-            }
+            delay(SCAN_RETRY_MS)
         }
     }
 
@@ -360,7 +362,9 @@ fun GameScreen(
                     // 保存根目录后立即全量扫描（忙时由上面的待补扫登记兜底）
                     GameLibraryFacade.saveRoot(context, u)
                 }
-                scanAfterRootAddUri = u.toString()
+                val uris = ArrayList(scanAfterRootAddUris)
+                if (u.toString() !in uris) uris.add(u.toString())
+                scanAfterRootAddUris = uris
             }
         }
     }
