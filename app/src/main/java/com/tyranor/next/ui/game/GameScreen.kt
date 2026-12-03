@@ -337,11 +337,15 @@ fun GameScreen(
             }
             val stillPending = pending.filter { it in configured }
             if (stillPending.size != pending.size) {
-                scanAfterRootAddUris = ArrayList(stillPending)
+                // 只移除本次快照中已不在配置里的 URI，并用当前集合写回：
+                // 避免覆盖 loadRoots 挂起期间新登记的目录。
+                val removed = pending.toSet() - stillPending.toSet()
+                scanAfterRootAddUris = ArrayList(scanAfterRootAddUris.filter { it !in removed })
             }
             if (stillPending.isEmpty()) break
             if (onScanLibrary()) {
-                scanAfterRootAddUris = arrayListOf()
+                // 扫描已按当前配置受理：只清除本次快照中的 URI，保留快照之后新增的目录。
+                scanAfterRootAddUris = ArrayList(scanAfterRootAddUris.filter { it !in pending })
                 break
             }
             delay(SCAN_RETRY_MS)
