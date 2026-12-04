@@ -20,7 +20,7 @@ import com.tyranor.next.ui.common.motion.staggeredEntrance
 
 /**
  * 「添加游戏」分支弹窗（游戏页顶栏入口）：选择扫描添加（SAF 目录，自动识别受支持引擎）、
- * 添加 PC 游戏（SAF 目录 + exe，不受支持的类型走 Wine）或安卓游戏（已安装应用列表）。
+ * 添加 PC 游戏（SAF 目录 + exe，经外置 Winlator 启动）或安卓游戏（已安装应用列表）。
  * 选择后关闭本弹窗，由调用方挂载对应二级弹窗或直接进入目录选择。
  */
 @Composable

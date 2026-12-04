@@ -210,7 +210,6 @@ import com.tyranor.next.ui.cover.coverErrorMessage
 import com.tyranor.next.ui.cover.coverSourceTitle
 import com.tyranor.next.ui.main.MainLibraryUiState
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
@@ -256,7 +255,7 @@ fun GameScreen(
     onGameBindingUpdated: (String, ScanGame) -> Unit = { _, updated -> onGameUpdated(updated) },
     onGameDeleted: (ScanGame) -> Unit,
     onQuickLaunchToggle: (ScanGame) -> Boolean,
-    onScanLibrary: () -> Boolean,
+    onScanLibrary: () -> Unit,
     onScrapeEventShown: (Long) -> Unit,
     onSearchQueryChanged: (String) -> Unit,
     onAddManualGame: (ScanGame) -> Boolean,
@@ -313,43 +312,9 @@ fun GameScreen(
     }
 
     // 扫描游戏库：每次按扫描目录全量重建，删除/改名/移动后的旧缓存条目会被清理。
+    // 忙碌时由 ViewModel 登记待补扫并在扫描/刮削结束后自动补发，页面不再自行轮询。
     fun scanLibrary() {
-        if (libraryState.scanning || scrapeTaskState.running) return
         onScanLibrary()
-    }
-
-    // 目录保存与扫描解耦：保存成功后只登记「待补扫」的根 URI 集合。忙碌中的扫描是基于旧目录
-    // 集合开始的，不能拿它抵账——标记保留到请求被受理时再发起一次新的全量扫描（此时新目录已被
-    // saveRoot 写入），避免「添加了目录却看不到游戏」。请求可能因扫描/刮削刚开始被拒，而组合
-    // 观察到的忙碌状态可能滞后甚至错过；因此在 pending 期间轮询重试（onScanLibrary 内部按实时
-    // 状态判断），不依赖 Compose 是否观察到中间忙碌状态。记录 URI 集合是为了：用户于请求被受理
-    // 前移除某个目录时只丢弃该目录，仍在配置中的其他待扫目录继续重试。
-    // 用 rememberSaveable：页面重建（配置变更/Recents 恢复）后标记仍在，避免保存了目录却
-    // 丢掉待补扫请求。
-    var scanAfterRootAddUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    LaunchedEffect(scanAfterRootAddUris) {
-        while (true) {
-            val pending = scanAfterRootAddUris
-            if (pending.isEmpty()) break
-            // 只保留仍在配置中的待扫目录；全部被移除时放弃补扫。
-            val configured = withContext(Dispatchers.IO) {
-                GameLibraryFacade.loadRoots(context)
-            }
-            val stillPending = pending.filter { it in configured }
-            if (stillPending.size != pending.size) {
-                // 只移除本次快照中已不在配置里的 URI，并用当前集合写回：
-                // 避免覆盖 loadRoots 挂起期间新登记的目录。
-                val removed = pending.toSet() - stillPending.toSet()
-                scanAfterRootAddUris = ArrayList(scanAfterRootAddUris.filter { it !in removed })
-            }
-            if (stillPending.isEmpty()) break
-            if (onScanLibrary()) {
-                // 扫描已按当前配置受理：只清除本次快照中的 URI，保留快照之后新增的目录。
-                scanAfterRootAddUris = ArrayList(scanAfterRootAddUris.filter { it !in pending })
-                break
-            }
-            delay(SCAN_RETRY_MS)
-        }
     }
 
     val dirPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -363,12 +328,10 @@ fun GameScreen(
                                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                         )
                     }
-                    // 保存根目录后立即全量扫描（忙时由上面的待补扫登记兜底）
+                    // 保存根目录后立即全量扫描（忙时由 ViewModel 的待补扫兜底）
                     GameLibraryFacade.saveRoot(context, u)
                 }
-                val uris = ArrayList(scanAfterRootAddUris)
-                if (u.toString() !in uris) uris.add(u.toString())
-                scanAfterRootAddUris = uris
+                scanLibrary()
             }
         }
     }
@@ -454,9 +417,6 @@ fun GameScreen(
 
 private const val TAG = "GameScreen"
 
-/** 待补扫请求被拒后的重试间隔（扫描/刮削状态由 ViewModel 按实时值判定）。 */
-private const val SCAN_RETRY_MS = 500L
-
 /**
  * Renders the library's loading, empty, and populated states and its search and add-game controls.
  * A pending database search uses in-memory filtering until results match the current query.
@@ -485,7 +445,7 @@ private fun GameLibraryContent(
     // 「添加游戏」分支流程：null=关闭；CHOICE=分支弹窗，PC/ANDROID=对应二级添加弹窗
     var addGameStep by rememberSaveable { mutableStateOf<AddGameStep?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    // 动效：扫描 / 刮削在忙时再点被拒绝 → 图标抖一下（只改绘制图层）
+    // 动效：扫描 / 刮削在忙时再点 → 图标抖一下并登记补扫（只改绘制图层）
     var scanRejects by remember { mutableIntStateOf(0) }
     var coverRejects by remember { mutableIntStateOf(0) }
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
@@ -657,7 +617,7 @@ private fun GameLibraryContent(
                         onCoachAnchorChanged(CoachAnchor.GAME_SCAN, it)
                     },
                 ) {
-                    // 扫描进行中：扫描图标缓缓呼吸；忙时再点被拒绝 → 抖一下
+                    // 扫描进行中：扫描图标缓缓呼吸；忙时再点 → 抖一下并登记补扫
                     Box(
                         Modifier
                             .shakeOnTrigger(scanRejects, amplitude = 4.dp)
