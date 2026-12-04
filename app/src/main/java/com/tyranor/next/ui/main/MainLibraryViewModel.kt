@@ -86,7 +86,10 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
     /** 串行化扫描受理与补扫领取：UI（Main）与命令完成/刮削结束（IO）都可能进入。 */
     private val scanGate = Any()
 
-    /** 当前持有 scanning 的扫描 revision；NO_ACTIVE_SCAN 表示空闲。用于迟到发布/异常时判断归属。 */
+    /**
+     * 最近一次受理扫描的 revision（初值 NO_ACTIVE_SCAN）。扫描完成后保留，用于迟到发布/
+     * 异常的归属判断；revision 单调递增，陈旧值不会误匹配。
+     */
     private val activeScanRevision = AtomicLong(NO_ACTIVE_SCAN)
 
     init {
@@ -113,9 +116,16 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
                         throw cancelled
                     } catch (throwable: Throwable) {
                         Log.e(TAG, "Publish storage snapshot failed", throwable)
-                        // 只复位仍属于本命令的扫描态：后续扫描已受理时不能误清它的 busy 状态。
-                        if (command.finishesScan && activeScanRevision.get() == command.revision) {
-                            _uiState.update { it.copy(scanning = false) }
+                        // 在 update 内判归属（与迟到发布分支对称）：若期间有新扫描受理，CAS
+                        // 会因 scanning 更新而重跑，从而读到新的 ownership，不会误清它的状态。
+                        if (command.finishesScan) {
+                            _uiState.update { state ->
+                                if (activeScanRevision.get() == command.revision) {
+                                    state.copy(scanning = false)
+                                } else {
+                                    state
+                                }
+                            }
                         }
                     }
                     // 扫描命令完成（成功或失败）后，若期间有被拒的补扫请求且当前空闲，补发一次。
