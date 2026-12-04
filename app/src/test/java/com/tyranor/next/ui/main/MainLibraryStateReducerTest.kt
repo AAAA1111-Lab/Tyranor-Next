@@ -173,6 +173,14 @@ class MainLibraryStateReducerTest {
     }
 
     @Test
+    fun shouldRetryPendingRescanOnlyWhenBothIdle() {
+        assertTrue(MainLibraryStateReducer.shouldRetryPendingRescan(pending = true, scanning = false, scrapeRunning = false))
+        assertFalse(MainLibraryStateReducer.shouldRetryPendingRescan(pending = false, scanning = false, scrapeRunning = false))
+        assertFalse(MainLibraryStateReducer.shouldRetryPendingRescan(pending = true, scanning = true, scrapeRunning = false))
+        assertFalse(MainLibraryStateReducer.shouldRetryPendingRescan(pending = true, scanning = false, scrapeRunning = true))
+    }
+
+    @Test
     fun mergeChangedFieldsKeepsConcurrentCoverWhenOnlyTitleChanged() {
         val before = first.copy(coverUri = "file:///old.jpg", coverSource = "old")
         val scraped = before.copy(coverUri = "file:///new.jpg", coverSource = "vndb")
