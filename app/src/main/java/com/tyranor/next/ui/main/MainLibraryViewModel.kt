@@ -86,6 +86,9 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
     /** 串行化扫描受理与补扫领取：UI（Main）与命令完成/刮削结束（IO）都可能进入。 */
     private val scanGate = Any()
 
+    /** 当前持有 scanning 的扫描 revision；NO_ACTIVE_SCAN 表示空闲。用于迟到发布/异常时判断归属。 */
+    private val activeScanRevision = AtomicLong(NO_ACTIVE_SCAN)
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             for (command in commands) {
@@ -110,8 +113,10 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
                         throw cancelled
                     } catch (throwable: Throwable) {
                         Log.e(TAG, "Publish storage snapshot failed", throwable)
-                        // 发布异常也必须解除扫描态：否则后续扫描被永久拒绝、补扫也不再触发。
-                        if (command.finishesScan) _uiState.update { it.copy(scanning = false) }
+                        // 只复位仍属于本命令的扫描态：后续扫描已受理时不能误清它的 busy 状态。
+                        if (command.finishesScan && activeScanRevision.get() == command.revision) {
+                            _uiState.update { it.copy(scanning = false) }
+                        }
                     }
                     // 扫描命令完成（成功或失败）后，若期间有被拒的补扫请求且当前空闲，补发一次。
                     if (command.finishesScan) retryPendingRescan()
@@ -402,6 +407,7 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
             }
             pendingRescan.set(false)
             val revision = stateRevision.incrementAndGet()
+            activeScanRevision.set(revision)
             _uiState.update { it.copy(scanning = true) }
             enqueuePersistence(revision = revision, finishesScan = true) {
                 if (GameLibraryFacade.loadRoots(appContext).isNotEmpty()) {
@@ -497,7 +503,7 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
                 MainLibraryStateReducer.acceptStorageSnapshot(
                     current, games, normalizedRecent, quick, finishesScan, confirmedEngines,
                 )
-            } else if (finishesScan) {
+            } else if (finishesScan && activeScanRevision.get() == commandRevision) {
                 current.copy(scanning = false)
             } else {
                 current
@@ -554,6 +560,8 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
         private const val TAG = "MainLibraryVM"
         /** 扫描命令持续失败时，待补扫最多自动重试的次数（避免无限循环）。 */
         private const val MAX_PENDING_RESCAN_RETRIES = 3
+        /** 没有扫描持有 scanning 状态。 */
+        private const val NO_ACTIVE_SCAN = -1L
         private const val SEARCH_DEBOUNCE_MS = 150L
     }
 }
