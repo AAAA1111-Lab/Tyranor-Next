@@ -431,28 +431,38 @@ Intent("com.tyranor.runtime.action.LAUNCH").apply {
       { "key": "renderer", "type": "enum", "title": "Renderer", "default": "auto",
         "options": [{ "value": "auto", "title": "Auto" }, { "value": "software", "title": "Software" }] },
       { "key": "player_name", "type": "text", "title": "Player name", "default": "", "maxLength": 64 },
-      { "key": "fps_limit", "type": "integer", "title": "FPS limit", "default": 60, "min": 30, "max": 120 }
+      { "key": "fps_limit", "type": "integer", "title": "FPS limit", "default": 60, "min": 30, "max": 120 },
+      {
+        "key": "display", "type": "card", "title": "Paths",
+        "items": [
+          { "key": "config_file", "type": "file", "title": "Configuration file", "default": "" },
+          { "key": "data_folder", "type": "folder", "title": "Data folder", "default": "" }
+        ]
+      }
     ]
   }
 }
 ```
 
-主 App 在游戏抽屉显示「引擎设置」，按游戏 URI + 模块包名保存覆盖值。优先级为合法覆盖 → 模块默认值，没有模块全局配置。恢复默认先修改草稿，再保存；模块升级导致声明变化时保留未保存草稿供用户核对。
+主 App 在游戏抽屉显示「引擎设置」，按游戏 URI + 模块包名保存覆盖值。全屏设置页顶栏显示游戏名，书内弹窗仍显示「引擎设置」。优先级为合法覆盖 → 模块默认值，没有模块全局配置。恢复默认先修改草稿，再保存；模块升级导致声明变化时保留未保存草稿供用户核对。
 
 声明约束：
 
-- `version` 必须为整数 1；最多 32 项，key 为 `[A-Za-z][A-Za-z0-9_]{0,63}`，同名采用第一个合法项。
-- 每项必需 `title`（1–128）和合法的 `default`，可选 `description`（最多 512）。未知类型或非法默认值丢弃该项。
+- `version` 必须为整数 1；顶层与卡片内共计最多 32 个设置项，key 为 `[A-Za-z][A-Za-z0-9_]{0,63}`，同名采用第一个合法项。
+- 顶层 `items` 可包含最多 16 张单层卡片。卡片使用 `type: "card"`，提供 `key`、`title` 和子 `items`，可选 `description`。卡片和字段分别按 key 去重；卡片内非法或重复的子项单独跳过，剩余合法子项继续组成卡片。卡片内的有效字段超过剩余额度时，跳过整张卡片。
+- 旧版主 App 会跳过卡片及其子项，也会跳过 `file`、`folder` 字段。兼容旧版的既有字段应保留在顶层。
+- 每个设置字段必需 `title`（1–128）和合法的 `default`，可选 `description`（最多 512）。卡片标题、说明和 key 与字段采用相同的格式要求。未知类型或非法默认值丢弃该项。
 - 布尔必须是 JSON 布尔；枚举最多 32 个选项，value 长度 1–64 且唯一，default 须在选项中。
 - 整数须声明 Int 范围内的 min/max/default；不接受字符串或小数作整数。
 - 文本为单行合法 Unicode，maxLength 为 1–1024，缺省 256；保留首尾空格，拒绝 C0/C1、U+2028/U+2029 和孤立代理项。长度以 UTF-16 code unit 计算。
+- `file` 和 `folder` 分别通过系统选择器选取共享存储卷内的文件和文件夹，应用私有目录不可选。媒体文档在 API 29 及以上优先转换为 MediaStore 路径；转换失败时可从「设备存储」选择同一文件。模块接收本地绝对路径字符串，并自行取得访问权限。`default` 可为空字符串或绝对路径，`maxLength` 为 1–4096 个 UTF-16 代码单元，缺省 1024。绝对路径可为根路径 `/`，其余路径的各段须非空且不能为 `.` 或 `..`。路径须使用有效 Unicode，并避开反斜杠、控制字符和 `://`。单个 provider 查询最多等待 5 秒；provider 仍未返回时，同 authority 的后续选择会立即失败。结果丢失时，页面恢复前台后会释放遗留请求；旧选择器仍在途时暂不能启动第二个选择器。
 - 配置 JSON 上限 48 KiB；解析时按各项允许值的序列化上界累计预算，超限关闭设置能力，不影响合法 scan/saves。描述文件整体仍受 64 KiB 限制。
 - 设置文案直接使用模块声明字符串，主 App 的固定操作文案提供三语言。
 
-收到的 extra 是完整生效配置，保持原始 JSON 值类型，例如：
+收到的 extra 是完整生效配置，保持原始 JSON 值类型。卡片内外的字段都直接放在 `values` 下，以各自的 key 取值。
 
 ```json
-{ "version": 1, "values": { "vsync": false, "renderer": "auto", "player_name": "", "fps_limit": 90 } }
+{ "version": 1, "values": { "vsync": false, "renderer": "auto", "player_name": "", "fps_limit": 90, "config_file": "/storage/emulated/0/Download/game.ini", "data_folder": "/storage/emulated/0/Documents/game" } }
 ```
 
 接收示意：
@@ -462,6 +472,7 @@ val raw = intent.getStringExtra("com.tyranor.runtime.extra.SETTINGS")
 val payload = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
 val values = payload?.takeIf { it.opt("version") == 1 }?.optJSONObject("values")
 val vsync = values?.opt("vsync") as? Boolean ?: true
+val configFile = values?.opt("config_file") as? String ?: ""
 // 同样按白名单、类型和约束读取其它字段；参数优先于模块本地同名配置。
 ```
 
@@ -485,7 +496,7 @@ val vsync = values?.opt("vsync") as? Boolean ?: true
 - 云端引擎命名空间按模块包名隔离，同名游戏仍沿用现有云端标识冲突处理。存档目录声明变化不自动迁移，不直接把旧版本还原到新位置。
 - scan/settings/saves 各自容错；非法 saves 只关闭存档能力，整个 JSON 无效才同时失效。未声明有效 saves 的旧模块保持原行为。
 
-可运行的四类设置与存档示例见 [tools/runtime-module-example](../tools/runtime-module-example/README.md)，不加入主 App 构建。真实模块需自行验收参数效果和存档格式兼容性。
+可运行的六类设置、卡片分组与存档示例见 [tools/runtime-module-example](../tools/runtime-module-example/README.md)，不加入主 App 构建。真实模块需自行验收参数效果和存档格式兼容性。
 
 ## 12. 游戏目录内文件导入（可选）
 
@@ -509,7 +520,38 @@ val vsync = values?.opt("vsync") as? Boolean ?: true
 - 用户在游戏抽屉的「引擎设置」选取文件并确认实际新增／覆盖列表。子目录可在确认后创建；游戏目录必须能够映射为本地路径且允许 App 直接写入。每个文件暂存完整后才提交，批量不保证整体回滚。
 - 不随启动 Intent 下发，不影响设置草稿；旧版主 App 忽略该字段。
 
-## 13. 参考
+## 13. 游玩时长（可选）
+
+模块需要上报游玩时长时，在 `FOLDER_PATH` 下发布 `<模块包名>.tynplaytime`，例如 `com.tyranor.runtime.example.tynplaytime`。模块取得自己的目录写权限。Tyn 使用当前启用的模块绑定读取对应文件，导入同一份游玩统计。文件存在即可上报，模块描述和启动 Intent 沿用原有协议。
+
+文件内容为 UTF-8 JSON。下面是一个累计 1 分钟的记录。
+
+```json
+{
+  "version": 1,
+  "records": [
+    {
+      "recordId": "segment-1",
+      "sessionId": "session-1",
+      "durationMillis": 60000,
+      "sessionOrderMillis": 1796399820000,
+      "wallStartedAtMillis": 1796399820000,
+      "endedAtMillis": 1796399880000,
+      "days": [{"epochDay": 20791, "millis": 60000}]
+    }
+  ]
+}
+```
+
+- 每个活跃片段使用不同且稳定的 `recordId`，同一次启动的片段共用 `sessionId`、排序键与真实开始时间。两个 ID 由 1–160 个 ASCII 字母、数字、下划线或连字符组成。会话排序键在同一游戏和模块内持久化递增，取真实开始时间与上次排序键加一的较大值。
+- 使用单调时钟累计活跃毫秒数，切后台、锁屏或退出时及时结算。按游玩时的本地日期记录 `days`，`epochDay` 对应 `LocalDate.toEpochDay()`。每个日期只能出现一次，日时长均为正整数，其和应等于当前片段累计时长。开始与结束字段使用 Unix 毫秒时间，设备校时回拨时允许结束时间早于开始时间。
+- 每次发布累计快照。沿用同一片段 ID 时，片段时长和各日期累计值只能向前推进。发布前在同目录写完 `<模块包名>.tynplaytime.tmp`，再原子替换正式文件。同一游戏与模块的写入需串行，Tyn 仅打开正式文件。
+- 版本 1 使用示例中的完整字段。单片段时长最多 366 天，墙钟和本地日历日期取公元 0001–9999 年内的值。容量上限为 4 MiB、16,384 条记录及 32,768 个按日条目。达到上限时保留上一份完整文件。Tyn 导入后的历史按游戏 URI 保留，文件缺失、无权限或损坏时仍可查看已导入记录。
+- 正式文件和临时文件名由游玩时长协议保留。扫描忽略这两种文件，游戏仍需提供自身的扫描特征。文件位于游戏根目录，与由 `saves` 管理的子目录分开。
+
+示例 APK 支持在前台累计，周期写检查点并在暂停时发布。用它验证主 App 刷新和展示。 [示例模块](../tools/runtime-module-example/README.md) · [实施方案](第三方APK运行时模块游玩时长计划.md)
+
+## 14. 参考
 
 - 内部设计：[第三方APK运行时模块接入方案.md](第三方APK运行时模块接入方案.md)
 - 当前行为边界：[SPEC.md](../SPEC.md)

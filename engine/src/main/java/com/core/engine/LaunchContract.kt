@@ -1,5 +1,7 @@
 package com.core.engine
 
+import android.content.Intent
+
 /**
  * App（`com.tyranor.next`）→ engine 内置引擎宿主的启动 Intent 契约常量（P1-7）。
  *
@@ -26,6 +28,25 @@ object LaunchContract {
     const val PLAYTIME_SESSION_ID = "playtimeSessionId"
     /** Monotonic launch ordering timestamp shared by activities in a playtime session. */
     const val PLAYTIME_SESSION_STARTED_AT = "playtimeSessionStartedAt"
+    /** Wall-clock launch instant shared by activities in a playtime session. */
+    const val PLAYTIME_SESSION_WALL_STARTED_AT = "playtimeSessionWallStartedAt"
+
+    fun forwardPlaytimeSession(source: Intent, destination: Intent) {
+        val sessionId = source.getStringExtra(PLAYTIME_SESSION_ID)?.takeIf(String::isNotBlank) ?: return
+        destination.putExtra(PLAYTIME_SESSION_ID, sessionId)
+        val sessionOrder = source.getLongExtra(PLAYTIME_SESSION_STARTED_AT, 0L)
+        if (sessionOrder > 0L) {
+            destination.putExtra(PLAYTIME_SESSION_STARTED_AT, sessionOrder)
+        } else {
+            destination.removeExtra(PLAYTIME_SESSION_STARTED_AT)
+        }
+        if (source.hasExtra(PLAYTIME_SESSION_WALL_STARTED_AT)) {
+            destination.putExtra(PLAYTIME_SESSION_WALL_STARTED_AT, source.getLongExtra(PLAYTIME_SESSION_WALL_STARTED_AT, 0L))
+        } else {
+            destination.removeExtra(PLAYTIME_SESSION_WALL_STARTED_AT)
+        }
+    }
+
     const val LAUNCH_TARGET = "launchTarget"
     const val LAUNCH_MODE = "launchMode"
     const val ORIGINAL_PROJECT_ROOT = "originalProjectRoot"
@@ -87,9 +108,8 @@ object LaunchContract {
     const val KR_ENGINE_VERSION = "krEngineVersion"
     const val DEFAULT_FONT = "default_font"
     const val FORCE_DEFAULT_FONT = "force_default_font"
-    // 字体 scope extra：值 = [SCOPE_GAME] 时写游戏目录 XML，缺省时写全局 XML（引擎 fontWriteTarget 分流；
-    // 与 engine-prefs 通道的 scopeTarget 回落语义刻意不同，字体通道不继承回落——该回落是 engine-prefs
-    // 通道既有已知边界，待后续收敛）。
+    // 字体 scope extra：值 = [SCOPE_GAME] 时写游戏目录 XML，缺省时写全局 XML（引擎 scopeWriteTarget
+    // 分流；字体与 krkr_engine_prefs 两通道共用同一规则：所需文件不可用即跳过，不回落）。
     const val FONT_SCOPE_DEFAULT = "font_scope_default"
     const val FONT_SCOPE_FORCE = "font_scope_force"
     // 字体全局参照 extra：App 当前全局字体值/强制开关，恒下发。GlobalPreference.xml 全仓仅
@@ -132,6 +152,12 @@ object LaunchContract {
     const val RPG_MAKER_MOD_GAME_ID = "rpgMakerModGameId"
     const val RPG_MAKER_VERSION = "rpgMakerVersion"
     const val RPG_LEGACY_RENDERER = "rpgLegacyRenderer"
+
+    /** MZ 专有：Effekseer 闸门模式 `auto` / `on` / `off`（缺省 `auto`，按 WebView 主版本判定）。 */
+    const val RPG_EFFEKSEER_MODE = "rpgEffekseerMode"
+
+    /** MZ 专有：音频流式解码开关（缺省 true）。 */
+    const val RPG_AUDIO_STREAMING = "rpgAudioStreaming"
 
     // ---------- Siglus ----------
 

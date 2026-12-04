@@ -29,15 +29,15 @@ iOS版本计划中...  鸿蒙设备可使用卓易通安装
   <img src="screenshots/index5.png" alt="Tyranor Next" width="900" />
 </p>
 
-画面超分（共用画质滤镜链，历史配置截图）
+画面超分（共用画质滤镜链，历史配置截图；原理、接入范围与验证边界见 [画质滤镜说明](docs/graphics-filters.md)）
 <p align="center">
   <img src="screenshots/index6.png" alt="Tyranor Next" width="900" />
 </p>
 
 ## 感谢各位贡献者们！一起成为光吧！
 
-<a href="https://github.com/Weiss-UltimateSavior/Tyranor-Next/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=Weiss-UltimateSavior/Tyranor-Next" />
+<a href="https://github.com/SIRENA-Core/Tyranor-Next/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=SIRENA-Core/Tyranor-Next" />
 </a>
 
 ## 支持范围
@@ -58,10 +58,10 @@ iOS版本计划中...  鸿蒙设备可使用卓易通安装
 | System35             | `*.ALD`（`SA.ALD` 等；根目录或 `GAMEDATA/`）、`System39.ain`/`System39.ini`/`*.wai`/`*.bgi`/`*.alk` | 内置 System3.x 运行时（xsystem35） |
 | System4              | `System40.ini` 或 `AliceStart.ini`（根目录；`*.ain` 为辅助特征）                    | 内置 System4 运行时（xsystem4）      |
 | SystemNNN            | 游戏目录下的 `spt/sys.spt`（不区分大小写）                            | 内置 [SystemNNN-Emberfall 0.8.1](https://github.com/PorisRora/SystemNNN-Emberfall)（ARM64） |
-| Ethornell / BGI      | 根目录的 `system.arc`（带 BGI 引导标记，且不与 UK2 冲突）             | 内置 Ethornell / BGI 运行时（`libethornell.so`） |
-| YU-RIS               | `yscfg.dat`、`pac/*.ypf`、`YS*.DLL`、`.ymv`                          | 外置 Winlator（winlator-cn）        |
+| Ethornell / BGI      | 根目录的 `system.arc` 或 `system.<语言>.arc` 含 BGI 启动脚本 `ipl._bp` | 内置 Ethornell / BGI 运行时（`libethornell.so`） |
+| YU-RIS               | `yscfg.dat`、`pac/*.ypf`、`YS*.DLL`、`.ymv`                          | 外置宿主 APK（[Tyranor-Next-YU-RIS](https://github.com/SIRENA-Core/Tyranor-Next-YU-RIS)） |
 | CatSystem2           | `config/startup.xml`、`*.int`、`*.cst`、`*.hg3`、`*.kcs` 等组合         | 外置 Winlator（winlator-cn）        |
-| PC（手动添加）        | 游戏页顶栏「添加 PC 游戏」选择目录并指定启动 exe                          | 外置 Winlator（winlator-cn）        |
+| PC（手动添加）        | 游戏页顶栏「添加 PC 游戏」选择目录并指定启动 exe（安装程序和崩溃处理程序排在候选最后，仍可手动选择） | 外置 Winlator（winlator-cn）        |
 | TyranoBuilder        | `index.html`、`tyrano/`                                              | 内置 Tyrano Web 运行环境           |
 | EasyRPG              | RPG Maker 2000／2003 的 `RPG_RT.ldb` + `RPG_RT.lmt`，或 EasyRPG 格式的 `Easy_RT.edb` + `Easy_RT.emt`（同一根目录，文件名不区分大小写） | 外置 [EasyRPG 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-EasyRPG/releases)（从引擎页下载） |
 | RPG Maker XP         | `.rgssad`、`Game.ini` + `Data/*.rxdata`                              | 外置 RPGM APK 模块               |
@@ -69,11 +69,12 @@ iOS版本计划中...  鸿蒙设备可使用卓易通安装
 | RPG Maker VX Ace     | `.rgss3a`、`Game.ini` + `Data/*.rvdata2`                             | 外置 RPGM APK 模块               |
 | mkxp-z               | 用户选择/内部别名 `internal.mkxp-z`                                         | 外置 RPGM APK 模块               |
 | RPG Maker MV         | `www/`、`js/rpg_core.js`                                             | 内置 Web 运行环境（Tyranor-2.3.4 / TynMV-0.1 / TynMV-0.2） |
-| RPG Maker MZ         | `www/`、`js/rmmz_core.js`                                            | 内置 Web 运行环境（Tyranor-2.3.4 / TynMV-0.2） |
+| RPG Maker MZ         | `www/`、`js/rmmz_core.js`                                            | 内置 Web 运行环境（Tyranor-2.3.4 / TynMZ-0.2） |
 | VN                   | `globalData.vndata`                                                 | 内置 Web 运行环境                  |
 | WebOther             | 通用 `index.html` 网页游戏                                                | 内置 Web 运行环境                  |
-| Ren'Py               | `.rpa`、`game/script.rpy`、`game/options.rpy`、`renpy/` + `.rpy/.rpyc` | 外置 RenPy APK 模块（8.5.0 / 8.5.3 / 7.7.1；8.5.0 与 8.5.3 同包名，按所选版本下载安装） |
+| Ren'Py               | `.rpa`、`game/script.rpy`、`game/options.rpy`、`renpy/` + `.rpy/.rpyc` | 外置 RenPy APK 模块（8.5.0 / 8.5.3 / 7.7.1；8.5.0 与 8.5.3 同包名，按所选版本下载安装），或 [Ren'Py 8.6 运行时 APK](https://github.com/t-satoru-Studio/renpy-android-runtime/releases/latest)（自动模式在游戏为 8.6 及以上时选用） |
 | Ruffle / Flash       | 顶层 `.swf`；根 `index.html/index.htm` + 唯一 SWF 的叶子目录                   | 外置 Ruffle APK 模块              |
+| Godot 3 / 4          | 共享存储中每个游戏目录放一个小写 `.pck` 游戏包，按文件头区分大版本 | 外置 APK 引擎模块（[Godot 3](https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/Godot3-Plugin-1.00.60.apk) / [Godot 4](https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/Godot4-Plugin-1.01.00.apk)），也可从引擎页「主机」分类获取 |
 | MAGES.（impacto）    | 按精确大小写识别 profile，规则优先取自已安装的宿主：上游 profile 看根目录条目（如 `mo6tw` 的 `SYSTEM.CPK`、`SCRIPT.cls`），Windows／Steam 版《秋之回忆6》看根目录 `game.exe` 与 `data/` 里的 `script.cpk`、`mes00.cpk`，Steam 版 STEINS;GATE 看 `Game.exe` 与 `USRDIR/` 里的 `script.mpk`、`system.mpk`；像 MAGES. 但没有 profile 的目录列为「暂不支持」，可尝试运行 | 外置 [Impacto 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-MAGES/releases)（引擎页点击跳转下载；Windows／Steam 版需宿主 0.2.0、STEINS;GATE 需 0.3.0 及以上） |
 | ShiinaRio            | 根目录同时有 `RIO.INI` 和 WARC 1.0–1.7 的 `.war` 封包（文件名不区分大小写） | 外置 [ShiinaRio 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-ShiinaRio/releases)（Android 11+、宿主 0.1.1+，从引擎页下载） |
 | PSP                  | `.pbp`、`.cso`、`.iso`、`.chd`                                         | 外置 PPSSPP 模拟器                 |
@@ -85,6 +86,12 @@ iOS版本计划中...  鸿蒙设备可使用卓易通安装
 - 当前原生引擎库仅提供 `arm64-v8a`，设备需为 64 位 ARM 架构。
 - 游戏目录需位于 Android 可访问的本地存储，并通过系统文件选择器（SAF）授权。需要直接读取共享存储的引擎会在权限不足时引导授权：Android 8–10 使用系统的应用存储权限，Android 11 及以上使用「所有文件访问」。Android 10 的「下载」入口可通过 MediaStore 解析已索引的本地游戏目录。
 - 实际兼容性取决于游戏使用的引擎版本、封包/加密方式和脚本特性；特殊修改版可能需要调整引擎设置或补丁。
+
+## 书架与翻开的书
+
+- 两本或更多游戏使用同一套书架翻页动效，侧边游戏盒以书脊朝外陈列。
+- 在游戏页切换为「书架」样式后，轻点正中的游戏盒可打开「翻开的书」，并在书页上左右滑动切换相邻分栏。
+- 单页模式在首个分栏「目录」右滑可合书；双页模式在左页切换其余四栏，右页「目录」与左页「卷首」均可右滑合书；打开子书页后，右滑先翻回上一页。横滑时按下第二指会取消手势，这次触摸中的左窄边或书外空白轻点也不会合书。
 
 ## 参与贡献
 
@@ -162,7 +169,7 @@ docs/、.archify/                     专题方案、审查记录与可视化
 
 | 运行库 | 上游 | 许可证 | 溯源与许可文本 |
 | --- | --- | --- | --- |
-| Siglus / RealLive / AVG32 / UK2 | [siglus_rs](https://github.com/xmoezzz/siglus_rs) | MPL-2.0 | 上游仓库 |
+| Siglus / RealLive / AVG32 / UK2 | [siglus_rs](https://github.com/xmoezzz/siglus_rs) | MPL-2.0 | [`88f9cee` 构建来源与校验值](engine/patches/siglus-bundled.json)、[许可文本](engine/src/main/assets/siglus-stage-size/LICENSE.MPL-2.0.txt) |
 | FVP | [rfvp](https://github.com/xmoezzz/rfvp) | MPL-2.0 | [`1f0c279` 构建来源与校验值](engine/src/main/assets/licenses/fvp/upstream-source.txt)、[许可文本](engine/src/main/assets/licenses/fvp/MPL-2.0.txt) |
 | Ethornell / BGI | [ethornell-rs](https://github.com/xmoezzz/ethornell-rs) | MPL-2.0 | [源码来源及许可](engine/src/main/assets/licenses/ethornell/upstream-source.txt)、[本地补丁](tools/ethornell/patches/README.md) |
 | CMVS | [cmvs-rs](https://github.com/Weiss-UltimateSavior/cmvs-rs) | MIT OR Apache-2.0 | `tools/cmvs/` |
@@ -189,3 +196,4 @@ System4 运行时包含 libjpeg-turbo；依 IJG 许可要求，随分发文档�
 - [Anime4K](https://github.com/bloc97/Anime4K):（bloc97，MIT）：KRKR 游戏画面实时超分（线条重建 CNN 着色器）
 - [OnscripterYuri](https://github.com/YuriSizuku/OnscripterYuri): ONS引擎
 - [UsefulUnpack](https://github.com/znso4pa/usefulunpack)（znso4pa，MIT）：XP3 / KSD 解封包 Rust 实现（`engine/rust` 的 `lib.rs` / `common.rs` / `ksd.rs` 来源，许可证见 `engine/rust/LICENSE.usefulunpack`）
+- [corescript](https://github.com/rpgtkoolmv/corescript)（MIT）：RPG Maker MV引擎(TynMV-0.1)参考实现

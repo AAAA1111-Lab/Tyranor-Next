@@ -3,6 +3,9 @@ package com.tyranor.next.core.settings
 import android.content.Context
 import com.tyranor.next.R
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.engine.external.EmulatorLaunchStyle
+import com.tyranor.next.core.engine.external.ExternalEmulatorRegistry
+import com.tyranor.next.core.engine.external.ExternalEngineModuleRegistry
 import com.tyranor.next.core.game.model.GamePathUtils
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.runtime.systemnnn.SystemNnnHost
@@ -77,6 +80,10 @@ object EngineSettingsResolver {
             siglusGraphics = GraphicsSettingsCodec.resolve(
                 EngineSettingsStore.getGraphicsSettings(app, GraphicsFamily.SIGLUS),
                 GraphicsSettingsCodec.readOverride(override, GraphicsFamily.SIGLUS),
+            ),
+            onsGraphics = GraphicsSettingsCodec.resolve(
+                EngineSettingsStore.getGraphicsSettings(app, GraphicsFamily.ONS),
+                GraphicsSettingsCodec.readOverride(override, GraphicsFamily.ONS),
             ),
             krEngineVersion = EffectiveEngineSettings.resolveKrVersion(
                 str(PerGameSettingsStore.F_ENGINE_VERSION),
@@ -191,6 +198,16 @@ object EngineSettingsResolver {
             rpgSaveInterop = EffectiveEngineSettings.resolveBool(
                 bool(PerGameSettingsStore.F_RPG_SAVE_INTEROP),
                 EngineSettingsStore.isRpgSaveInterop(app),
+            ),
+            rpgEffekseerMode = EffectiveEngineSettings.resolveAllowed(
+                str(PerGameSettingsStore.F_RPG_EFFEKSEER_MODE),
+                EngineSettingsStore.getRpgEffekseerMode(app),
+                EngineSettingsStore.RPG_EFFEKSEER_MODES,
+                EngineSettingsStore.RPG_EFFEKSEER_AUTO,
+            ),
+            rpgAudioStreaming = EffectiveEngineSettings.resolveBool(
+                bool(PerGameSettingsStore.F_RPG_AUDIO_STREAMING),
+                EngineSettingsStore.isRpgAudioStreaming(app),
             ),
             rpgMvVersion = EffectiveEngineSettings.resolveRpgVersion(
                 str(PerGameSettingsStore.F_RPG_MV_VERSION),
@@ -331,6 +348,10 @@ object EngineSettingsResolver {
                 EngineSettingsStore.loadRenPy(app),
                 PerGameSettingsStore.toRenPyOverride(override),
             ),
+            renpy86 = EffectiveEngineSettings.mergeRenPy86(
+                EngineSettingsStore.loadRenPy86(app),
+                PerGameSettingsStore.toRenPy86Override(override),
+            ),
             ruffle = EffectiveEngineSettings.mergeRuffle(
                 EngineSettingsStore.loadRuffle(app),
                 PerGameSettingsStore.toRuffleOverride(override),
@@ -339,6 +360,11 @@ object EngineSettingsResolver {
                 EngineSettingsStore.loadImpacto(app),
                 PerGameSettingsStore.toImpactoOverride(override),
             ),
+            godot = when (game.engine) {
+                EngineType.GODOT3, EngineType.GODOT4 -> PerGameSettingsStore.toGodotOverride(override)
+                    .withFallback(EngineSettingsStore.loadGodot(app, game.engine))
+                else -> GodotSettings.Defaults
+            },
             shiinaRio = if (game.engine == EngineType.SHIINARIO) {
                 PerGameSettingsStore.toShiinaRioOverride(override).withFallback(EngineSettingsStore.loadShiinaRio(app))
             } else {
@@ -348,10 +374,19 @@ object EngineSettingsResolver {
                 EngineSettingsStore.loadEasyRpg(app),
                 PerGameSettingsStore.toEasyRpgOverride(override),
             ),
-            winlator = run {
+            yuris = EffectiveEngineSettings.mergeYuris(
+                EngineSettingsStore.loadYuris(app),
+                PerGameSettingsStore.toYurisOverride(override),
+            ),
+            winlator = if (
+                !ExternalEngineModuleRegistry.isExternalEngine(game.engine) &&
+                ExternalEmulatorRegistry.forEngine(game.engine)?.launchStyle == EmulatorLaunchStyle.WINLATOR_EXTERNAL
+            ) {
                 val global = EngineSettingsStore.loadWinlator(app)
                 // 模式推断复用本函数已加载的覆盖 JSON，避免 getWinlatorMode 再走一次阻塞读。
                 resolveWinlatorSettings(global, override)
+            } else {
+                EngineSettingsStore.Winlator()
             },
         )
     }
@@ -373,7 +408,10 @@ data class ResolvedEngineSettings(
     val ons: EngineSettingsStore.Ons,
     val krGraphics: GraphicsSettings = GraphicsSettings.defaults(GraphicsFamily.KR),
     val artGraphics: GraphicsSettings = GraphicsSettings.defaults(GraphicsFamily.ARTEMIS),
+    /** 共用滤镜链生效值；Siglus 本体与 RealLive / AVG32 / UK2 一同消费。 */
     val siglusGraphics: GraphicsSettings = GraphicsSettings.defaults(GraphicsFamily.SIGLUS),
+    /** ONScripter 共用滤镜链生效值（经 vendored SDL2 胶水代理消费）。 */
+    val onsGraphics: GraphicsSettings = GraphicsSettings.defaults(GraphicsFamily.ONS),
     val krEngineVersion: String,
     val krKernel: String,
     val krScopedSaveDir: Boolean,
@@ -407,6 +445,10 @@ data class ResolvedEngineSettings(
     val rpgLegacyRenderer: Boolean,
     /** MV/MZ 存档互通生效值（单游戏覆盖 > 全局）。合并值不区分引擎，消费方须以引擎类型门控。 */
     val rpgSaveInterop: Boolean,
+    /** MZ（TynMZ-0.2）Effekseer 闸门生效值：auto / on / off。消费方须以引擎类型门控。 */
+    val rpgEffekseerMode: String,
+    /** MZ（TynMZ-0.2）音频流式解码生效值。消费方须以引擎类型门控。 */
+    val rpgAudioStreaming: Boolean,
     val rpgMvVersion: String,
     val rpgMzVersion: String,
     val renpyVersion: String,
@@ -458,19 +500,24 @@ data class ResolvedEngineSettings(
     val rpg: EngineSettingsStore.RpgMaker,
     /** Ren'Py 外置模块生效配置（三级合并结果，启动时经 settings extra 下发）。 */
     val renpy: EngineSettingsStore.RenPy,
+    /** Ren'Py 8.6 运行时设置（与 JoiPlay 插件的 [renpy] 节互不共用）。 */
+    val renpy86: EngineSettingsStore.RenPy86 = EngineSettingsStore.RenPy86(),
     /** Ruffle 外置模块生效配置（三级合并结果，启动时经 settings extra 下发）。 */
     val ruffle: EngineSettingsStore.Ruffle,
     /** MAGES.（impacto）宿主生效配置（三级合并结果，启动时经 settings extra 下发）。 */
     val impacto: EngineSettingsStore.Impacto,
     /** EasyRPG 外置宿主生效配置（三级合并结果，启动时经 settings extra 下发）。 */
     val easyRpg: EngineSettingsStore.EasyRpg = EngineSettingsStore.EasyRpg(),
-    /** Winlator 外置启动下发参数（三级合并结果；跳转 YU-RIS / CatSystem2 / PC 时消费）。 */
+    /** YU-RIS 外置宿主生效配置（三级合并结果，启动时经 settings extra 下发）。 */
+    val yuris: EngineSettingsStore.Yuris = EngineSettingsStore.Yuris(),
+    /** Winlator 外置启动下发参数（三级合并结果；跳转 CatSystem2 / PC 时消费）。 */
     val winlator: EngineSettingsStore.Winlator,
     val systemNnnFullscreen: Boolean = SystemNnnHost.DEFAULT_FULLSCREEN,
     val systemNnnReadingSize: Int = SystemNnnHost.DEFAULT_READING_SIZE,
     val systemNnnExeAnalysis: Boolean = SystemNnnHost.DEFAULT_EXE_ANALYSIS,
     val systemNnnDebugMode: Boolean = SystemNnnHost.DEFAULT_DEBUG_MODE,
     val shiinaRio: ShiinaRioSettings = ShiinaRioSettings.Defaults,
+    val godot: GodotSettings = GodotSettings.Defaults,
 )
 
 /**

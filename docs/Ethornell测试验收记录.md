@@ -1,5 +1,108 @@
 # Ethornell 测试验收记录
 
+## 2026-12-04 · f789215 运行库更新
+
+随包 arm64-v8a 库大小为 27,437,976 字节，SHA-256 为 `98215e365a80ac8e95800600266cbbe761aebf3db6f6113c9c1f89592e62cfce`。内嵌 revision 为 `f789215aec8197168f885632f5134f39ca501834`。用 NDK `28.0.13004108`、API 26、Rust `1.96.0` 和 `--locked` 构建。来源记录包含按顺序应用的七个补丁和 419 项构建输入，`dirty=true`。
+
+上游 Android C ABI 头文件与本项目逐字节一致。新旧库各有 15 个相同的 C ABI 导出，独立宿主 JNI 导出集合也一致。`verify_provenance.py --local-static` 通过，四个 ELF LOAD 段均为 16 KiB 对齐，`release_ready=false`。上游独立 App 的链接目录入口在 Java 层处理，TyranorNext 沿用既有启动契约。
+
+主机 Rust 测试共 1,013 项通过，14 项忽略。`ethornell-app` 588 项、`ethornell-mobile` 8 项、`ethornell-vm` 366 项、`ethornell-archive` 21 项、`ethornell-image` 30 项。Python 验证工具测试 80 项通过。
+
+App 的 65 项和 engine 的 98 项 Ethornell JVM 回归通过。隔离 Debug APK 与 androidTest APK 构建通过，APK 运行库分包及设备解压后的库均与随包 SHA-256 一致。设备 `build_info` 报告上表 revision、ABI v1 和 15 个导出，`RTLD_NOW` 加载成功。
+
+Lenovo TB375FC（Android 16 / API 36，arm64-v8a，4 KiB 页）使用 `com.tyranor.next.startuptest` 运行合成夹具。SJIS 轮 13 项通过并跳过 1 项可选商业样本，GBK 轮 9 项通过并跳过同一可选样本。范围覆盖 Surface 重挂、暂停恢复、正常退出再进入、私有与共享存储读写、Sys80 槽位以及公共存储写锁。该设备上 `flock` 返回 `ENOSYS`，OFD 锁成功，第二个描述符被拒绝，关闭后可重新取锁。商业游戏、API 26 与 16 KiB 设备运行本轮未验收。
+
+## 2026-12-02 · 存档载入字体兼容修复（最终随包库）
+
+| 项目 | 本轮值 |
+| --- | --- |
+| 随包库 | `engine/src/main/jniLibs/arm64-v8a/libethornell.so` |
+| 大小 / SHA-256 | 26,908,280 字节；`d63d42256f87ac8429be535c6af482369f2752a6dfa19d3e87f8a4f47be706bb` |
+| 内嵌 source revision | `d9a742f4d0ef83f5c4d3e65cbde0663154ac2750` |
+| 本地补丁 | `0001`、`0002`、`0003`、`0006`、`0007`、`0008`（顺序见 `tools/ethornell/patches/README.md`） |
+| 来源状态 | `dirty=true`；`release_ready=false` |
+| 静态检查 | `verify_provenance.py --local-static --host-tag darwin-x86_64` 退出 0；tools **80/80**；Rust `ethornell-app` **581 passed / 13 ignored**、`ethornell-vm` **353 passed / 1 ignored** |
+
+### 根因
+
+真实商业样本在标题界面点「从途中开始」即中止。数值诊断显示 Graph92:9C 渲染文本时收到字体 id 134，而宿主字体表只有 `ＭＳ ゴシック`／`ＭＳ 明朝` 等少量登记项；该 id 来自存档或 `BGI.gdb` 全局数据中记录的 Windows 字体枚举结果，恢复后脚本继续用其绘制，触发 `無効なフォント番号` 致命错误而非内存或宿主崩溃。
+
+### 修复边界
+
+游戏脚本文本绘制路径（Graph92:9C、Graph92:1C/1D/1E、Graph91:88、Graph91 文本绘制）对未登记的非负字体 id 不再中止，继续以宿主字体渲染；该 id 不匹配命名字体变换，按默认度量处理。负值、测量（91:9B/92:99）与注册路径仍按未登记返回原错误。字体 intern 与命名注册仍使用严格查找。`B0:CF` 只清空字体文件资源，不重置已登记字体 id；原生子窗口文本（B0:1A）与输入框（B0:20）仍严格。绘制本身不按字面选择字形，因此这一容忍不改变既有可见排版。
+
+### 设备证据（隔离包 `com.tyranor.next.ethornelltest`）
+
+- 设备：Lenovo TB375FC（`HA2DY81R`），Android 16 / API 36。
+- 修复后点「从途中开始」可进入「读取存档」界面；`EthornellPrivateActivityTest#suppliedGamePrivateActivityLaunch` 观察 120 s 为 **`OK (1 test)`**，`phase=end` 时宿主仍存活，游戏 `savedata` 内 `BGIError.txt` 未更新。
+- 存档槽双击可进入游戏自身的「载入存档 / 请确认 YES / NO」弹窗；由用户手动点 YES 后游戏载入且未闪退。该确认弹窗对 adb 注入的 tap/swipe 不响应，因此自动化只验证到弹窗出现，不把注入点击写成通过。
+- 最终干净库（上表 SHA-256）在设备上重跑「从途中开始 → 读取存档」冒烟：**`OK (1 test)`**，宿主存活至观察结束，`BGIError.txt` 未更新。相比手动确认 YES 的构建，最终库仅移除了临时诊断文本并更新了对应单测。
+- 未验证：最终库上的手动 YES 交互、存档内容兼容与 PC 存档格式互通；`adb input` 对游戏自绘模态不生效的环境限制已如实记录，未用合成事件替代。
+
+下方 `2026-12-02 · d9a742f（本轮新库）` 记录当日早先产物，其库身份与设备结果不代表本次最终库。
+
+## 2026-12-02 · d9a742f（本轮新库）
+
+本节只对应下述新库、本轮宿主实现与 Pixel_Tablet AVD 结果。下方 `2026-11-26 · 2ccc6c7` 及更早章节全部是旧库/旧候选历史，不得把其中的设备、APK、Rust 或 JVM 结果当作本轮证据。
+
+### 当前库身份与静态检查
+
+| 项目 | 本轮值 |
+| --- | --- |
+| 随包库 | `engine/src/main/jniLibs/arm64-v8a/libethornell.so` |
+| 大小 / SHA-256 | 26,905,464 字节；`02c49404fa67fc0248a5f8084cfc8f67673192e34df599ef8c7e72b2676be1ee` |
+| 内嵌 source revision / provenance | `d9a742f4d0ef83f5c4d3e65cbde0663154ac2750` |
+| 本地补丁 | 仍为 `0001`、`0002`、`0003`、`0006`，顺序不变 |
+| 来源状态 | `dirty=true`；`release_ready=false` |
+
+主会话执行 `verify_provenance.py --local-static` 已退出 0。该结果只代表本次命令覆盖的静态 ELF、来源记录与 APK 字节检查，不代表 strict clean 来源审计、可复现构建、设备兼容或商业游戏兼容已经证明；`dirty=true` 与 `release_ready=false` 语义不变。
+
+### 本轮最终设备结果
+
+环境为 Pixel_Tablet AVD、Android 15（API 36）、`emulator-5554`，隔离包为 `com.tyranor.next.ethornelltest`。
+
+- `EthornellPrivateActivityTest#closeFixtureNormallyAndReenterAfterAcknowledgedExit`：**OK，1 test，7.139 s**。同一测试内完成两轮真实 `closed_event` → `destroy_ack` → 宿主 PID 退出 → 新 PID 重进；成功路径与轮间没有测试强杀。
+  此前失败已查明为模拟器“Process system/System UI isn't responding”系统 ANR 弹窗持有窗口焦点，使 `PAUSE_FOCUS` 保留。选择 Wait 清除该环境弹窗后通过；不得改写为产品关闭 bug 已修复，也不得省略此环境干扰。
+- `EthornellDeviceTest`：SJIS 与 GBK 各自 runner 均为 **`OK (10 tests)`**，实际均为 **5 项核心用例通过、5 项 assumption skip**，skip 不计通过。通过的核心用例覆盖：
+  1. ABI / `build_info`；
+  2. UTF-8、线程与 token；
+  3. 严格 GPU 四色/黑底像素，以及 Surface detach/reattach 和旧 generation 拒绝；
+  4. 原创 BP Closed；
+  5. 合成 VM 全局 user-data。
+
+  每种编码的 5 项跳过分别是未提供 `game_path` 的可选真实样本，以及仅允许 `com.tyranor.next.startuptest` 且要求 `startup_test=true` 的 4 项共享存储/Sys80/OFD 测试。本轮在 `ethornelltest` 下没有执行这些跳过项，不把它们写成通过。
+- `EthornellPauseDeviceTest`：**3/3 通过，3.655 s**。范围仅为直接 JNI 的暂停原因、时钟/CANCEL、Surface 与像素；不外推 Activity 焦点、音频路由或商业游戏。
+
+本轮宿主菜单实现包括一次性 game-menu/right-click 与 backlog/wheel 脉冲，以及恢复/焦点/Surface 门控；双指输入实现包括双指轻点右键、纵向双指滚轮、第二指取消或释放主左键、发生滚轮步进后抑制最终右键，并复用 `MultiTouchWheelTracker`。这些实现及下述 JVM 结果不等于真实 MotionEvent/Handler 集成、真实菜单焦点交错或真实触控手感已验收。
+
+### 其他已执行回归与未通过项
+
+| 范围 | 实际结果 | 边界 |
+| --- | --- | --- |
+| 目标 JVM | `MenuAction` / `TouchState` / `InputSink` / `Session` / `MultiTouchWheelTracker` 共 **60 tests 全过** | 目标 JVM 行为回归，不是设备触控或商业样本验收 |
+| tools | **80/80 通过** | 验证工具测试，不是 native 或游戏运行结果 |
+| Rust 当前临时最终源 | `ethornell-app` **575 passed / 13 ignored**；`ethornell-vm` **353 passed / 1 ignored** | ignored 不计通过；对应该临时最终源码树，不单独证明二进制可复现 |
+
+全量 JVM 共 983 tests，其中有 1 个既有 `RpgMakerStorageCommitTest.twoBridgeReplaysShareTheStoreLock` 失败、1 skipped，**不得宣称全量 JVM 通过**。engine lint 为 **54 errors / 260 warnings**，首个为既有 `HIDDeviceBLESteamController` `MissingPermission`，**不得宣称 lint 通过**。
+
+### 既有本地补丁未解决风险（本次未扩大重写）
+
+以下均为旧库同源补丁已有问题，不是 `2ccc6c7` → `d9a742f` 新增回归，也**尚未解决**：
+
+- hosted 构造缺 `savedata_user_root` 字段，影响非 Android hosted 编译；
+- `bgi-resource/./savedata/...` 可绕过资源隔离；
+- 裸名 metadata 资源回退未做 savedata 检查；
+- `probe_writable` 可能把 `BGI.gdb` / `BGI####.cad` 文件别名物化成目录；
+- 运行期目录重命名可绕过基于名称的隔离；
+- 子目录枚举可能误排合法嵌套 savedata；
+- OFD 锁测试覆盖仍有缺口；共享存储/OFD 本轮在 `ethornelltest` 下跳过。
+
+### 验证边界与验收环境事故
+
+合成 fixture、直接 JVM/JNI 与静态哈希验收均不等同真实游戏兼容。本轮没有执行真实触控手感或商业样本验收；真实 MotionEvent/Handler 集成、真实菜单焦点交错与商业游戏兼容性仍未验收。
+
+正式包 `com.tyranor.next` 曾因一次漏带 `TYRANOR_APPLICATION_ID` 的复跑命令被误装到 emulator，随后恢复隔离包。后续固定使用预期 `applicationId` 与 `ANDROID_SERIAL`，并核对安装目标，避免再次污染正式包或串错设备。
+
 ## 2026-11-26 · 2ccc6c7
 
 使用 NDK 28.0.13004108 和 Android API 26 构建 ARM64 运行库。ABI v1 头文件与上游逐字节一致，保留 15 个导出。运行库 SHA-256 为 `304874c12326f4b1a0cd1011c823a419355629d8f895c4cc456fe7eb420e8b60`（26,801,112 字节）。构建命令与四份补丁见 [provenance](../engine/src/main/jniLibs/arm64-v8a/libethornell.provenance.json)。

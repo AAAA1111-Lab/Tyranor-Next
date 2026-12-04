@@ -75,6 +75,9 @@ object PerGameSettingsStore {
     const val F_RPG_SAVE_INTEROP = "rpg_save_interop"
     const val F_RPG_MV_VERSION = "rpg_mv_engine_version"
     const val F_RPG_MZ_VERSION = "rpg_mz_engine_version"
+    // MZ（TynMZ-0.2）专有；只对 MZ 会话显示与消费
+    const val F_RPG_EFFEKSEER_MODE = "rpg_effekseer_mode"
+    const val F_RPG_AUDIO_STREAMING = "rpg_audio_streaming"
 
     // 输入重映射（虚拟按键 + 手柄映射）单游戏覆盖键（与 engine InputConfigStore 字面量锚定）
     const val F_INPUT_PAD_ENABLED = "input_pad_enabled"
@@ -177,6 +180,18 @@ object PerGameSettingsStore {
     const val F_RENPY_DONT_USE_GL2 = "renpy_dont_use_gl2"
     const val F_RENPY_RECOMPILE = "renpy_recompile"
 
+    // Ren'Py 8.6 运行时覆盖（null=跟随全局；与 EngineSettingsStore.KEY_RENPY86_* 同名）
+    const val F_RENPY86_HW_VIDEO = "renpy86_hw_video"
+    const val F_RENPY86_AUTOSAVE = "renpy86_autosave"
+    const val F_RENPY86_PHONE_SMALL_VARIANT = "renpy86_phone_small_variant"
+    const val F_RENPY86_VSYNC = "renpy86_vsync"
+    const val F_RENPY86_LESS_MEMORY = "renpy86_less_memory"
+    const val F_RENPY86_LESS_UPDATES = "renpy86_less_updates"
+    const val F_RENPY86_RECOMPILE = "renpy86_recompile"
+    const val F_RENPY86_VIRTUAL_KEYS = "renpy86_virtual_keys"
+    const val F_RENPY86_GAMEPAD = "renpy86_gamepad"
+    const val F_RENPY86_UPDATE_CHECK = "renpy86_update_check"
+
     // Ruffle 外置模块配置覆盖（与全局键同名；null=跟随全局）
     const val F_RUFFLE_SCREEN_TIMEOUT = "ruffle_screen_timeout"
     const val F_RUFFLE_BACKEND = "ruffle_backend"
@@ -209,6 +224,25 @@ object PerGameSettingsStore {
     const val F_EASYRPG_PATCH_MODE = "easyrpg_patch_mode"
     const val F_EASYRPG_TEST_PLAY = "easyrpg_test_play"
 
+    // YU-RIS 外置宿主配置覆盖（与全局键同名；null = 跟随全局）
+    const val F_YURIS_FPS = "yuris_fps"
+    const val F_YURIS_BACKEND = "yuris_backend"
+    const val F_YURIS_GPU_BACKEND = "yuris_gpu_backend"
+    const val F_YURIS_MOVIE_BACKEND = "yuris_movie_backend"
+    const val F_YURIS_SAVE_CODEC = "yuris_save_codec"
+    const val F_YURIS_PATCH = "yuris_patch"
+    const val F_YURIS_TRANSLATE = "yuris_translate"
+    const val F_YURIS_TRANSLATE_FILE = "yuris_translate_file"
+    const val F_YURIS_SHOW_FPS = "yuris_show_fps"
+    const val F_YURIS_SHOW_VERSION = "yuris_show_version"
+    const val F_YURIS_BILINEAR_SCALE = "yuris_bilinear_scale"
+    const val F_YURIS_FONT_FALLBACK = "yuris_font_fallback"
+    const val F_YURIS_PREFETCH = "yuris_prefetch"
+    const val F_YURIS_SNAPSHOT_DEFER = "yuris_snapshot_defer"
+    const val F_YURIS_DEBUG_LOG = "yuris_debug_log"
+    const val F_YURIS_MOUSE_MODE = "yuris_mouse_mode"
+    const val F_YURIS_AUDIO = "yuris_audio"
+
     // ONS 子对象键
     const val ONS_KEY = "ons"
 
@@ -235,6 +269,16 @@ object PerGameSettingsStore {
         if (gameId.isBlank()) return JSONObject()
         val row = GameOverridesRepository.loadRowBlocking(context, gameId) ?: return JSONObject()
         return runCatching { GameOverridePartitions.assemble(row) }.getOrDefault(JSONObject())
+    }
+
+    fun toGodotOverride(blob: JSONObject?): GodotSettings =
+        GodotSettings.fromJson(blob?.optJSONObject(GameOverridePartitions.KEY_GODOT_SETTINGS))
+
+    fun setGodotOverride(context: Context, gameId: String, settings: GodotSettings) {
+        val values = settings.toJson()
+        update(context, gameId) {
+            put(GameOverridePartitions.KEY_GODOT_SETTINGS, values.takeIf { it.length() > 0 })
+        }
     }
 
     fun toShiinaRioOverride(blob: JSONObject?): ShiinaRioSettings =
@@ -388,6 +432,42 @@ object PerGameSettingsStore {
         }
     }
 
+    /** 一次写入 Ren'Py 8.6 运行时的全部覆盖（null 删除该键 = 跟随全局），保留同一游戏的其他覆盖。 */
+    fun setRenPy86Overrides(context: Context, gameId: String, override: RenPy86Override) {
+        update(context, gameId) {
+            put(F_RENPY86_HW_VIDEO, override.hwVideo)
+            put(F_RENPY86_AUTOSAVE, override.autosave)
+            put(F_RENPY86_PHONE_SMALL_VARIANT, override.phoneSmallVariant)
+            put(F_RENPY86_VSYNC, override.vsync)
+            put(F_RENPY86_LESS_MEMORY, override.lessMemory)
+            put(F_RENPY86_LESS_UPDATES, override.lessUpdates)
+            put(F_RENPY86_RECOMPILE, override.recompile)
+            put(F_RENPY86_VIRTUAL_KEYS, override.virtualKeys)
+            put(F_RENPY86_GAMEPAD, override.gamepad)
+            put(F_RENPY86_UPDATE_CHECK, override.updateCheck)
+        }
+    }
+
+    /** Ren'Py 8.6 运行时覆盖快照 → 类型化模型（缺失字段=跟随全局，供 [EffectiveEngineSettings.mergeRenPy86] 使用）。 */
+    fun toRenPy86Override(json: JSONObject?): RenPy86Override? {
+        if (json == null) return null
+        fun boolOrNull(key: String): Boolean? = if (json.has(key)) json.optBoolean(key) else null
+        fun strOrNull(key: String): String? = if (json.has(key)) json.optString(key) else null
+        val override = RenPy86Override(
+            hwVideo = strOrNull(F_RENPY86_HW_VIDEO),
+            autosave = strOrNull(F_RENPY86_AUTOSAVE),
+            phoneSmallVariant = boolOrNull(F_RENPY86_PHONE_SMALL_VARIANT),
+            vsync = boolOrNull(F_RENPY86_VSYNC),
+            lessMemory = boolOrNull(F_RENPY86_LESS_MEMORY),
+            lessUpdates = boolOrNull(F_RENPY86_LESS_UPDATES),
+            recompile = boolOrNull(F_RENPY86_RECOMPILE),
+            virtualKeys = boolOrNull(F_RENPY86_VIRTUAL_KEYS),
+            gamepad = boolOrNull(F_RENPY86_GAMEPAD),
+            updateCheck = boolOrNull(F_RENPY86_UPDATE_CHECK),
+        )
+        return override.takeIf { it != RenPy86Override() }
+    }
+
     /**
      * Ren'Py 外置模块覆盖快照 → 类型化模型（缺失字段=跟随全局，
      * 供 [EffectiveEngineSettings.mergeRenPy] 使用）。版本键不在此列。
@@ -486,6 +566,41 @@ object PerGameSettingsStore {
             testPlay = boolOrNull(F_EASYRPG_TEST_PLAY),
         )
         return override.takeIf { it != EasyRpgOverride() }
+    }
+
+    /**
+     * YU-RIS 外置宿主覆盖快照 → 类型化模型（缺失键 / null = 跟随全局，
+     * 供 [EffectiveEngineSettings.mergeYuris] 使用）。枚举字段去空白并小写；
+     * 翻译两项不跟随全局，只在这里取到；全部缺失时返回 null 表示「无覆盖」。
+     */
+    fun toYurisOverride(json: JSONObject?): YurisOverride? {
+        if (json == null) return null
+        fun hasValue(key: String): Boolean = json.has(key) && !json.isNull(key)
+        fun boolOrNull(key: String): Boolean? = if (hasValue(key)) json.optBoolean(key) else null
+        fun strLowerOrNull(key: String): String? =
+            if (hasValue(key)) json.optString(key).trim().lowercase(Locale.ROOT) else null
+        fun rawStrOrNull(key: String): String? =
+            if (hasValue(key)) json.optString(key).trim() else null
+        val override = YurisOverride(
+            fps = rawStrOrNull(F_YURIS_FPS),
+            backend = strLowerOrNull(F_YURIS_BACKEND),
+            gpuBackend = strLowerOrNull(F_YURIS_GPU_BACKEND),
+            movieBackend = strLowerOrNull(F_YURIS_MOVIE_BACKEND),
+            saveCodec = strLowerOrNull(F_YURIS_SAVE_CODEC),
+            patch = strLowerOrNull(F_YURIS_PATCH),
+            translate = boolOrNull(F_YURIS_TRANSLATE),
+            translateFile = rawStrOrNull(F_YURIS_TRANSLATE_FILE),
+            showFps = boolOrNull(F_YURIS_SHOW_FPS),
+            showVersion = boolOrNull(F_YURIS_SHOW_VERSION),
+            bilinearScale = boolOrNull(F_YURIS_BILINEAR_SCALE),
+            fontFallback = boolOrNull(F_YURIS_FONT_FALLBACK),
+            prefetch = boolOrNull(F_YURIS_PREFETCH),
+            snapshotDefer = boolOrNull(F_YURIS_SNAPSHOT_DEFER),
+            debugLog = boolOrNull(F_YURIS_DEBUG_LOG),
+            mouseMode = boolOrNull(F_YURIS_MOUSE_MODE),
+            audio = boolOrNull(F_YURIS_AUDIO),
+        )
+        return override.takeIf { it != YurisOverride() }
     }
 
     /**

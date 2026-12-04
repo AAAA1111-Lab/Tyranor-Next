@@ -388,16 +388,28 @@ internal fun shelfCatalogCoverHeightFactor(uri: String): Float {
     return 1f - t * COVER_HEIGHT_VARIANCE
 }
 
-/** 为藏书阁「书脊立排」单层计算各相邻书本之间的像素缝宽（长度为 `(uris.size - 1).coerceAtLeast(0)`）。 */
+/**
+ * 为藏书阁「书脊立排」一层计算各相邻书本之间的像素缝宽（长度为 `(count - 1).coerceAtLeast(0)`）。
+ *
+ * [uriAt] 按层内下标取书的身份：切换陈列时同一层会被外推几十次，按行缓存几何即可，
+ * 不必每次先 `subList(...).map { it.uri }` 拼一份临时列表（一次切换能省下几百次列表分配）。
+ */
+internal fun allocateShelfCatalogSpineGapsPx(
+    count: Int,
+    uriAt: (Int) -> String,
+    density: Float,
+): IntArray {
+    if (count <= 1 || density <= 0f) return IntArray(0)
+    return IntArray(count - 1) { i ->
+        (shelfCatalogSpineGapDp(uriAt(i), uriAt(i + 1)) * density).roundToInt().coerceAtLeast(1)
+    }
+}
+
+/** [allocateShelfCatalogSpineGapsPx] 的列表版（书架每层组合时用，只算一次）。 */
 internal fun allocateShelfCatalogSpineGapsPx(
     uris: List<String>,
     density: Float,
-): List<Int> {
-    if (uris.size <= 1 || density <= 0f) return emptyList()
-    return List(uris.size - 1) { i ->
-        (shelfCatalogSpineGapDp(uris[i], uris[i + 1]) * density).roundToInt().coerceAtLeast(1)
-    }
-}
+): List<Int> = allocateShelfCatalogSpineGapsPx(uris.size, { uris[it] }, density).toList()
 
 /**
  * 为藏书阁「书脊立排」单层分配各本的像素宽度：
@@ -405,24 +417,25 @@ internal fun allocateShelfCatalogSpineGapsPx(
  * 仅当整层自然宽加缝宽（及未满层末本斜倚余量）超出柜内可用宽度 [innerWidthPx] 时才按比例微收，防止越出柜柱。
  */
 internal fun allocateShelfCatalogSpineWidths(
-    uris: List<String>,
+    count: Int,
+    uriAt: (Int) -> String,
     maxColumns: Int,
     baseCellWidthPx: Float,
     innerWidthPx: Int,
     gapsSumPx: Int,
     trailingLeanReservePx: Float = 0f,
-): List<Int> {
-    val n = uris.size
-    if (n == 0) return emptyList()
+): IntArray {
+    val n = count
+    if (n == 0) return IntArray(0)
     if (maxColumns <= 0 || innerWidthPx <= 0 || baseCellWidthPx <= 0f) {
-        return List(n) { 0 }
+        return IntArray(n)
     }
-    val rawWidths = FloatArray(n) { baseCellWidthPx * shelfCatalogSpineThicknessFactor(uris[it]) }
+    val rawWidths = FloatArray(n) { baseCellWidthPx * shelfCatalogSpineThicknessFactor(uriAt(it)) }
     val reserve = if (n in 2 until maxColumns) trailingLeanReservePx.coerceAtLeast(0f).roundToInt() else 0
     val budgetPx = (innerWidthPx - gapsSumPx - reserve).coerceAtLeast(n)
     val naturalRounded = IntArray(n) { rawWidths[it].roundToInt().coerceAtLeast(1) }
     if (naturalRounded.sum() <= budgetPx) {
-        return naturalRounded.toList()
+        return naturalRounded
     }
     val rawSum = rawWidths.sum()
     val scale = if (rawSum > 0f) budgetPx.toFloat() / rawSum else 1f
@@ -442,7 +455,69 @@ internal fun allocateShelfCatalogSpineWidths(
         out[i] = w
         cumInt += w
     }
-    return out.toList()
+    return out
+}
+
+/** [allocateShelfCatalogSpineWidths] 的列表版（书架每层组合时用，只算一次）。 */
+internal fun allocateShelfCatalogSpineWidths(
+    uris: List<String>,
+    maxColumns: Int,
+    baseCellWidthPx: Float,
+    innerWidthPx: Int,
+    gapsSumPx: Int,
+    trailingLeanReservePx: Float = 0f,
+): List<Int> = allocateShelfCatalogSpineWidths(
+    count = uris.size,
+    uriAt = { uris[it] },
+    maxColumns = maxColumns,
+    baseCellWidthPx = baseCellWidthPx,
+    innerWidthPx = innerWidthPx,
+    gapsSumPx = gapsSumPx,
+    trailingLeanReservePx = trailingLeanReservePx,
+).toList()
+
+/**
+ * 藏书阁「书脊立排」一层的像素几何：每本宽度与每本左缘距行首左缘的偏移（前面各本的宽度 + 层内缝宽之和）。
+ *
+ * 只由（层的书单、列数、柜内可用宽度、density）决定，一次切换里反复外推用的是同一份：[extrapolateRect]
+ * 按行缓存它，避免每一本都重算整层的缝宽 / 宽度分配。
+ */
+internal class ShelfCatalogSpineRowGeometry(
+    private val widthsPx: IntArray,
+    private val offsetsPx: FloatArray,
+) {
+    fun widthPx(col: Int): Int = widthsPx[col]
+
+    fun offsetPx(col: Int): Float = offsetsPx[col]
+}
+
+/** 算出「从某一行首本起、共 [rowCount] 本」的一层书脊几何（纯数学，与逐层实际排布同源）。 */
+internal fun shelfCatalogSpineRowGeometry(
+    rowCount: Int,
+    uriAt: (Int) -> String,
+    grid: ShelfCatalogGridMetrics,
+): ShelfCatalogSpineRowGeometry {
+    if (rowCount <= 0) return ShelfCatalogSpineRowGeometry(IntArray(0), FloatArray(0))
+    val gaps = allocateShelfCatalogSpineGapsPx(rowCount, uriAt, grid.density)
+    var gapsSum = 0
+    for (gap in gaps) gapsSum += gap
+    val widths = allocateShelfCatalogSpineWidths(
+        count = rowCount,
+        uriAt = uriAt,
+        maxColumns = grid.columns,
+        baseCellWidthPx = grid.baseCellWidthPx,
+        innerWidthPx = grid.innerWidthPx,
+        gapsSumPx = gapsSum,
+        trailingLeanReservePx = grid.trailingLeanReservePx,
+    )
+    val offsets = FloatArray(rowCount)
+    var acc = 0f
+    for (i in 0 until rowCount) {
+        offsets[i] = acc
+        // 与逐层排布完全同一个加法顺序（先宽、后缝），保证数值逐位一致
+        acc += if (i < gaps.size) widths[i] + gaps[i] else widths[i]
+    }
+    return ShelfCatalogSpineRowGeometry(widths, offsets)
 }
 
 /** 竖排未满层末尾那本书自然向左靠在前一本肩上的斜倚角度（度），右下角微抬不刺穿搁板。 */
@@ -617,6 +692,20 @@ internal class ShelfCatalogStage {
     var lentAlpha by mutableFloatStateOf(1f)
         internal set
 
+    /**
+     * 藏书阁与书架之间交接动画（飞入编队 / 落回书架 / 打断收尾）的在场计数，与翻开的书用的是同一个
+     * [ShelfHandoffMoves]：`begin` 到 `end` 之间书架前景逐帧都在变，停稳缓存与书脊 / 倒影离屏层都不能复用。
+     *
+     * 飞入的第一帧 [lentUris] 就写进来了（书架那一排书要藏起来），但此刻编队才刚起飞——原来按
+     * `lentUris.isNotEmpty()` 判定「正在动」，于是整个藏书阁会话期间书架都退不回停稳缓存：背景粒子
+     * 每出一帧都要把被盖住的六十多本书与倒影重录一遍。改成按交接计数判定后，飞入编队落位、交接淡出走完
+     * 就算停稳（那一排书藏在藏书阁后面，缓存出来的画面与直绘一致），关阁退场一开始又立刻回到「正在动」。
+     */
+    internal val handoff = ShelfHandoffMoves()
+
+    /** 藏书阁与书架之间的交接此刻是否已经停稳：飞入编队 / 落回书架都走完了，书架前景不再逐帧变化。 */
+    val lentSettled: Boolean get() = handoff.settled.value
+
     var pendingFocusUri by mutableStateOf<String?>(null)
         private set
 
@@ -744,6 +833,7 @@ internal class ShelfCatalogStage {
     }
 
     fun release() {
+        handoff.reset()
         lentUris = emptySet()
         lentAlpha = 1f
         recedeProgress = 0f
@@ -894,6 +984,21 @@ internal class ShelfCatalogStage {
     }
 
 }
+
+/** 藏书阁舞台退到位的判据：`recedeProgress` 到这里就当作已经完全退到藏书阁后面。 */
+internal const val SHELF_CATALOG_REST_RECEDE = 0.999f
+
+/**
+ * 书架前景此刻是否必须退出停稳缓存 / 书脊与倒影的离屏层：藏书阁的交接动画还在走，或舞台还没退到位。
+ *
+ * - 飞入编队还在飞、落回书架还在落、关阁退场刚开始（[lentSettled] 为假）：书架上的那一排书正在逐帧淡出 / 淡入；
+ * - 舞台还在退（0 < recedeProgress < [SHELF_CATALOG_REST_RECEDE]）：整排书与倒影正被逐帧缩放、压暗。
+ *
+ * 两者都不成立（没有开阁、或已经停稳且完全退到位）时书架可以复用停稳缓存：被藏书阁盖住的那六十多本书与倒影
+ * 只需一次 blit，背景粒子每出一帧不再把它们全部重放一遍。
+ */
+internal fun shelfCatalogShelfBusy(lentSettled: Boolean, recedeProgress: Float): Boolean =
+    !lentSettled || (recedeProgress > 0f && recedeProgress < SHELF_CATALOG_REST_RECEDE)
 
 /** 飞行编队中单本书盒的起止契约（含目标书格陈列模式、末书斜倚角、当前高亮态及绘制层级优先级）。 */
 internal class ShelfCatalogBookFlight(
@@ -1218,6 +1323,7 @@ internal class ShelfCatalogMotion(
     private val stage: ShelfCatalogStage,
     private val initialAnchorUri: String?,
     initialLayoutMode: ShelfCatalogLayoutMode = ShelfCatalogLayoutMode.SPINES,
+    private val animatorsEnabled: () -> Boolean = ValueAnimator::areAnimatorsEnabled,
 ) {
     val progress = Animatable(if (enhanced) 0f else 1f)
     private val troupeFlight = Animatable(0f)
@@ -1238,6 +1344,27 @@ internal class ShelfCatalogMotion(
 
     var activeTroupe by mutableStateOf<List<ShelfCatalogBookFlight>>(emptyList())
         private set
+
+    /**
+     * 藏书阁书脊面 / 封面面此刻是否要走离屏缓存（见 [shelfCatalogFaceCache]）。
+     *
+     * 只有动画窗口期才建层：入场编队与整壁缩放（`!hasEntered`）、书脊 ↔ 封面切换（`morphing`）、
+     * 关阁 / 点选退场以及飞行编队的书（`activeTroupe`）。退场交还后立即释放离屏层，即使覆盖层仍在等待抬手。
+     * 这些窗口里书脊的竖排宋体书名带
+     * `Shadow(blurRadius)`，每帧都被缩放 / 旋转 / 改透明度，几百条 `AtlasTextOp` 每帧重算一遍模糊；
+     * 光栅进离屏纹理后每帧只做一次 blit。**静止稳态立刻切回 `CompositingStrategy.Auto`**，
+     * 静置像素与没有缓存时逐位一致（离屏层按节点边界裁切，常驻会让书脊外发光少一圈）。
+     *
+     * 在图层块里读：进出窗口只失效这一层，不触发重组。
+     */
+    internal val faceCache: () -> Boolean = {
+        !delivered && shelfCatalogFacesCached(
+            entered = hasEntered,
+            morphing = morphing,
+            closing = closing,
+            troupe = activeTroupe.isNotEmpty(),
+        )
+    }
 
     private val initialShelfOrigins: List<ShelfCatalogBookOrigin> = if (enhanced) stage.visibleOrigins() else emptyList()
     private val initialShelfSize = stage.stageSize()
@@ -1267,7 +1394,7 @@ internal class ShelfCatalogMotion(
     internal var allGamesSnapshot: List<ScanGame> = emptyList()
     internal var filteredGamesSnapshot: List<ScanGame> = emptyList()
 
-    private var delivered = false
+    private var delivered by mutableStateOf(false)
     private var interrupting = false
     private var transitionJob: Job? = null
     private var exitFocusToken: Int? = null
@@ -1340,6 +1467,7 @@ internal class ShelfCatalogMotion(
         for (i in filtered.indices) {
             indexLookup[filtered[i].uri] = i
         }
+        clearSpineRowCache()
     }
 
     private fun gameByUri(uri: String): ScanGame? =
@@ -1450,9 +1578,14 @@ internal class ShelfCatalogMotion(
 
     private val gridMetrics = HashMap<ShelfCatalogLayoutMode, ShelfCatalogGridMetrics>()
 
+    /** 按行缓存的「书脊立排」层几何（见 [cachedSpineRowGeometry]）：一次切换里同一层被外推几十次。 */
+    private val spineRowCache = HashMap<Int, ShelfCatalogSpineRowGeometry>()
+    private var spineRowCacheGames: List<ScanGame>? = null
+
     /** 书柜报告自己这一种陈列的网格几何（组合时更新）：变形里给「看不见的书」按规则外推位置用。 */
     fun reportGrid(mode: ShelfCatalogLayoutMode, metrics: ShelfCatalogGridMetrics) {
         gridMetrics[mode] = metrics
+        clearSpineRowCache()
     }
 
     private var morphGeneration = 0
@@ -1541,21 +1674,15 @@ internal class ShelfCatalogMotion(
             )
         }
         val refStart = refRow * grid.columns
-        val refEnd = (refStart + grid.columns).coerceAtMost(games.size)
-        val refUris = games.subList(refStart, refEnd).map { it.uri }
-        val refGaps = allocateShelfCatalogSpineGapsPx(refUris, grid.density)
-        val refWidths = allocateShelfCatalogSpineWidths(
-            uris = refUris,
-            maxColumns = grid.columns,
-            baseCellWidthPx = grid.baseCellWidthPx,
-            innerWidthPx = grid.innerWidthPx,
-            gapsSumPx = refGaps.sum(),
-            trailingLeanReservePx = grid.trailingLeanReservePx,
-        )
-        var refOffsetX = 0f
-        for (c in 0 until refCol) {
-            refOffsetX += refWidths[c] + refGaps[c]
+        val refCount = grid.columns.coerceAtMost(games.size - refStart)
+        if (refCount <= 0) {
+            return anchor.rect.translate(
+                (col - refCol) * grid.pitchX,
+                (row - refRow) * grid.pitchY,
+            )
         }
+        val refGeometry = cachedSpineRowGeometry(games, refRow, refStart, refCount, grid)
+        val refOffsetX = refGeometry.offsetPx(refCol)
         val refLeanShift = shelfCatalogEndBookLeanShiftPx(
             leanDegrees = anchor.leanDegrees,
             bookHeightPx = anchor.rect.height,
@@ -1564,32 +1691,73 @@ internal class ShelfCatalogMotion(
         val booksStartX = anchor.rect.left - refLeanShift - refOffsetX
 
         val targetStart = row * grid.columns
-        val targetEnd = (targetStart + grid.columns).coerceAtMost(games.size)
-        val targetUris = games.subList(targetStart, targetEnd).map { it.uri }
-        val targetGaps = allocateShelfCatalogSpineGapsPx(targetUris, grid.density)
-        val targetWidths = allocateShelfCatalogSpineWidths(
-            uris = targetUris,
-            maxColumns = grid.columns,
-            baseCellWidthPx = grid.baseCellWidthPx,
-            innerWidthPx = grid.innerWidthPx,
-            gapsSumPx = targetGaps.sum(),
-            trailingLeanReservePx = grid.trailingLeanReservePx,
-        )
-        var targetOffsetX = 0f
-        for (c in 0 until col) {
-            targetOffsetX += targetWidths[c] + targetGaps[c]
+        val targetCount = grid.columns.coerceAtMost(games.size - targetStart)
+        if (targetCount <= 0) {
+            return anchor.rect.translate(
+                (col - refCol) * grid.pitchX,
+                (row - refRow) * grid.pitchY,
+            )
         }
-        val targetW = targetWidths[col].toFloat().coerceAtLeast(1f)
+        val targetGeometry = cachedSpineRowGeometry(games, row, targetStart, targetCount, grid)
+        val targetOffsetX = targetGeometry.offsetPx(col)
+        val targetW = targetGeometry.widthPx(col).toFloat().coerceAtLeast(1f)
         val targetH = (grid.maxBookHeightPx * shelfCatalogSpineHeightFactor(targetUri)).coerceAtLeast(1f)
         val targetLean = shelfCatalogEndBookLeanDegrees(
             colIndex = col,
-            tierCount = targetUris.size,
+            tierCount = targetCount,
             maxColumns = grid.columns,
             isCurrent = targetUri == currentFocusUri,
         )
         val targetLeanShift = shelfCatalogEndBookLeanShiftPx(targetLean, targetH, targetW)
         val targetLeft = booksStartX + targetOffsetX + targetLeanShift
         return Rect(targetLeft, targetBottom - targetH, targetLeft + targetW, targetBottom)
+    }
+
+    /**
+     * 一次切换里同一层书脊会被外推几十次（起点 / 终点 / 飞进来的书各来一遍），每层几何只算一次并缓存。
+     * 书单换了一批（搜索 / 筛选）或书柜重新上报网格时整表作废，保证算出来的数值与逐层现算逐位一致。
+     */
+    private fun cachedSpineRowGeometry(
+        games: List<ScanGame>,
+        row: Int,
+        rowStart: Int,
+        rowCount: Int,
+        grid: ShelfCatalogGridMetrics,
+    ): ShelfCatalogSpineRowGeometry {
+        if (spineRowCacheGames !== games) {
+            spineRowCache.clear()
+            spineRowCacheGames = games
+        }
+        return spineRowCache.getOrPut(row) {
+            shelfCatalogSpineRowGeometry(rowCount, { games[rowStart + it].uri }, grid)
+        }
+    }
+
+    /** 丢掉按行缓存的书脊几何（书单 / 网格 / 列数变了）。 */
+    private fun clearSpineRowCache() {
+        spineRowCache.clear()
+        spineRowCacheGames = null
+    }
+
+    /**
+     * 看不见的书在 [mode] 陈列里的斜倚角度：与 [extrapolateRect] 同一套网格规则——书脊立排未满一层的末本向左靠，其余立直。
+     * 按引擎分架或没有网格参照时返回 0。
+     */
+    internal fun extrapolateLean(
+        mode: ShelfCatalogLayoutMode,
+        index: Int,
+        games: List<ScanGame> = filteredGamesSnapshot,
+    ): Float {
+        if (mode != ShelfCatalogLayoutMode.SPINES || index < 0 || index >= games.size) return 0f
+        val grid = gridMetrics[mode] ?: return 0f
+        if (grid.grouped || grid.columns <= 0) return 0f
+        val rowStart = index / grid.columns * grid.columns
+        return shelfCatalogEndBookLeanDegrees(
+            colIndex = index - rowStart,
+            tierCount = (games.size - rowStart).coerceAtMost(grid.columns),
+            maxColumns = grid.columns,
+            isCurrent = games[index].uri == currentFocusUri,
+        )
     }
 
     /**
@@ -1616,7 +1784,7 @@ internal class ShelfCatalogMotion(
     }
 
     private fun beginSwitch(target: ShelfCatalogLayoutMode) {
-        if (!enhanced || !hasEntered || closing || !ValueAnimator.areAnimatorsEnabled()) {
+        if (!enhanced || !hasEntered || closing || !animatorsEnabled()) {
             settleEntryNow()
             changeLayout(target)
             return
@@ -1643,9 +1811,15 @@ internal class ShelfCatalogMotion(
         }
         // 旧陈列里每本书的起点：测得的位置，没组合出来的按网格外推；只留与视口有交叠的
         val sources = HashMap<String, Rect>()
-        for ((i, game) in games.withIndex()) {
-            val rect = from[game.uri]?.rect ?: extrapolateRect(from, fromMode, i, indexByUri, games) ?: continue
-            if (viewport.width <= 0f || rect.overlaps(viewport)) sources[game.uri] = rect
+        val sourceLeans = HashMap<String, Float>()
+        for (i in games.indices) {
+            val game = games[i]
+            val measured = from[game.uri]
+            val rect = measured?.rect ?: extrapolateRect(from, fromMode, i, indexByUri, games) ?: continue
+            if (viewport.width <= 0f || rect.overlaps(viewport)) {
+                sources[game.uri] = rect
+                sourceLeans[game.uri] = measured?.leanDegrees ?: extrapolateLean(fromMode, i, games)
+            }
         }
         if (sources.isEmpty()) {
             changeLayout(target)
@@ -1665,6 +1839,7 @@ internal class ShelfCatalogMotion(
                 toMode = target,
                 isCurrent = uri == currentFocusUri,
                 delay = (rank * MORPH_STAGGER).coerceAtMost(MORPH_MAX_DELAY),
+                fromLean = sourceLeans[uri] ?: 0f,
             )
         }
         // 同一帧里：新陈列上场、旧书从原位换成变形卡片（卡片此刻与旧书完全重合），真正的书槽藏起来
@@ -1692,21 +1867,34 @@ internal class ShelfCatalogMotion(
                 val to = snapshotVisibleSlots(mode = target, includePartial = true, viewport = targetViewport)
                 for (flight in flights) {
                     val index = indexByUri[flight.game.uri] ?: -1
-                    val dst = to[flight.game.uri]?.rect ?: extrapolateRect(to, target, index, indexByUri, games)
-                    if (dst != null) flight.toRect = dst else flight.vanish = true
+                    val measured = to[flight.game.uri]
+                    val dst = measured?.rect ?: extrapolateRect(to, target, index, indexByUri, games)
+                    if (dst != null) {
+                        // 倾角先于终点写入：图层块读到终点时，倾角已是落位时真书的样子
+                        flight.toLean = measured?.leanDegrees ?: extrapolateLean(target, index, games)
+                        flight.toRect = dst
+                    } else {
+                        flight.vanish = true
+                    }
                 }
                 // 旧陈列里看不见、新陈列里看得见的书：从旧陈列外推的位置飞进来；外推不出来的就在自己的落点上浮现
                 val arrivals = ArrayList<ShelfCatalogMorphFlight>()
                 val arrivalRects = HashMap<String, Rect>()
-                for ((i, game) in games.withIndex()) {
+                val arrivalLeans = HashMap<String, Float>()
+                for (i in games.indices) {
+                    val game = games[i]
                     if (game.uri in sources) continue
-                    val dst = to[game.uri]?.rect ?: extrapolateRect(to, target, i, indexByUri, games) ?: continue
+                    val measured = to[game.uri]
+                    val dst = measured?.rect ?: extrapolateRect(to, target, i, indexByUri, games) ?: continue
                     if (targetViewport.width > 0f && !dst.overlaps(targetViewport)) continue
                     arrivalRects[game.uri] = dst
+                    arrivalLeans[game.uri] = measured?.leanDegrees ?: extrapolateLean(target, i, games)
                 }
                 arrivalRects.entries.sortedBy { (_, rect) -> distanceToCenter(rect) }.forEachIndexed { rank, (uri, dst) ->
                     val game = byUri[uri] ?: return@forEachIndexed
-                    val src = extrapolateRect(from, fromMode, indexByUri[uri] ?: -1, indexByUri, games)
+                    val srcIndex = indexByUri[uri] ?: -1
+                    val src = extrapolateRect(from, fromMode, srcIndex, indexByUri, games)
+                    val landingLean = arrivalLeans[uri] ?: 0f
                     arrivals += ShelfCatalogMorphFlight(
                         generation = generation,
                         game = game,
@@ -1717,7 +1905,11 @@ internal class ShelfCatalogMotion(
                         isCurrent = uri == currentFocusUri,
                         delay = (rank * MORPH_STAGGER).coerceAtMost(MORPH_MAX_DELAY),
                         appear = src == null,
-                    ).also { it.toRect = dst }
+                        fromLean = if (src == null) landingLean else extrapolateLean(fromMode, srcIndex, games),
+                    ).also {
+                        it.toLean = landingLean
+                        it.toRect = dst
+                    }
                 }
                 if (arrivals.isNotEmpty()) {
                     hiddenSlotUris = hiddenSlotUris + arrivals.map { it.game.uri }
@@ -1757,6 +1949,7 @@ internal class ShelfCatalogMotion(
      */
     private fun settleEntryNow() {
         if (closing || hasEntered) return
+        stage.handoff.reset()
         transitionJob?.cancel()
         transitionJob = null
         activeTroupe = emptyList()
@@ -1784,34 +1977,27 @@ internal class ShelfCatalogMotion(
         // 此时不能按「进度 0」回到上一轮的起点（封面卡片闪一下），它们仍是放完时的样子
         val progress = shelfCatalogMorphProgressSeen(flight.generation, morphGeneration, morphProgress.value)
         val origin = overlayOrigin
-        val hasTarget = flight.toRect != null
+        val target = flight.toRect
         val cached = flight.cachedPose
-        if (cached != null &&
-            flight.cachedProgress == progress &&
-            flight.cachedOriginX == origin.x &&
-            flight.cachedOriginY == origin.y &&
-            flight.cachedHasTarget == hasTarget
-        ) {
+        if (flight.cachedProgress == progress && flight.cachedOrigin == origin && flight.cachedTarget === target) {
             return cached
         }
         val t = ((progress - flight.delay) / (1f - flight.delay)).coerceAtLeast(0f)
         val from = flight.fromRect
-        val to = flight.toRect ?: from
-        val k = if (hasTarget) t else 0f
+        val to = target ?: from
+        val k = if (target != null) t else 0f
         val arc = -kotlin.math.min(from.height, to.height) * MORPH_ARC * kotlin.math.sin(Math.PI * t.coerceIn(0f, 1f)).toFloat()
-        return ShelfCatalogMorphPose(
-            left = from.left + (to.left - from.left) * k - origin.x,
-            top = from.top + (to.top - from.top) * k + arc - origin.y,
-            width = from.width + (to.width - from.width) * k,
-            height = from.height + (to.height - from.height) * k,
-            t = t,
-        ).also {
-            flight.cachedProgress = progress
-            flight.cachedOriginX = origin.x
-            flight.cachedOriginY = origin.y
-            flight.cachedHasTarget = hasTarget
-            flight.cachedPose = it
-        }
+        cached.left = from.left + (to.left - from.left) * k - origin.x
+        cached.top = from.top + (to.top - from.top) * k + arc - origin.y
+        cached.width = from.width + (to.width - from.width) * k
+        cached.height = from.height + (to.height - from.height) * k
+        cached.t = t
+        // 斜倚与位置同一条进度，落位时保持真书的角度。
+        cached.lean = flight.fromLean + ((if (target != null) flight.toLean else flight.fromLean) - flight.fromLean) * k
+        flight.cachedProgress = progress
+        flight.cachedOrigin = origin
+        flight.cachedTarget = target
+        return cached
     }
 
     private fun enteringTroupe(): List<ShelfCatalogBookFlight> =
@@ -1826,6 +2012,9 @@ internal class ShelfCatalogMotion(
         interrupting = true
         exitFocusToken?.let(stage::clearPendingFocus)
         val running = transitionJob
+        // 先登记「书架还在动」再取消退场：被取消的那一段在 finally 里 end 一次，计数不会归零，
+        // 后面的弹簧接着当前位置走完才算停稳（与翻开的书同一个做法，见 ShelfHandoffMoves）。
+        val handoffGeneration = stage.handoff.begin()
         transitionJob = scope.launch {
             try {
                 running?.cancelAndJoin()
@@ -1857,13 +2046,14 @@ internal class ShelfCatalogMotion(
                 }
             } finally {
                 withContext(NonCancellable) { deliver() }
+                stage.handoff.end(handoffGeneration)
             }
         }
     }
 
     internal suspend fun enter() {
         stage.exitInterrupt = { interruptExit() }
-        if (!enhanced || !ValueAnimator.areAnimatorsEnabled()) {
+        if (!enhanced || !animatorsEnabled()) {
             hiddenSlotUris = emptySet()
             hasEntered = true
             progress.snapTo(1f)
@@ -1917,40 +2107,47 @@ internal class ShelfCatalogMotion(
         val troupeUris = troupe.map { it.game.uri }.toSet()
         transitionJob?.cancel()
         transitionJob = scope.launch {
-            if (troupe.isNotEmpty()) {
-                hiddenSlotUris = troupeUris
-                activeTroupe = troupe
-                troupePresence.snapTo(1f)
-                troupeFlight.snapTo(0f)
-                // 等待 2 帧完成组合提交与首帧 t=0 光栅化上传并盖住单排书盒，再隐藏原槽位并开跑弹簧，彻底杜绝首帧卡顿吃掉动画
-                withFrameNanos { }
-                if (closing) return@launch
-                stage.lentAlpha = 0f
-                stage.lentUris = troupeUris
-                withFrameNanos { }
-                if (closing) return@launch
-            } else {
-                hiddenSlotUris = emptySet()
-            }
-            coroutineScope {
-                launch {
-                    progress.animateTo(1f, CATALOG_ENTER_SPRING) {
-                        stage.recedeProgress = value
-                    }
+            // 编队一起飞书架上的那一排书就在逐帧淡出：从这一刻到交接淡出走完都算「书架正在动」
+            val handoffGeneration = stage.handoff.begin()
+            try {
+                if (troupe.isNotEmpty()) {
+                    hiddenSlotUris = troupeUris
+                    activeTroupe = troupe
+                    troupePresence.snapTo(1f)
+                    troupeFlight.snapTo(0f)
+                    // 等待 2 帧完成组合提交与首帧 t=0 光栅化上传并盖住单排书盒，再隐藏原槽位并开跑弹簧，彻底杜绝首帧卡顿吃掉动画
+                    withFrameNanos { }
+                    if (closing) return@launch
+                    stage.lentAlpha = 0f
+                    stage.lentUris = troupeUris
+                    withFrameNanos { }
+                    if (closing) return@launch
+                } else {
+                    hiddenSlotUris = emptySet()
                 }
-                if (activeTroupe.isNotEmpty()) {
+                coroutineScope {
                     launch {
-                        troupeFlight.animateTo(1f, CATALOG_FLIGHT_ENTER_SPRING)
+                        progress.animateTo(1f, CATALOG_ENTER_SPRING) {
+                            stage.recedeProgress = value
+                        }
+                    }
+                    if (activeTroupe.isNotEmpty()) {
+                        launch {
+                            troupeFlight.animateTo(1f, CATALOG_FLIGHT_ENTER_SPRING)
+                        }
                     }
                 }
-            }
-            if (!closing && activeTroupe.isNotEmpty()) {
-                hiddenSlotUris = emptySet()
-                troupePresence.animateTo(0f, tween(CATALOG_HANDOFF_MS, easing = FastOutSlowInEasing))
-                if (!closing) activeTroupe = emptyList()
-            }
-            if (!closing) {
-                hasEntered = true
+                if (!closing && activeTroupe.isNotEmpty()) {
+                    hiddenSlotUris = emptySet()
+                    troupePresence.animateTo(0f, tween(CATALOG_HANDOFF_MS, easing = FastOutSlowInEasing))
+                    if (!closing) activeTroupe = emptyList()
+                }
+                if (!closing) {
+                    hasEntered = true
+                }
+            } finally {
+                // 编队落位、交接淡出走完：书架那一排书已经不再逐帧变化，停稳缓存与离屏层可以复用
+                stage.handoff.end(handoffGeneration)
             }
         }
     }
@@ -1975,7 +2172,7 @@ internal class ShelfCatalogMotion(
             dismissImmediately()
             return
         }
-        if (!enhanced || !ValueAnimator.areAnimatorsEnabled()) {
+        if (!enhanced || !animatorsEnabled()) {
             onFocusGame(game)
             deliver()
             return
@@ -1991,6 +2188,8 @@ internal class ShelfCatalogMotion(
 
         transitionJob?.cancel()
         transitionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // 点选退场：书从书阁飞回书架、书架上的书逐帧浮现，交接计数从这一刻起
+            val handoffGeneration = stage.handoff.begin()
             try {
                 stage.lentAlpha = 0f
                 stage.lentUris = stage.lentUris + takeoffs.keys + game.uri
@@ -2097,6 +2296,7 @@ internal class ShelfCatalogMotion(
                 }
             } finally {
                 if (!interrupting) withContext(NonCancellable) { deliver() }
+                stage.handoff.end(handoffGeneration)
             }
         }
     }
@@ -2106,7 +2306,7 @@ internal class ShelfCatalogMotion(
         resetSpinePeekImmediately()
         if (morphing) finishMorphNow()
         closing = true
-        if (!enhanced || !ValueAnimator.areAnimatorsEnabled()) {
+        if (!enhanced || !animatorsEnabled()) {
             deliver()
             return
         }
@@ -2179,6 +2379,8 @@ internal class ShelfCatalogMotion(
 
         transitionJob?.cancel()
         transitionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // 关阁退场：书从书阁飞回书架、书架上的书逐帧浮现，从这一刻起书架不能再复用停稳缓存
+            val handoffGeneration = stage.handoff.begin()
             try {
                 if (troupe.isNotEmpty()) {
                     val troupeUris = troupe.map { it.game.uri }.toSet()
@@ -2225,6 +2427,7 @@ internal class ShelfCatalogMotion(
                 }
             } finally {
                 if (!interrupting) withContext(NonCancellable) { deliver() }
+                stage.handoff.end(handoffGeneration)
             }
         }
     }
@@ -2232,7 +2435,6 @@ internal class ShelfCatalogMotion(
     fun dismissImmediately() {
         resetSpinePeekImmediately()
         closing = true
-        transitionJob?.cancel()
         deliver(immediate = true)
     }
 
@@ -2258,6 +2460,7 @@ internal class ShelfCatalogMotion(
         stage.exitInterrupt = null
         stage.release()
         if (immediate) {
+            transitionJob?.cancel()
             dismissAction?.invoke()
         } else {
             stage.dismissWhenShelfReleased { dismissAction?.invoke() }
@@ -2501,6 +2704,37 @@ internal fun Modifier.shelfCatalogWallViewport(motion: ShelfCatalogMotion): Modi
 
 internal fun Modifier.shelfCatalogSlotVisible(motion: ShelfCatalogMotion, uri: String): Modifier = graphicsLayer {
     if (uri in motion.hiddenSlotUris) alpha = 0f
+}
+
+/**
+ * 藏书阁书脊面 / 封面面此刻是否该建离屏层：入场编队与整壁缩放、书脊 ↔ 封面切换、关阁 / 点选退场、
+ * 飞行编队的书——这几段窗口外面书阁是静止的，**必须**立刻回到 [CompositingStrategy.Auto]。
+ */
+internal fun shelfCatalogFacesCached(
+    entered: Boolean,
+    morphing: Boolean,
+    closing: Boolean,
+    troupe: Boolean,
+): Boolean = !entered || morphing || closing || troupe
+
+/**
+ * 藏书阁书脊 / 封面面的离屏缓存（与书架书脊的 [shelfSpineRenderCache] 同一做法）。
+ *
+ * 书脊的竖排宋体书名带 `Shadow(blurRadius)`：只要这一帧的图层矩阵或透明度还在变，模糊就要重算一遍，
+ * 飞入编队（整壁逐帧缩放、编队 translation/scale/rotationZ）与书脊 ↔ 封面切换（三四十张变形卡同时变形）
+ * 每帧会生成数百条带模糊的 `AtlasTextOp`。光栅进离屏纹理后每帧只做一次 blit。
+ *
+ * 保真：两个面在组合里都已经 `clip` 到书盒轮廓（书脊 [ShelfCatalogVerticalSpineFace] 的圆角矩形、
+ * 封面 [ShelfCatalogCoverFace] 的切角轮廓），节点边界与外发光 / 描边 / 接触影的边界完全重合，
+ * 离屏层不会像 Wave 2-B 的柜体那样把溢出柜格的背光切掉；静止时切回 [CompositingStrategy.Auto]，
+ * 静置像素逐位不变。只在图层块里读 [cached]，进出窗口不触发重组。
+ */
+internal fun Modifier.shelfCatalogFaceCache(cached: () -> Boolean): Modifier = graphicsLayer {
+    compositingStrategy = if (cached()) {
+        CompositingStrategy.Offscreen
+    } else {
+        CompositingStrategy.Auto
+    }
 }
 
 internal fun Modifier.shelfCatalogSlotPlaced(
@@ -2992,15 +3226,18 @@ internal class ShelfCatalogMorphFlight(
     val delay: Float,
     /** 旧陈列里没有它的位置（也外推不出来）：不从旧面变过来，在自己的落点上浮现。 */
     val appear: Boolean = false,
+    /** 旧陈列里的斜倚角度（书脊立排未满一层的末本向左靠，见 [shelfCatalogEndBookLeanDegrees]）。 */
+    val fromLean: Float = 0f,
 ) {
+    /** 新陈列里的斜倚角度；与 [toRect] 一起写入（先写它）。 */
+    var toLean: Float = 0f
     var toRect by mutableStateOf<Rect?>(null)
     var vanish by mutableStateOf(false)
     /** 同帧新旧双面共用 `morphPoseOf` 计算结果。 */
     internal var cachedProgress: Float = Float.NaN
-    internal var cachedOriginX: Float = Float.NaN
-    internal var cachedOriginY: Float = Float.NaN
-    internal var cachedHasTarget: Boolean = false
-    internal var cachedPose: ShelfCatalogMorphPose? = null
+    internal var cachedOrigin: Offset = Offset.Unspecified
+    internal var cachedTarget: Rect? = null
+    internal val cachedPose = ShelfCatalogMorphPose()
 }
 
 /**
@@ -3042,11 +3279,13 @@ internal fun shelfCatalogAlignedScroll(
 
 /** 变形卡片此刻的位置与大小（相对覆盖层）和这一本自己的进度 [t]。 */
 internal class ShelfCatalogMorphPose(
-    val left: Float,
-    val top: Float,
-    val width: Float,
-    val height: Float,
-    val t: Float,
+    var left: Float = 0f,
+    var top: Float = 0f,
+    var width: Float = 0f,
+    var height: Float = 0f,
+    var t: Float = 0f,
+    /** 此刻的斜倚角度：绕卡片左下角转。 */
+    var lean: Float = 0f,
 )
 
 /**
@@ -3061,11 +3300,13 @@ internal fun Modifier.morphCard(
 ): Modifier = this.graphicsLayer {
     val pose = motion.morphPoseOf(flight)
     val size = natural()
-    transformOrigin = TransformOrigin(0f, 0f)
+    // 支点放在左下角：缩放后左下角落在 (left, top + height)，斜倚也绕这一点转（与真书一致）
+    transformOrigin = TransformOrigin(0f, 1f)
     translationX = pose.left
-    translationY = pose.top
+    translationY = pose.top + pose.height - size.height
     scaleX = if (size.width > 0f) pose.width / size.width else 1f
     scaleY = if (size.height > 0f) pose.height / size.height else 1f
+    rotationZ = if (abs(pose.lean) >= 0.05f) pose.lean else 0f
     val mix = ((pose.t - MORPH_MIX_START) / MORPH_MIX_SPAN).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
     alpha = when {
         flight.vanish -> if (incoming) 0f else (1f - ((pose.t) / MORPH_VANISH_SPAN).coerceIn(0f, 1f))

@@ -215,8 +215,10 @@ class GameSaveManager(private val context: Context) {
         }
         // Ruffle 的 SWF 记录指向文件本身，且外置模块没有 App 可管理的文件存档接口；
         // 先于目录解析返回，避免 SWF 文件 URI 落到「无法解析游戏目录」的误导文案。
-        // MAGES. 与 ShiinaRio 的存档由各自宿主管理，位于宿主专属目录。
-        if (game.engine == EngineType.RUFFLE || game.engine == EngineType.IMPACTO || game.engine == EngineType.SHIINARIO) {
+        // MAGES.、ShiinaRio 与 Godot 的存档由各自宿主管理。
+        if (game.engine == EngineType.RUFFLE || game.engine == EngineType.IMPACTO ||
+            game.engine == EngineType.SHIINARIO || game.engine == EngineType.GODOT3 || game.engine == EngineType.GODOT4
+        ) {
             return SaveLocation(
                 null,
                 R.string.save_location_engine_no_file_interface,
@@ -334,7 +336,7 @@ class GameSaveManager(private val context: Context) {
             // Ren'Py returns its API-gated save location above; exhaustive fallback only.
             EngineType.RENPY,
             // RUFFLE 在函数开头已提前返回（外置模块无 App 可管理的文件存档接口），此分支仅为 when 完备性
-            EngineType.RUFFLE,
+            EngineType.RUFFLE, EngineType.GODOT3, EngineType.GODOT4,
             // 第三方运行时模块无统一存档接口，此分支仅为 when 完备性
             EngineType.RUNTIME_MODULE,
             // ETHORNELL returns its game-local user root above; exhaustive fallback only.
@@ -611,11 +613,21 @@ class GameSaveManager(private val context: Context) {
         }
         if (!source.isDirectory) throw GameSaveException(SaveErrorCode.NO_EXPORTABLE_FILES)
         val rename = exportRename(game.engine, format)
+        val encodePayload = exportPayloadEncoder(game.engine, format)
+        // 只有最终条目名是标准存档名时才转码：重命名映射做不到的键会保留原名
+        // （如插件自定义的 `plugin.bin`），把它的明文 JSON 压成 deflate 会让导入侧
+        // 按字节复制回来后无法还原。
+        val standardNameOnly: (String) -> Boolean = { name ->
+            RpgSaveFormat.isStandardName(name.substringAfterLast('/'), game.engine)
+        }
         val output = appContext.contentResolver.openOutputStream(destinationUri, "w")
             ?: throw GameSaveException(SaveErrorCode.CREATE_EXPORT_ZIP)
         ZipOutputStream(output).use { zip ->
             val entries = mutableSetOf<String>()
-            val count = writeZipContents(source, source, zip, entries, excludeFor(game.engine), rename, location.mirrorForced, strictPaths)
+            val count = writeZipContents(
+                source, source, zip, entries, excludeFor(game.engine), rename,
+                location.mirrorForced, strictPaths, encodePayload, standardNameOnly,
+            )
             if (count == 0) throw GameSaveException(SaveErrorCode.NO_EXPORTABLE_FILES)
             return count
         }
@@ -632,6 +644,18 @@ class GameSaveManager(private val context: Context) {
                 ?: RpgSaveFormat.hashedToStandardName(name, engine)
                 ?: name
         }
+    }
+
+    /**
+     * 导出时的载荷转码规则（**仅 MZ**）：引擎侧存的是明文 JSON，标准 `.rmmzsave` 是 deflate 流，
+     * 必须补一次压缩，否则「标准格式」导出到 PC 版会读不出。MV 返回 null（不转码）。
+     *
+     * 只对**会被导出成标准存档名**的条目生效——`RpgSaveFormat.encodeMzPayload` 自身幂等，
+     * 已是压缩流时原样返回，所以这里不再额外判断扩展名。
+     */
+    private fun exportPayloadEncoder(engine: EngineType, format: ExportFormat): ((ByteArray) -> ByteArray)? {
+        if (format != ExportFormat.STANDARD || !RpgSaveFormat.needsPayloadTranscode(engine)) return null
+        return { payload -> RpgSaveFormat.encodeMzPayload(payload) }
     }
 
     @Throws(IOException::class)
@@ -1683,6 +1707,8 @@ class GameSaveManager(private val context: Context) {
             rename: ((String) -> String)? = null,
             mirrorForced: Boolean = false,
             strict: Boolean = false,
+            encodePayload: ((ByteArray) -> ByteArray)? = null,
+            shouldEncode: ((String) -> Boolean)? = null,
         ): Int {
             var written = 0
             val children = directory.listFiles()
@@ -1692,7 +1718,10 @@ class GameSaveManager(private val context: Context) {
                 if (strict && Files.isSymbolicLink(child.toPath())) throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
                 if (child.isDirectory) {
                     if (strict) SavePathSafety.requireSafeRoot(child)
-                    written += writeZipContents(root, child, zip, entries, exclude, rename, mirrorForced, strict)
+                    written += writeZipContents(
+                        root, child, zip, entries, exclude, rename, mirrorForced, strict,
+                        encodePayload, shouldEncode,
+                    )
                 } else if (child.isFile && includesSaveFile(child, mirrorForced)) {
                     if (strict) SavePathSafety.requireSafeFile(root, child)
                     val relative = root.toPath().relativize(child.toPath()).toString()
@@ -1705,7 +1734,16 @@ class GameSaveManager(private val context: Context) {
                     val safeName = if (renamedName != null && renamedName !in entries) renamedName else safeZipEntryName(relative)
                     if (!entries.add(safeName)) return@forEach
                     zip.putNextEntry(ZipEntry(safeName).apply { time = child.lastModified() })
-                    FileInputStream(child).use { input -> input.copyTo(zip) }
+                    // 载荷转码只改内容、不改条目名；无转码时保持原来的流式复制（大文件不整读进内存）。
+                    // 只有**最终条目名是标准存档名**时才转码：重命名映射做不到的键会保留原名
+                    // （例如插件自定义的 `plugin.bin`），它们的明文 JSON 一旦被压成 deflate，
+                    // 导入侧按字节复制回来、转换层也不会还原，那个文件就永久坏了。
+                    val encodeThis = encodePayload != null && (shouldEncode?.invoke(safeName) ?: true)
+                    if (encodeThis) {
+                        zip.write(encodePayload!!.invoke(child.readBytes()))
+                    } else {
+                        FileInputStream(child).use { input -> input.copyTo(zip) }
+                    }
                     zip.closeEntry()
                     written++
                 }
@@ -1737,26 +1775,28 @@ class GameSaveManager(private val context: Context) {
 
         /**
          * 剥掉导入包的「外层文件夹」包装：外部存档备份常整包为一层或多层目录
-         * （如 `save/`、`Save/`、`savedata/`，或 `www/save/`），直接复制到存档目录会多套
-         * 一层（`savedata/save/`）导致引擎读不到。只要当前目录「仅含一个子目录」就继续
-         * 下钻（上限 [MAX_UNWRAP_DEPTH] 层）；含散文件或多个条目时视为已是内容根、原样返回。
-         * 下钻后若无可复制内容，由调用方以 `copied == 0` 拦截，不会清空旧存档。
+         * （如 `save/`、`Save/`、`saves/`、`savedata/`，或 `www/save/`），直接复制到存档目录
+         * 会多套一层（如 `savedata/save/`、`saves/saves/`）导致引擎读不到。只要当前目录
+         * 「仅含一个子目录」就继续下钻（上限 [MAX_UNWRAP_DEPTH] 层）；含散文件或多个条目时
+         * 视为已是内容根、原样返回。下钻后若无可复制内容，由调用方以 `copied == 0` 拦截，
+         * 不会清空旧存档。
          *
-         * 语义目录绝不剥离：若唯一子目录是 `original/`（转化留底）或 `deleted/`（删除归置），
-         * 停止下钻——否则会进入该目录内部，绕过 excludeFor 对目录名的过滤，把历史留底/
-         * 已归置文件当成活动存档复制，用旧备份覆盖当前存档。
+         * 语义目录绝不剥离（仅 RPG Maker MV/MZ）：若唯一子目录是 `original/`（转化留底）
+         * 或 `deleted/`（删除归置），停止下钻——否则会进入该目录内部，绕过 excludeFor 对
+         * 目录名的过滤，把历史留底/已归置文件当成活动存档复制，用旧备份覆盖当前存档。
          *
-         * 仅对 RPG Maker MV/MZ 生效：其它引擎的顶层目录（如 `system/`、插件数据目录）可能
-         * 带语义，剥离会改变文件结构；非 RPG 引擎原样返回 [extracted]。
+         * 对 RPG Maker MV/MZ 与 EasyRPG 生效：其它引擎的顶层目录（如 `system/`、插件数据目录）
+         * 可能带语义，剥离会改变文件结构；其余引擎原样返回 [extracted]。
          */
         internal fun unwrapOuterDirs(extracted: File, engine: EngineType): File {
-            if (!RpgSaveFormat.isRpgWebEngine(engine)) return extracted
+            val isRpgWeb = RpgSaveFormat.isRpgWebEngine(engine)
+            if (!isRpgWeb && engine != EngineType.EASYRPG) return extracted
             var current = extracted
             var depth = 0
             while (depth < MAX_UNWRAP_DEPTH) {
                 val only = current.listFiles().orEmpty().singleOrNull() ?: return current
                 if (!only.isDirectory) return current
-                if (isSemanticSaveDirName(only.name)) return current
+                if (isRpgWeb && isSemanticSaveDirName(only.name)) return current
                 current = only
                 depth++
             }

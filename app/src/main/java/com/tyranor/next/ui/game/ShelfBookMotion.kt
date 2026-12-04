@@ -8,17 +8,29 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.AbsoluteCutCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +42,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -41,13 +54,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
@@ -55,6 +80,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalGraphicsContext
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,15 +109,20 @@ import com.tyranor.next.ui.common.motion.passThroughTouches
 import com.tyranor.next.ui.common.motion.passTouchesThrough
 import com.tyranor.next.ui.common.motion.restoreTouches
 import com.tyranor.next.ui.common.motion.releaseDialogDim
+import com.tyranor.next.ui.common.motion.skipDrawWhenHidden
 import com.tyranor.next.ui.common.motion.syncDialogWindow
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -127,6 +159,48 @@ internal fun shelfLentGroundAlpha(flightOrRecede: Float): Float {
 }
 
 /**
+ * 书架交接动画（起飞 / 落回 / 重新翻开 / 打断收尾）的在场计数。
+ *
+ * 计数 > 0 时书架上的那一盒正在逐帧淡出 / 淡入：这期间书架的「停稳缓存」不能复用（内容每帧都在变，
+ * 复用离屏纹理只会每帧把整排书重录一遍，比直接画更贵）；计数回到 0（交接停稳）后书架自己不再变化，
+ * 缓存可以一直留到书合上或书架被拨动（见 `GameShelf` 的 `shelfAtRest`）。
+ *
+ * [begin] 返回当前代次，动画在 finally 里用同一代次调用 [end]。
+ */
+internal class ShelfHandoffMoves {
+    class Generation
+
+    private var generation = Generation()
+    private var active = 0
+
+    /** 交接是否已经停稳（书架上的盒子不再逐帧变化）。快照状态，只在图层 / 绘制块里读。 */
+    val settled = mutableStateOf(true)
+
+    fun begin(): Generation {
+        active++
+        settled.value = false
+        return generation
+    }
+
+    /** 无参调用兼容藏书阁中按当前代次配对的交接。 */
+    fun end(generation: Generation = this.generation) {
+        if (generation !== this.generation || active == 0) return
+        active--
+        if (active == 0) settled.value = true
+    }
+
+    /**
+     * 强制归零：交还书架（[ShelfBookMotion.release]）时那一盒已经放回原位、书架不再逐帧变化，
+     * 同时使旧代次失效，迟到的 [end] 不会影响下一次交接。
+     */
+    fun reset() {
+        generation = Generation()
+        active = 0
+        settled.value = true
+    }
+}
+
+/**
  * 书架与翻开的书之间的交接（「游戏盒」风格专用）。
  *
  * 书架把每一盒正面与书脊的布局坐标登记进来（摆放时更新，不触发重组）；点开正中那一盒时记下序号、总数与封面主色，
@@ -141,6 +215,12 @@ internal class ShelfBookStage {
     /** 被抽出去的那一本：书架上把它藏起来（只在图层里读）。 */
     var lentUri by mutableStateOf<String?>(null)
         internal set
+
+    /** 交接动画的在场计数（起飞 / 落回 / 重新翻开）：书架据此决定停稳缓存的冷热。 */
+    internal val handoff = ShelfHandoffMoves()
+
+    /** 书架上的那一盒此刻是否已经不再逐帧变化：书还飞着 / 还落回时返回 false。 */
+    val lentSettled: Boolean get() = handoff.settled.value
 
     /**
      * 正在合上（还没落回）的那本书：合上途中它的窗口不接触摸，手指落在书架上——点回这一本就让它重新翻开
@@ -350,19 +430,26 @@ internal class ShelfBookMotion(
             origin = null
             return
         }
-        stage.lentAlpha = 0f
-        stage.lentShadowAlpha = 1f
-        stage.lentUri = uri
-        coroutineScope {
-            launch {
-                flight.animateTo(1f, BOOK_FLIGHT_OPEN) {
-                    stage.lentShadowAlpha = shelfLentGroundAlpha(value)
+        // 先登记「书架上的盒子要开始逐帧变化」，再把它藏起来：停稳缓存不会在两者之间多开一帧
+        val handoffGeneration = stage.handoff.begin()
+        try {
+            stage.lentAlpha = 0f
+            stage.lentShadowAlpha = 1f
+            stage.lentUri = uri
+            coroutineScope {
+                launch {
+                    flight.animateTo(1f, BOOK_FLIGHT_OPEN) {
+                        stage.lentShadowAlpha = shelfLentGroundAlpha(value)
+                    }
+                }
+                launch {
+                    delay(BOOK_COVER_LAG_MILLIS)
+                    if (!closing) cover.animateTo(1f, BOOK_COVER_OPEN)
                 }
             }
-            launch {
-                delay(BOOK_COVER_LAG_MILLIS)
-                if (!closing) cover.animateTo(1f, BOOK_COVER_OPEN)
-            }
+        } finally {
+            // 起飞停稳（或被合上打断）：书架上的盒子不再逐帧变化，停稳缓存可以复用
+            stage.handoff.end(handoffGeneration)
         }
     }
 
@@ -388,9 +475,12 @@ internal class ShelfBookMotion(
         closing = true
         closeMode = CloseMode.Fly
         val generation = ++closeGeneration
+        // 先登记「书架正在动」再取消起飞：取消的最后一个 end 不会把计数清零（见 ShelfHandoffMoves）
+        val handoffGeneration = stage.handoff.begin()
         openJob?.cancel()
         openJob = null
         if (!canAnimate()) {
+            stage.handoff.end(handoffGeneration)
             deliver()
             return
         }
@@ -407,25 +497,26 @@ internal class ShelfBookMotion(
         }
         closeJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val shut = launch { cover.animateTo(0f, BOOK_COVER_CLOSE, initialVelocity = velocity) }
-                snapshotFlow { cover.value }.first { it <= BOOK_RETURN_AT }
-                flight.animateTo(0f, BOOK_FLIGHT_CLOSE) {
-                    stage.lentShadowAlpha = shelfLentGroundAlpha(value)
+                coroutineScope {
+                    val shut = launch { cover.animateTo(0f, BOOK_COVER_CLOSE, initialVelocity = velocity) }
+                    snapshotFlow { cover.value }.first { it <= BOOK_RETURN_AT }
+                    flight.animateTo(0f, BOOK_FLIGHT_CLOSE) {
+                        stage.lentShadowAlpha = shelfLentGroundAlpha(value)
+                    }
+                    shut.join()
                 }
-                shut.join()
                 // 落稳且与书架盒身 100% 重合：保持上层遮挡，先柔和淡入书架原盒（阴影与倒影已在落回末段预先渐显就位），再静默撤走上层
-                if (origin != null && stage.lentUri == uri) {
+                val hasLanding = origin != null && stage.lentUri == uri
+                if (hasLanding) {
                     stage.lentShadowAlpha = 1f
                     Animatable(stage.lentAlpha).animateTo(1f, BOOK_LENT_REVEAL) { stage.lentAlpha = value }
-                    release()
-                    presence.animateTo(0f, BOOK_HANDOFF_EXIT)
-                } else {
-                    release()
-                    presence.animateTo(0f, BOOK_HANDOFF)
                 }
+                release()
+                presence.animateTo(0f, if (hasLanding) BOOK_HANDOFF_EXIT else BOOK_HANDOFF)
             } finally {
-                withContext(NonCancellable) {
-                    if (generation == closeGeneration && closeMode == CloseMode.Fly) deliver()
+                stage.handoff.end(handoffGeneration)
+                if (generation == closeGeneration && closeMode == CloseMode.Fly) {
+                    withContext(NonCancellable) { deliver() }
                 }
             }
         }
@@ -438,12 +529,15 @@ internal class ShelfBookMotion(
     fun reopen(): Boolean {
         if (!enhanced || !closing || leavingForGame || delivered || closeMode == CloseMode.Interrupted) return false
         closeMode = CloseMode.Reopened
+        // 先登记「书架正在动」再取消落回：被取消那一段的 end 不会提前把计数清零
+        val handoffGeneration = stage.handoff.begin()
         closeJob?.cancel()
         closeJob = null
         closing = false
         window.restoreTouches()
         stage.closingMotion = null
         if (!canAnimate()) {
+            stage.handoff.end(handoffGeneration)
             release()
             origin = null
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -461,12 +555,18 @@ internal class ShelfBookMotion(
             stage.lentUri = uri
         }
         openJob?.cancel()
-        openJob = scope.launch {
-            launch { presence.snapTo(1f) }
-            launch {
-                flight.animateTo(1f, BOOK_FLIGHT_OPEN) { stage.lentShadowAlpha = shelfLentGroundAlpha(value) }
+        openJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                coroutineScope {
+                    launch { presence.snapTo(1f) }
+                    launch {
+                        flight.animateTo(1f, BOOK_FLIGHT_OPEN) { stage.lentShadowAlpha = shelfLentGroundAlpha(value) }
+                    }
+                    launch { cover.animateTo(1f, BOOK_COVER_OPEN) }
+                }
+            } finally {
+                stage.handoff.end(handoffGeneration)
             }
-            launch { cover.animateTo(1f, BOOK_COVER_OPEN) }
         }
         MotionHaptics.perform(MotionHaptics.Kind.Tick)
         return true
@@ -479,24 +579,30 @@ internal class ShelfBookMotion(
     fun interruptClose() {
         if (!enhanced || !closing || leavingForGame || delivered || closeMode != CloseMode.Fly) return
         closeMode = CloseMode.Interrupted
+        // 同样先登记再取消：落回那一段的 end 不能把这次的计数清零
+        val handoffGeneration = stage.handoff.begin()
         openJob?.cancel()
         openJob = null
         closeJob?.cancel()
         closeJob = null
         if (!canAnimate()) {
+            stage.handoff.end(handoffGeneration)
             deliver()
             return
         }
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                launch {
-                    stage.lentShadowAlpha = 1f
-                    if (stage.lentUri == uri) {
-                        Animatable(stage.lentAlpha).animateTo(1f, BOOK_INTERRUPT_REVEAL) { stage.lentAlpha = value }
+                coroutineScope {
+                    launch {
+                        stage.lentShadowAlpha = 1f
+                        if (stage.lentUri == uri) {
+                            Animatable(stage.lentAlpha).animateTo(1f, BOOK_INTERRUPT_REVEAL) { stage.lentAlpha = value }
+                        }
                     }
+                    presence.animateTo(0f, BOOK_INTERRUPT_EXIT)
                 }
-                presence.animateTo(0f, BOOK_INTERRUPT_EXIT)
             } finally {
+                stage.handoff.end(handoffGeneration)
                 withContext(NonCancellable) { deliver() }
             }
         }
@@ -576,32 +682,39 @@ internal class ShelfBookMotion(
 
     /** 手指往右拖了 [delta] 像素：封面跟着合回来，拖过 [span] 像素合到底。 */
     fun dragBy(delta: Float, span: Float) {
-        if (!canAnimate() || closing || span <= 0f) return
+        if (!canAnimate() || closing || !span.isValidSpan() || !delta.isFinite()) return
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             cover.snapTo((cover.value - delta / span).coerceIn(0f, 1f))
         }
     }
 
-    /** 松手：封面合过一大半或往右甩得够快就合上，否则弹回摊平。 */
-    fun dragEnd(velocity: Float, span: Float) {
-        if (closing || span <= 0f) return
-        if (!canAnimate()) {
+    /** 松手：按封面剩余开度与速度决定合书，否则弹回摊平。 */
+    fun dragEnd(velocity: Float, span: Float, distance: Float) {
+        if (closing) return
+        if (!span.isValidSpan()) {
             dragCancel()
             return
         }
         val coverVelocity = -velocity / span
-        if (cover.value < BOOK_DRAG_CLOSE_AT || coverVelocity < -BOOK_DRAG_CLOSE_SPEED) {
+        val animated = canAnimate()
+        val remaining = if (animated) cover.value else 1f - distance / span
+        if (distance.isFinite() && distance > 0f && shelfBookDragCommits(remaining, coverVelocity)) {
             close(coverVelocity)
-        } else {
+        } else if (animated) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                cover.animateTo(1f, BOOK_COVER_OPEN, initialVelocity = coverVelocity)
+                val returnVelocity = shelfBookTurnVelocity(
+                    cover.value, coverVelocity.takeIf { it.isFinite() } ?: 0f, BOOK_COVER_OPEN,
+                )
+                cover.animateTo(1f, BOOK_COVER_OPEN, initialVelocity = returnVelocity)
             }
+        } else {
+            dragCancel()
         }
     }
 
     fun dragCancel() {
         if (!enhanced || closing) return
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             if (canAnimate()) cover.animateTo(1f, BOOK_COVER_OPEN) else cover.snapTo(1f)
         }
     }
@@ -615,14 +728,16 @@ internal class ShelfBookMotion(
     }
 
     internal fun release() {
-        openJob?.cancel()
-        openJob = null
         if (stage.closingMotion === this) stage.closingMotion = null
         if (stage.lentUri == uri) {
             stage.lentUri = null
             stage.lentAlpha = 1f
             stage.lentShadowAlpha = 1f
         }
+        // 那一盒已经放回原位：书架不再逐帧变化，停稳缓存可以恢复
+        stage.handoff.reset()
+        openJob?.cancel()
+        openJob = null
     }
 
     private fun deliver() {
@@ -680,6 +795,7 @@ internal class ShelfBookLeaf(spec: AppDialogSpec?) {
     /** 这一页最近一次画出来的样子：调用方直接撤掉弹窗时，翻回来的那一页底下还要画着它，直到被盖住。 */
     internal var snapshot: GraphicsLayer? = null
     internal var graphics: GraphicsContext? = null
+    private var snapshotAttached = false
 
     /** 快照已释放：这一页离开组合前的最后几帧不再新建图层（新建的没人释放）。 */
     internal var released = false
@@ -688,10 +804,27 @@ internal class ShelfBookLeaf(spec: AppDialogSpec?) {
     /** 撤掉后交给了「换页」：被翻回盖住的那条路不再释放它（由往前翻的那一页负责）。 */
     internal var handedOff = false
 
+    /** 离栈前那一刻的覆膜开度：页被撤掉后、书页重组前若仍画一帧，保持离栈前状态，避免翻回关闭后闪现一帧。 */
+    internal var removedCover = 0f
+
     internal fun release() {
         released = true
+        if (!snapshotAttached) releaseSnapshot()
+    }
+
+    internal fun attachSnapshot() {
+        snapshotAttached = true
+    }
+
+    internal fun detachSnapshot() {
+        snapshotAttached = false
+        if (released) releaseSnapshot()
+    }
+
+    private fun releaseSnapshot() {
         snapshot?.let { layer -> graphics?.releaseGraphicsLayer(layer) }
         snapshot = null
+        graphics = null
     }
 }
 
@@ -761,6 +894,24 @@ internal class ShelfBookPages(
         if (turned) dismissTop() else closeBook()
     }
 
+    /**
+     * 点书外空白直接合上收起整本书：若存在禁止关闭的书页（如正在保存 / 删除）则拒绝；
+     * 若存在未保存等返回拦截则先交由该页处理；其余情况直接合上整本书。
+     */
+    fun closeBook(closeBook: () -> Unit) {
+        if (leaves.any { it.spec?.dismissEnabled == false }) {
+            MotionHaptics.perform(MotionHaptics.Kind.Reject)
+            return
+        }
+        val blocker = leaves.lastOrNull { it.onBack != null }
+        if (blocker != null) {
+            if (blocker === leaves.lastOrNull()) blocker.onBack?.invoke() else dismissTop()
+            return
+        }
+        drag = null
+        closeBook()
+    }
+
     /** 第 [level] 页（0 = 目录）被翻过去的程度。 */
     fun turnOf(level: Int): Animatable<Float, AnimationVector1D> = if (level <= 0) toc else leaves[level - 1].turn
 
@@ -823,7 +974,7 @@ internal class ShelfBookPages(
             }
             if (guardLeaf != null && (guardLeaf !in leaves || guardLeaf.leaving)) return@launch
             if (guardBelowLeaf != null && guardBelowLeaf !in leaves) return@launch
-            if (canAnimate()) turn.animateTo(1f, BOOK_PAGE_TURN, initialVelocity = velocity) else turn.snapTo(1f)
+            if (canAnimate()) turn.settleShelfBookTurn(1f, initialVelocity = velocity) else turn.snapTo(1f)
         }
     }
 
@@ -840,7 +991,7 @@ internal class ShelfBookPages(
             try {
                 repeat(BOOK_PAGE_TURN_WARMUP_FRAMES) { withFrameNanos { } }
                 if (departure !== departing || above !in leaves || above.leaving) return@launch
-                leaf.turn.animateTo(1f, BOOK_PAGE_TURN)
+                leaf.turn.settleShelfBookTurn(1f)
             } finally {
                 if (departure === departing) departure = null
                 leaf.release()
@@ -850,12 +1001,28 @@ internal class ShelfBookPages(
 
     /**
      * 这一页此刻被上面的页翻开的程度：正有一页往前翻过去、露出它时跟着那一页走。按对象找位置（不用组合时记下的层号）：
-     * 页被撤掉后、书页重组前的那一帧还会画，层号可能已经越界。已经不在书里的页按「全开」算。
+     * 页被撤掉后、书页重组前的那一帧还会画，层号可能已经越界；此时沿用离栈前记下的开度（翻回关闭时为 0），避免闪现。
      */
     fun coverOf(leaf: ShelfBookLeaf): Float {
         departure?.takeIf { it.above === leaf }?.let { return it.leaf.turn.value }
         val index = leaves.indexOf(leaf)
-        return if (index < 0) 1f else turnOf(index).value
+        return if (index < 0) leaf.removedCover else turnOf(index).value
+    }
+
+    /**
+     * 这一页背面（翻到书脊左边后）还能露出多少：1 = 我是左侧最顶层或上一页还没盖平，0 = 下一层纸页已翻过来盖平我。
+     * 用于玻璃等半透明纸底在左侧叠页贴合末段淡出底层背面，避免重影变深。[leaf] 为 null 表示主书页（第 0 页）。
+     */
+    fun backRevealOf(leaf: ShelfBookLeaf?): Float {
+        val next = if (leaf == null) {
+            leaves.firstOrNull()
+        } else {
+            val index = leaves.indexOf(leaf)
+            if (index < 0) return 0f
+            leaves.getOrNull(index + 1)
+        } ?: return 1f
+        val departing = departure?.takeIf { it.above === next }?.leaf?.turn?.value ?: 0f
+        return (1f - maxOf(next.turn.value, departing)).coerceIn(0f, 1f)
     }
 
     internal fun remove(leaf: ShelfBookLeaf) {
@@ -867,6 +1034,7 @@ internal class ShelfBookPages(
         // 换页的另一种先后：新的一页已经翻开、这一页正被翻过去时它才被撤掉，就让它照常翻完再撤
         val above = leaves.getOrNull(index + 1)
         val turningAway = canAnimate() && !leaf.leaving && index == leaves.lastIndex - 1 && above != null && above === justPushed
+        leaf.removedCover = if (leaf.leaving) 0f else coverOf(leaf)
         leaves.removeAt(index)
         val below = turnOf(index)
         val newBelowLeaf = if (index > 0) leaves[index - 1] else null
@@ -901,7 +1069,7 @@ internal class ShelfBookPages(
             try {
                 withFrameNanos { }
                 if (ghost === leaf) ghostPending = false
-                below.animateTo(0f, BOOK_PAGE_TURN_BACK)
+                below.settleShelfBookTurn(0f)
             } finally {
                 if (ghost === leaf) {
                     ghost = null
@@ -936,7 +1104,7 @@ internal class ShelfBookPages(
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                below.animateTo(0f, BOOK_PAGE_TURN_BACK, initialVelocity = velocity)
+                below.settleShelfBookTurn(0f, initialVelocity = velocity)
             } finally {
                 finishClose(pending)
             }
@@ -954,7 +1122,7 @@ internal class ShelfBookPages(
         if (leaves.lastOrNull() !== leaf) {
             leaf.leaving = false
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                if (canAnimate()) pending.below.animateTo(1f, BOOK_PAGE_TURN) else pending.below.snapTo(1f)
+                if (canAnimate()) pending.below.settleShelfBookTurn(1f) else pending.below.snapTo(1f)
             }
             return
         }
@@ -963,7 +1131,7 @@ internal class ShelfBookPages(
             withTimeoutOrNull(BOOK_CLOSE_GRACE_MILLIS) { snapshotFlow { leaf in leaves }.first { !it } }
             if (leaf in leaves) {
                 leaf.leaving = false
-                if (canAnimate()) pending.below.animateTo(1f, BOOK_PAGE_TURN) else pending.below.snapTo(1f)
+                if (canAnimate()) pending.below.settleShelfBookTurn(1f) else pending.below.snapTo(1f)
             }
         }
     }
@@ -997,43 +1165,40 @@ internal class ShelfBookPages(
     }
 
     fun dragStart() {
-        if (!canAnimate()) return
         val leaf = leaves.lastOrNull() ?: return
         if (leaf.leaving) return
         val below = turnOf(leaves.lastIndex)
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { below.stop() }
+        if (canAnimate()) scope.launch(start = CoroutineStart.UNDISPATCHED) { below.stop() }
         drag = PageDrag(leaf, below)
     }
 
     /** 往右拖：最上面那一页下面的那一页跟着手指翻回来，拖过 [span] 像素翻到底。 */
     fun dragBy(delta: Float, span: Float) {
         val current = drag ?: return
-        if (!canAnimate()) {
-            dragCancel()
-            return
-        }
-        if (span <= 0f || !ownsTop(current)) return
+        if (!canAnimate() || !span.isValidSpan() || !delta.isFinite() || !ownsTop(current)) return
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             current.below.snapTo((current.below.value - delta / span).coerceIn(0f, 1f))
         }
     }
 
-    /** 松手：翻回过半或往右甩得够快就关闭这一页（带手势末速度衔接），否则弹回翻开。 */
-    fun dragEnd(velocity: Float, span: Float) {
+    /** 松手：按下层书页剩余开度与速度决定关闭这一页，否则弹回翻开。 */
+    fun dragEnd(velocity: Float, span: Float, distance: Float) {
         val current = drag ?: return
         drag = null
         if (!ownsTop(current)) return
-        if (span <= 0f || !canAnimate()) {
+        if (!span.isValidSpan()) {
             openPage(current.below)
             return
         }
         val turnVelocity = -velocity / span
+        val remaining = if (canAnimate()) current.below.value else 1f - distance / span
         if (current.leaf.spec?.dismissEnabled != false &&
-            (current.below.value < BOOK_DRAG_CLOSE_AT || turnVelocity < -BOOK_DRAG_CLOSE_SPEED)
+            distance.isFinite() && distance > 0f &&
+            shelfBookDragCommits(remaining, turnVelocity)
         ) {
             dismissTop(turnVelocity)
         } else {
-            openPage(current.below, turnVelocity)
+            openPage(current.below, turnVelocity.takeIf { it.isFinite() } ?: 0f)
         }
     }
 
@@ -1072,54 +1237,248 @@ internal fun rememberShelfBookPages(): ShelfBookPages {
 }
 
 /**
- * 书页绕书脊（左缘）翻过去：[turn] 0 = 平躺在右边，1 = 翻到左边；形变途中叠加书脊 3D 手托折角，
- * 未翻起页随右封板微抬、翻过页随左封板向观者倾折。挂在每一页自己的图层上
- * （页与页之间不裁切，翻过去的页才能伸到书脊左边）。
+ * 整张硬页绕左缘转，书脊两角都在旋转轴上。保留可参与命中测试的图层：
+ * 翻到左边的页必须让出右页的触摸区，拖动翻回时命中区域也要跟着移动。
  */
-internal fun Modifier.shelfBookLeafTurn(turn: () -> Float, morph: ShelfBookLayoutMorph? = null): Modifier = graphicsLayer {
+internal fun Modifier.shelfBookLeafTurn(
+    turn: () -> Float,
+    morph: ShelfBookLayoutMorph,
+    /** 整本书是否正在动（起飞 / 落回 / 侧转 / 形变）：这一页自己没翻，也在透视里。 */
+    wholeBookInMotion: () -> Boolean = { false },
+): Modifier = graphicsLayer {
     val t = turn()
-    val h = morph?.hingeAngle ?: 0f
-    val morphDeg = h * t - h * BOOK_MORPH_RIGHT_CRADLE_RATIO * (1f - t)
-    transformOrigin = TransformOrigin(0f, 0.5f)
-    rotationY = BOOK_COVER_TURN * t + morphDeg
-    cameraDistance = SHELF_FACE_CAMERA * density
+    transformOrigin = ShelfBookLeafOrigin
+    rotationY = shelfBookRigidTurnDegrees(t, morph.hingeAngle)
+    cameraDistance = shelfBookLeafCameraDistancePx(size.width, density) / BOOK_CAMERA_DISTANCE_PX_UNIT
+    // 透视只在离屏合成之后施加：这一页先按原样画进纹理（正射时字形图集可用），再把整张按透视贴出去。
+    // 本页内容全部落在自己的框内（正背两面都是 fillMaxSize，纸面已按形状裁剪），离屏不会裁掉任何东西；
+    // 翻到书脊左边是父坐标系里的位移，不在这张缓冲的裁剪范围内。
+    applyShelfBookOffscreen(shelfBookLeafTurnInMotion(t, morph.hingeAngle) || wholeBookInMotion())
 }
 
-/** 这一页的正面 / 背面：翻过一半之前看到正面内容，之后是背面。 */
-internal fun Modifier.shelfBookLeafSide(turn: () -> Float, back: Boolean): Modifier = graphicsLayer {
-    alpha = if ((turn() > 0.5f) == back) 1f else 0f
+/**
+ * 运动中把这一层的内容先画进一张离屏纹理：透视矩阵会让 HWUI 放弃字形图集、每帧按轮廓重新光栅化整页宋体，
+ * 缓存之后只是把画好的那一张纸按透视合成。静止稳态严格回 [CompositingStrategy.Auto]，静态像素与额外显存都为零。
+ *
+ * 只能开在「内容全部落在自己布局框内」的图层上（书页纸面 / 封面，都已按形状裁剪）。被 3D 变换的整页外层
+ * 本身可以开：透视在离屏合成时才施加，翻到书脊左边是父坐标系里的位移，不会被裁。反过来，**承载翻开的页的
+ * 书芯容器**不能开（翻开的页会画到它的框外，会被整片裁掉），带 `shadowElevation` 的后封板也不能开（外投影会被裁）。
+ */
+internal fun GraphicsLayerScope.applyShelfBookOffscreen(inMotion: Boolean) {
+    compositingStrategy = if (inMotion) CompositingStrategy.Offscreen else CompositingStrategy.Auto
 }
 
-/** 翻动中的那一页背光变暗（立起来时最暗）。 */
-internal fun Modifier.shelfBookLeafShade(turn: () -> Float, shade: Color): Modifier = drawWithContent {
-    drawContent()
-    val a = BOOK_TURN_SHADE * sin(PI.toFloat() * turn().coerceIn(0f, 1f))
-    if (a > 0.003f) drawRect(shade.copy(alpha = a))
+/** 整页绕书脊转动，或单双页形变把它重新折起：这一层需要离屏缓存。 */
+internal fun shelfBookLeafTurnInMotion(turn: Float, hinge: Float): Boolean =
+    (turn > 0.001f && turn < 0.999f) || abs(hinge) > 0.01f
+
+/** 封面绕书脊翻开 / 合上、整本书起飞落回（侧转）或单双页形变折角时，封面需要离屏缓存。 */
+internal fun shelfBookCoverInMotion(flight: Float, cover: Float, yawDeg: Float, hinge: Float): Boolean =
+    (cover > 0.001f && cover < 0.999f) || shelfBookYawInMotion(flight, cover, yawDeg) || abs(hinge) > 0.01f
+
+/**
+ * 整本书本身正在动（起飞 / 落回侧转 / 单双页形变）：书里每一页即便自己没在翻，也跟着在透视里逐帧被合成。
+ * 起飞与合书那 400ms 正是整页宋体被重光栅化的主因，所以这段时间书页与封面都要离屏缓存。
+ */
+internal fun shelfBookWholeBookInMotion(flight: Float, cover: Float, yawDeg: Float, hinge: Float): Boolean =
+    (flight > 0.001f && flight < 0.999f) || shelfBookYawInMotion(flight, cover, yawDeg) || abs(hinge) > 0.01f
+
+/** 合书落位时的侧转角与书架上的静止游戏盒一致。 */
+private fun shelfBookYawInMotion(flight: Float, cover: Float, yawDeg: Float): Boolean =
+    (flight != 0f || cover != 0f) && abs(yawDeg) > 0.01f
+
+internal val ShelfBookLeafOrigin = TransformOrigin(0f, 0.5f)
+
+/** 整页转角（负 = 朝观者掀起）。平放的两端继续跟随单双页形变的手托折角。 */
+internal fun shelfBookRigidTurnDegrees(turn: Float, hinge: Float): Float {
+    val t = turn.coerceIn(0f, 1f)
+    return (BOOK_COVER_TURN + hinge) * t - hinge * BOOK_MORPH_RIGHT_CRADLE_RATIO * (1f - t)
 }
 
-/** 被上面那一页压着的书页随它翻开逐渐亮起来（[cover] = 上面那一页被翻开的程度）。 */
-internal fun Modifier.shelfBookUnderShade(cover: () -> Float, shade: Color): Modifier = drawWithContent {
-    drawContent()
-    val closed = 1f - cover().coerceIn(0f, 1f)
-    val a = BOOK_PAGE_SHADE * closed * closed
-    if (a > 0.003f) drawRect(shade.copy(alpha = a))
+/** RenderNode 的实际焦距（像素），也供背面裁切反解使用。 */
+internal fun shelfBookLeafCameraDistancePx(widthPx: Float, density: Float): Float =
+    maxOf(widthPx * BOOK_LEAF_CAMERA_WIDTHS, SHELF_FACE_CAMERA * BOOK_CAMERA_DISTANCE_PX_UNIT * density)
+
+/** 窄版只露靠书脊的一截背面。透视反解把可见外缘收在左页的宽度内。 */
+internal fun Modifier.shelfBookLeafBackClip(
+    turn: () -> Float,
+    morph: ShelfBookLayoutMorph,
+    fullShape: AbsoluteCutCornerShape,
+    baseWidth: Dp,
+    baseCorner: Dp,
+): Modifier = drawWithCache {
+    val path = Path()
+    // 转角未过半时可见外缘一直是整页宽度，裁切路径不动；尺寸 / 参数没变就不再重建几何。
+    var lastWidth = Float.NaN
+    var lastCut = Float.NaN
+    val basePx = baseWidth.toPx().coerceIn(1f, size.width.coerceAtLeast(1f))
+    val startCut = baseCorner.toPx()
+    val fullCut = fullShape.cut(size, this)
+    val cameraPx = shelfBookLeafCameraDistancePx(size.width, density)
+    onDrawWithContent {
+        val angle = shelfBookRigidTurnDegrees(turn(), morph.hingeAngle)
+        val width = shelfBookEffectiveClippedWidthPx(basePx, size.width, angle, cameraPx)
+        val ratio = ((width - basePx) / (size.width - basePx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val cut = (startCut + (fullCut - startCut) * ratio).coerceAtMost(minOf(width * 0.25f, size.height / 3f))
+        if (width != lastWidth || cut != lastCut) {
+            lastWidth = width
+            lastCut = cut
+            path.rewind()
+            path.moveTo(0f, 0f)
+            path.lineTo((width - cut).coerceAtLeast(0f), 0f)
+            path.lineTo(width, cut)
+            path.lineTo(width, (size.height - cut).coerceAtLeast(cut))
+            path.lineTo((width - cut).coerceAtLeast(0f), size.height)
+            path.lineTo(0f, size.height)
+            path.close()
+        }
+        clipPath(path) { this@onDrawWithContent.drawContent() }
+    }
 }
 
-/** 把这一页每一帧的样子记下来（[ShelfBookLeaf.snapshot]），调用方直接撤掉时还能垫在底下。 */
+/**
+ * 书页的真实物理层级：未翻过中缝（右侧）时页码越小越靠上（-level）；翻过中缝（左侧）后页码越大越靠上（+level）。
+ * 这样第 2 层以上的子页翻到左边时会自然盖在旧左页上方，而不会钻到扉页底下。
+ */
+internal fun shelfBookSheetZIndex(level: Float, flipped: Boolean): Float = if (flipped) level else -level
+
+/** 正背两面在实际转角过 90° 时交接，单双页形变期间也使用同一根转轴；背面在被上层左页盖平时同步淡出。 */
+internal fun Modifier.shelfBookLeafSide(
+    turn: () -> Float,
+    morph: ShelfBookLayoutMorph,
+    back: Boolean,
+    backReveal: () -> Float = { 1f },
+): Modifier =
+    graphicsLayer {
+        val angle = shelfBookRigidTurnDegrees(turn(), morph.hingeAngle)
+        alpha = when {
+            (angle < -90f) != back -> 0f
+            back -> (backReveal() / BOOK_UNDER_FADE).coerceIn(0f, 1f)
+            else -> 1f
+        }
+    }
+
+private fun shelfBookLeafLift(turn: Float): Float =
+    if (turn > 0f && turn < 1f) sin(PI.toFloat() * turn) else 0f
+
+/**
+ * 背面是否值得进入组合：这一页真的转过了大半（[turn] 超过 [BOOK_BACK_COMPOSE_TURN]）且上面那一页还没把它盖平
+ * （[backReveal] > 0）。背面要到 -90°（turn ≈ 0.5）才可见，0.32 约合 -58°，留出十几帧余量，快速拖动跨过中缝也不会闪白；
+ * 没翻动的页（开书那一刻全部 turn = 0）与刚起步的页都完全不组合背面，省掉一整张纸、5 支渐变与纸纹，
+ * 双页衬页也不会被每张 sheet 重复组合。被盖平的背面 alpha 本来就是 0，同样不必画。
+ */
+internal fun shelfBookBackNeedsComposition(turn: Float, backReveal: Float): Boolean =
+    turn > BOOK_BACK_COMPOSE_TURN && backReveal > BOOK_BACK_COMPOSE_REVEAL_FLOOR
+
+/** 对应约 -58°：早于背面在 -90° 露出的临界点，又足够晚，让没翻动的页不必组合背面。 */
+internal const val BOOK_BACK_COMPOSE_TURN = 0.32f
+internal const val BOOK_BACK_COMPOSE_REVEAL_FLOOR = 0.001f
+
+/** 转起时外缘略暗。窄版背面过中缝后尽快恢复纸色，宽版保留双页的明暗交接。 */
+internal fun shelfBookLeafShadeAlpha(turn: Float, fadingBack: Boolean): Float {
+    val lift = shelfBookLeafLift(turn)
+    val fade = if (fadingBack) {
+        1f - tabSmoothstep(((turn - 0.5f) / BOOK_LEAF_BACK_SHADE_SPAN).coerceIn(0f, 1f))
+    } else {
+        1f
+    }
+    return BOOK_LEAF_SHADE * lift * fade
+}
+
+internal fun Modifier.shelfBookLeafShade(
+    turn: () -> Float,
+    shade: Color,
+    morph: ShelfBookLayoutMorph,
+    back: Boolean = false,
+): Modifier = drawWithCache {
+    val brushes = android.util.SparseArray<Brush>()
+    onDrawWithContent {
+        drawContent()
+        val alpha = shelfBookLeafShadeAlpha(turn(), fadingBack = back && morph.currentMode != ShelfBookLayoutMode.Spread)
+        if (alpha > 0f) {
+            val near = shade.copy(alpha = alpha * BOOK_LEAF_SHADE_NEAR)
+            val far = shade.copy(alpha = alpha)
+            // Android 渐变使用 ARGB8 色标。用两个色标的透明度做键，保留原来的舍入。
+            val key = ((near.toArgb() ushr 24) shl 8) or (far.toArgb() ushr 24)
+            val brush = brushes[key] ?: Brush.horizontalGradient(listOf(near, far)).also { brushes.put(key, it) }
+            drawRect(brush)
+        }
+    }
+}
+
+/** 下页的软影随外缘收向书脊，翻过中缝后留下一道渐淡的缝边影。 */
+internal class ShelfBookCastShadow(val edge: Float, val penumbra: Float, val strength: Float)
+
+internal fun shelfBookCastShadow(cover: Float): ShelfBookCastShadow =
+    withShelfBookCastShadow(cover, ::ShelfBookCastShadow)
+
+private inline fun <T> withShelfBookCastShadow(
+    cover: Float,
+    draw: (edge: Float, penumbra: Float, strength: Float) -> T,
+): T {
+    val t = cover.coerceIn(0f, 1f)
+    val lift = shelfBookLeafLift(t)
+    return draw(
+        cos(PI.toFloat() * t).coerceAtLeast(0f),
+        BOOK_CAST_PENUMBRA_MIN + BOOK_CAST_PENUMBRA_SPREAD * lift,
+        BOOK_CAST_SHADE * lift,
+    )
+}
+
+/** 被盖住的下页轻微压暗，翻开时只沿上页的外缘留一道软影。 */
+internal fun Modifier.shelfBookUnderShade(cover: () -> Float, shade: Color): Modifier = drawWithCache {
+    val brushes = android.util.SparseArray<Brush>()
+    val clear = shade.copy(alpha = 0f)
+    onDrawWithContent {
+        drawContent()
+        val t = cover().coerceIn(0f, 1f)
+        val closed = 1f - t
+        val ambient = BOOK_LEAF_UNDER_AMBIENT * closed * closed
+        if (ambient > 0f) drawRect(shade.copy(alpha = ambient))
+        if (t <= 0f || t >= 1f || size.width <= 0f) return@onDrawWithContent
+        withShelfBookCastShadow(t) { edge, penumbra, strength ->
+            if (strength > 0f) {
+                val ink = shade.copy(alpha = strength)
+                val key = ink.toArgb() ushr 24
+                val brush = brushes[key] ?: Brush.horizontalGradient(
+                    listOf(ink, clear), startX = 0f, endX = 1f,
+                ).also { brushes.put(key, it) }
+                val start = edge * size.width
+                val span = (edge + penumbra) * size.width - start
+                val bounds = Size(size.width / span, size.height)
+                withTransform({
+                    translate(left = start)
+                    scale(scaleX = span, scaleY = 1f, pivot = Offset.Zero)
+                }) {
+                    drawRect(brush, topLeft = Offset(-start / span, 0f), size = bounds)
+                }
+            }
+        }
+    }
+}
+
+/** 用这一页正常绘制的显示列表做快照，离开布局后由 ghost / departure 继续持有。 */
 @Composable
 internal fun Modifier.shelfBookLeafSnapshot(leaf: ShelfBookLeaf): Modifier {
     val graphics = LocalGraphicsContext.current
-    return drawWithContent {
-        if (leaf.released) {
-            drawContent()
-            return@drawWithContent
+    DisposableEffect(leaf) {
+        leaf.attachSnapshot()
+        onDispose { leaf.detachSnapshot() }
+    }
+    return layout { measurable, constraints ->
+        val page = measurable.measure(constraints)
+        layout(page.width, page.height) {
+            if (leaf.released) {
+                page.place(0, 0)
+            } else {
+                // 外部提供的图层随绘制失效由 Compose 重录，离开布局时仍归 leaf 所有。
+                val layer = leaf.snapshot ?: graphics.createGraphicsLayer().also {
+                    leaf.snapshot = it
+                    leaf.graphics = graphics
+                }
+                page.placeWithLayer(0, 0, layer)
+            }
         }
-        val layer = leaf.snapshot ?: graphics.createGraphicsLayer().also {
-            leaf.snapshot = it
-            leaf.graphics = graphics
-        }
-        layer.record { this@drawWithContent.drawContent() }
-        drawLayer(layer)
     }
 }
 
@@ -1236,6 +1595,26 @@ internal fun Modifier.shelfBookCover(motion: ShelfBookMotion, morph: ShelfBookLa
     transformOrigin = TransformOrigin(0f, 0.5f)
     rotationY = motion.coverRotationY(morph)
     cameraDistance = SHELF_FACE_CAMERA * density / motion.scale()
+}
+
+/**
+ * 封面正面这一面（已 `clip(shape)`，内容全部落在封板框内）在翻开 / 合上 / 起飞落回 / 单双页折角时贴一张离屏纹理：
+ * 一整面封面（图、丝带、题签、棱边反光、倒角高光、▶）在透视里本来每帧都要重新合成。
+ * 只给正面开、不给外层整块封面开：封面内侧在窄版 / 形变下会画出偏移 1.5 / 2.5dp 的贴身投影，
+ * 那一段在节点框外，整块封面开离屏会把那圈影子的外缘切出一道硬边。
+ */
+internal fun Modifier.shelfBookCoverFrontCache(
+    motion: ShelfBookMotion,
+    morph: ShelfBookLayoutMorph? = null,
+): Modifier = graphicsLayer {
+    applyShelfBookOffscreen(
+        shelfBookCoverInMotion(
+            flight = motion.flight.value,
+            cover = motion.cover.value,
+            yawDeg = if (motion.enhanced) motion.yaw() else 0f,
+            hinge = morph?.hingeAngle ?: 0f,
+        ),
+    )
 }
 
 /** 封面相对屏幕的实时 Y 轴转角（度）：叠加飞行侧转、开合进度与旋转形变书脊折角。 */
@@ -1374,10 +1753,45 @@ internal fun Modifier.shelfBookInk(motion: ShelfBookMotion, order: Int): Modifie
         translationX = (1f - t) * BOOK_INK_SHIFT.toPx()
     }
 
-/** 书里翻页：翻过去、翻回来（稍慢一点、接近无过冲的高阻尼，并预热 2 帧避开首帧组合卡顿）。 */
-private val BOOK_PAGE_TURN = MotionSprings.response<Float>(0.56f, 0.92f, 0.0008f)
-private val BOOK_PAGE_TURN_BACK = MotionSprings.response<Float>(0.48f, 0.94f, 0.001f)
+/**
+ * 参数是临界阻尼弹簧的周期，实际停稳按可见阈值判定。400ms 周期约 245ms 走完九成、约 440ms 停稳，
+ * 落在 Material Shared Axis（300ms）与 pagecurl（450ms）之间。曾用 270ms，九成行程只要约 170ms，录屏里三四帧就翻完，像「啪」地甩过去；360ms 时用户仍觉得略快。
+ */
+internal val BOOK_PAGE_TURN = MotionSprings.smooth(400, visibilityThreshold = 0.002f)
+internal val BOOK_PAGE_TURN_BACK = MotionSprings.smooth(365, visibilityThreshold = 0.002f)
 private const val BOOK_PAGE_TURN_WARMUP_FRAMES = 2
+
+private suspend fun Animatable<Float, AnimationVector1D>.settleShelfBookTurn(
+    target: Float,
+    initialVelocity: Float = velocity,
+) {
+    val spring = if (target == 1f) BOOK_PAGE_TURN else BOOK_PAGE_TURN_BACK
+    animateTo(target, spring, initialVelocity = shelfBookTurnVelocity(value, initialVelocity, spring))
+}
+
+/** 临界阻尼从静止起步不会过冲。限制甩动速度，让两端都能从当前位置顺势停下。 */
+internal fun shelfBookTurnVelocity(turn: Float, velocity: Float, spring: SpringSpec<Float>): Float {
+    val t = turn.coerceIn(0f, 1f)
+    val omega = sqrt(spring.stiffness)
+    return velocity.coerceIn(-omega * t, omega * (1f - t))
+}
+
+/** StPageFlip / turn.js 硬页以 2000px 为透视参考。这里按页宽取更远焦距，立起时外缘最多放大 1/19（约 5.3%）。 */
+private const val BOOK_LEAF_CAMERA_WIDTHS = 20f
+
+/** pagecurl 默认投影为 20%。这里将活动页和下页各压到 10% 以内，保留轻微遮光。 */
+private const val BOOK_LEAF_SHADE = 0.10f
+private const val BOOK_LEAF_SHADE_NEAR = 0.30f
+private const val BOOK_LEAF_UNDER_AMBIENT = 0.06f
+private const val BOOK_CAST_SHADE = 0.10f
+private const val BOOK_CAST_PENUMBRA_MIN = 0.03f
+private const val BOOK_CAST_PENUMBRA_SPREAD = 0.12f
+
+/** 借鉴 Apple Books Fast Fade，窄版背面的额外明暗在过中缝后的约 30° 内退去。 */
+private const val BOOK_LEAF_BACK_SHADE_SPAN = 0.17f
+
+/** 上面那一页翻到只剩这么一点（× 整页翻开）时，下面被盖住的那一页淡出。 */
+internal const val BOOK_UNDER_FADE = 0.08f
 
 /** 翻开 / 合上：书离开书架、封面掀开与盖回的弹簧；封面晚书一拍起翻，盖到一半时书开始往回飞；落稳后交接淡出。 */
 private val BOOK_FLIGHT_OPEN = MotionSprings.response<Float>(0.5f, 0.86f, 0.0005f)
@@ -1434,9 +1848,258 @@ private const val BOOK_SPREAD_LEFT_START = 0.60f
 /** 往右拖合书：封面合过这一点（剩余开度）就合上；或往右甩得够快（每秒多少个「全开」）。 */
 private const val BOOK_DRAG_CLOSE_AT = 0.62f
 private const val BOOK_DRAG_CLOSE_SPEED = 1.4f
+/** 往右拖多远（× 书页宽）封面合到底。 */
+private const val BOOK_DRAG_SPAN = 1.1f
+/** 判定为横向书页滑动所需的水平/纵向位移最小比值（防斜滑误触纵向滚动）。 */
+private const val BOOK_SWIPE_HORIZONTAL_RATIO = 1.25f
+/** 切栏拖动不靠快甩时所需的最小横向距离（× touchSlop）。 */
+private const val BOOK_TAB_SWIPE_SLOPS = 3f
 
-/** 展开书籍右页的两栏切换：目录（游戏抽屉操作）与管理（原长按游戏菜单）。 */
-internal enum class ShelfBookTab { Contents, Manage }
+private fun Float.isValidSpan(): Boolean = isFinite() && this > 0f
+
+internal fun shelfBookDragCommits(remaining: Float, velocity: Float): Boolean {
+    if (!remaining.isFinite() || !velocity.isFinite()) return false
+    // 明显往回快甩取消时不提交；未前移（remaining >= 1f）时不因末速度抖动误提交。
+    if (velocity > BOOK_DRAG_CLOSE_SPEED) return false
+    return remaining < BOOK_DRAG_CLOSE_AT || (remaining < 1f && velocity < -BOOK_DRAG_CLOSE_SPEED)
+}
+
+/**
+ * 翻开的书里的分栏：目录（游戏抽屉操作 + 启动）、导读（NextMoe 作品资料）、攻略（NextMoe 选项路线）、
+ * 手记（玩家自己的心得，存本机）与管理（原长按游戏菜单）。顺序即标签栏从左到右的顺序；
+ * 单页时右页列出全部五栏，双页时右页固定是目录、左页列出其余四栏。
+ */
+internal enum class ShelfBookTab { Contents, About, Guide, Notes, Manage }
+
+internal val SHELF_BOOK_SPREAD_LEFT_TABS = ShelfBookTab.entries - ShelfBookTab.Contents
+
+internal enum class ShelfBookSwipeRegion { Leaf, Single, SpreadLeft, SpreadRight }
+
+internal sealed interface ShelfBookSwipeAction {
+    data object TurnBack : ShelfBookSwipeAction
+    data object Close : ShelfBookSwipeAction
+    data class SwitchTab(val tab: ShelfBookTab) : ShelfBookSwipeAction
+}
+
+internal fun shelfBookSwipeAction(
+    region: ShelfBookSwipeRegion,
+    selected: ShelfBookTab?,
+    rightward: Boolean,
+    leafOpen: Boolean,
+): ShelfBookSwipeAction? {
+    if (leafOpen) {
+        return if (region == ShelfBookSwipeRegion.Leaf && rightward) ShelfBookSwipeAction.TurnBack else null
+    }
+    val tabs = when (region) {
+        ShelfBookSwipeRegion.Leaf -> return null
+        ShelfBookSwipeRegion.SpreadRight -> return if (rightward) ShelfBookSwipeAction.Close else null
+        ShelfBookSwipeRegion.Single -> ShelfBookTab.entries
+        ShelfBookSwipeRegion.SpreadLeft -> SHELF_BOOK_SPREAD_LEFT_TABS
+    }
+    val index = tabs.indexOf(selected ?: return null)
+    if (index < 0) return null
+    if (index == 0 && rightward) return ShelfBookSwipeAction.Close
+    val adjacent = tabs.getOrNull(index + if (rightward) -1 else 1) ?: return null
+    return ShelfBookSwipeAction.SwitchTab(adjacent)
+}
+
+internal fun shelfBookIsHorizontal(x: Float, y: Float, slop: Float): Boolean =
+    x.isFinite() && y.isFinite() && slop.isValidSpan() &&
+        abs(x) >= slop && abs(x) >= abs(y) * BOOK_SWIPE_HORIZONTAL_RATIO
+
+internal fun shelfBookTabSwipeCommits(distance: Float, velocity: Float, span: Float, slop: Float): Boolean {
+    if (!span.isValidSpan() || !slop.isValidSpan() || !distance.isFinite() || !velocity.isFinite()) return false
+    val speedThreshold = span * BOOK_DRAG_CLOSE_SPEED
+    if (velocity < -speedThreshold) return false
+    return distance >= slop * BOOK_TAB_SWIPE_SLOPS || (distance > slop && velocity > speedThreshold)
+}
+
+internal fun shelfBookSwipeOwnsPage(
+    region: ShelfBookSwipeRegion,
+    leaving: Boolean,
+    resumed: Boolean,
+    leafOpen: Boolean,
+    leafLeaving: Boolean,
+    sameLeaf: Boolean,
+    spread: Boolean,
+    hasGhost: Boolean,
+    isMorphing: Boolean,
+    sameTab: Boolean,
+    coverVisible: Boolean = true,
+    leftInteractive: Boolean = true,
+): Boolean {
+    if (leaving || !resumed || !sameLeaf) return false
+    if (region == ShelfBookSwipeRegion.Leaf) return leafOpen && !leafLeaving
+    if (leafOpen || hasGhost || isMorphing || !sameTab) return false
+    if (spread != (region != ShelfBookSwipeRegion.Single)) return false
+    if (!coverVisible) return false
+    return region != ShelfBookSwipeRegion.SpreadLeft || leftInteractive
+}
+
+/** 各交互区只收到命中本区的指针，根节点在 Initial 阶段记录整本书是否出现过多指。 */
+internal class ShelfBookSwipePointers {
+    var cancelled = false
+        private set
+
+    fun update(changes: List<PointerInputChange>) {
+        if (changes.none { it.previousPressed }) cancelled = false
+        if (changes.count { it.pressed || it.previousPressed } > 1) cancelled = true
+    }
+}
+
+internal fun Modifier.trackShelfBookSwipePointers(pointers: ShelfBookSwipePointers): Modifier = pointerInput(pointers) {
+    awaitPointerEventScope {
+        while (true) pointers.update(awaitPointerEvent(PointerEventPass.Initial).changes)
+    }
+}
+
+internal suspend fun PointerInputScope.detectShelfBookSinglePointerTap(
+    pointers: ShelfBookSwipePointers,
+    onTap: () -> Unit,
+) {
+    detectTapGestures { if (!pointers.cancelled) onTap() }
+}
+
+/** Main 阶段先让子控件消费移动，同时持续采集 slop 前速度样本；纵向和斜向拖动一旦越过 slop 就让给正文滚动。 */
+private suspend fun AwaitPointerEventScope.awaitShelfBookHorizontalSlop(
+    down: PointerInputChange,
+    tracker: VelocityTracker? = null,
+    pointers: ShelfBookSwipePointers? = null,
+): PointerInputChange? {
+    if (pointers?.cancelled == true || shelfBookHasOtherPressedPointer(currentEvent.changes, down.id)) return null
+    val slop = viewConfiguration.touchSlop
+    while (true) {
+        val change = awaitShelfBookUnconsumedPointer(down.id, pointers) ?: return null
+        if (!change.pressed) return null
+        tracker?.addPointerInputChange(change)
+        val offset = change.position - down.position
+        if (max(abs(offset.x), abs(offset.y)) >= slop) {
+            return change.takeIf { shelfBookIsHorizontal(offset.x, offset.y, slop) }
+        }
+    }
+}
+
+internal fun shelfBookHasOtherPressedPointer(changes: List<PointerInputChange>, id: PointerId): Boolean =
+    changes.any { it.id != id && it.pressed }
+
+private suspend fun AwaitPointerEventScope.awaitShelfBookUnconsumedPointer(
+    id: PointerId,
+    pointers: ShelfBookSwipePointers? = null,
+): PointerInputChange? {
+    val changes = awaitPointerEvent().changes
+    if (pointers?.cancelled == true || shelfBookHasOtherPressedPointer(changes, id)) return null
+    return changes.firstOrNull { it.id == id && !it.isConsumed }
+}
+
+private suspend fun AwaitPointerEventScope.consumeShelfBookHorizontalDrag(
+    start: PointerInputChange,
+    pointers: ShelfBookSwipePointers? = null,
+) {
+    var change = start
+    while (change.pressed) {
+        change.consume()
+        change = awaitShelfBookUnconsumedPointer(start.id, pointers) ?: return
+    }
+    change.consume()
+}
+
+/** 给正在编辑且软键盘打开的书笺保留横向拖动；输入框先处理，剩余的横拖也留在编辑区。 */
+internal fun Modifier.shelfBookRetainHorizontalDrag(enabled: State<Boolean>): Modifier = pointerInput(enabled) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        if (!enabled.value) return@awaitEachGesture
+        val start = awaitShelfBookHorizontalSlop(down) ?: return@awaitEachGesture
+        if (!enabled.value) return@awaitEachGesture
+        consumeShelfBookHorizontalDrag(start)
+    }
+}
+
+/** 手势从落指到松手只归一页和一个动作，切栏与翻回分别接入已有的运动控制器。 */
+internal fun Modifier.shelfBookSwipe(
+    motion: ShelfBookMotion,
+    pages: ShelfBookPages,
+    morph: ShelfBookLayoutMorph,
+    region: ShelfBookSwipeRegion,
+    pageWidth: State<Float>,
+    pointers: ShelfBookSwipePointers,
+    tabs: ShelfBookTabMotion? = null,
+): Modifier = pointerInput(motion, pages, morph, region, pageWidth, pointers, tabs) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val leaf = pages.leaves.lastOrNull()
+        val selected = tabs?.selected
+        fun ownsPage(checkCover: Boolean): Boolean = shelfBookSwipeOwnsPage(
+            region = region,
+            leaving = motion.leaving,
+            resumed = pages.resumed(),
+            leafOpen = leaf != null,
+            leafLeaving = leaf?.leaving == true,
+            sameLeaf = pages.leaves.lastOrNull() === leaf,
+            spread = morph.currentMode == ShelfBookLayoutMode.Spread,
+            hasGhost = pages.ghost != null,
+            isMorphing = morph.isMorphing,
+            sameTab = tabs?.selected == selected,
+            coverVisible = !checkCover || motion.isCoverInsideVisible(morph),
+            leftInteractive = morph.isInteractiveLeftMode(ShelfBookLayoutMode.Spread) &&
+                (!checkCover || (pages.toc.value <= 0.5f &&
+                    shelfBookSpreadLeftRevealAlpha(motion.cover.value, motion.coverRotationY(morph)) > 0.001f)),
+        )
+        if (!ownsPage(checkCover = true)) return@awaitEachGesture
+        val tracker = VelocityTracker().apply { addPointerInputChange(down) }
+        var change = awaitShelfBookHorizontalSlop(down, tracker, pointers) ?: return@awaitEachGesture
+        if (!ownsPage(checkCover = true)) return@awaitEachGesture
+        val slop = viewConfiguration.touchSlop
+        val firstDelta = change.position.x - down.position.x
+        val rightward = firstDelta > 0f
+        val action = shelfBookSwipeAction(region, selected, rightward, leafOpen = leaf != null)
+        val span = pageWidth.value * BOOK_DRAG_SPAN
+        if (action == null || !span.isValidSpan()) {
+            // 边界滑动或尺寸异常仍取消点按，避免松手时触发手指下的条目。
+            consumeShelfBookHorizontalDrag(change, pointers)
+            return@awaitEachGesture
+        }
+        val direction = if (rightward) 1f else -1f
+        var delta = firstDelta - slop * direction
+        var released = false
+        if (action == ShelfBookSwipeAction.TurnBack) pages.dragStart()
+        try {
+            while (change.pressed) {
+                change.consume()
+                when (action) {
+                    ShelfBookSwipeAction.Close -> motion.dragBy(delta, span)
+                    ShelfBookSwipeAction.TurnBack -> pages.dragBy(delta, span)
+                    is ShelfBookSwipeAction.SwitchTab -> Unit
+                }
+                change = awaitShelfBookUnconsumedPointer(down.id, pointers) ?: return@awaitEachGesture
+                if (!ownsPage(checkCover = false)) return@awaitEachGesture
+                tracker.addPointerInputChange(change)
+                delta = change.position.x - change.previousPosition.x
+            }
+            change.consume()
+            val velocity = tracker.calculateVelocity().x
+            val offset = change.position - down.position
+            val dragDistance = offset.x - slop
+            released = true
+            when (action) {
+                ShelfBookSwipeAction.Close -> motion.dragEnd(velocity, span, dragDistance)
+                ShelfBookSwipeAction.TurnBack -> pages.dragEnd(velocity, span, dragDistance)
+                is ShelfBookSwipeAction.SwitchTab -> {
+                    if (shelfBookTabSwipeCommits(offset.x * direction, velocity * direction, span, slop)) {
+                        tabs?.switchTo(action.tab)
+                    }
+                }
+            }
+        } finally {
+            if (!released) {
+                when (action) {
+                    ShelfBookSwipeAction.Close -> motion.dragCancel()
+                    ShelfBookSwipeAction.TurnBack -> pages.dragCancel()
+                    is ShelfBookSwipeAction.SwitchTab -> Unit
+                }
+            }
+        }
+    }
+}
 
 /** 切换栈中某一层所处角色：正浮现的新页或正在散墨退场的旧页。 */
 internal enum class ShelfBookTabRole { Entering, Exiting }
@@ -1446,53 +2109,68 @@ private fun tabSmoothstep(x: Float): Float {
     return t * t * (3f - 2f * t)
 }
 
+private fun tabPhase(millis: Float, start: Float, end: Float): Float =
+    tabSmoothstep((millis - start) / (end - start))
+
+/** 起笔柔和，显影中段较快，交接时尽早留下可辨认的墨迹。 */
+private fun tabInkReveal(millis: Float, start: Float, span: Float): Float {
+    val remaining = 1f - ((millis - start) / span).coerceIn(0f, 1f)
+    return tabSmoothstep(1f - remaining * remaining)
+}
+
+private fun tabRowDelay(order: Int, step: Float): Float =
+    order.coerceIn(0, BOOK_TAB_MAX_ORDER) * step
+
+private fun tabRevealStart(order: Int, subDelay: Float = 0f): Float =
+    BOOK_TAB_REVEAL_START + tabRowDelay(order, BOOK_TAB_REVEAL_STEP) +
+        (subDelay * BOOK_TAB_SWAP_MILLIS).coerceIn(0f, BOOK_TAB_MAX_SUB_DELAY)
+
 /** 分栏切换时旧页基准「墨散渐隐」的阶段进度（0 = 刚起步，1 = 完全散去）。 */
 internal fun shelfBookTabExitPhase(progress: Float): Float =
     shelfBookTabRowExitPhase(progress, order = 0)
 
 /** 第 [order] 行旧页「散墨模糊漂移退场」的阶段进度（0 = 原位清晰，1 = 彻底散去）。 */
 internal fun shelfBookTabRowExitPhase(progress: Float, order: Int): Float {
-    val start = order.coerceIn(0, BOOK_TAB_EXIT_MAX_ORDER) * BOOK_TAB_EXIT_STEP
-    return tabSmoothstep((progress - start) / BOOK_TAB_EXIT_SPAN)
+    val start = tabRowDelay(order, BOOK_TAB_EXIT_STEP)
+    return tabPhase(progress * BOOK_TAB_SWAP_MILLIS, start, start + BOOK_TAB_EXIT_SPAN)
 }
 
-/**
- * 退场容器外层透明度：增强档在全行散墨完成（[BOOK_TAB_EXIT_DONE]）后及卸载过渡帧中严格锁为 `0f`，
- * 普通档按柔和渐变至 `0f`，防止动画落定前最后几帧旧分栏闪烁回显。
- */
+/** 外层连续淡出，也覆盖没有逐行动效的标题、占位和错误状态。 */
 internal fun shelfBookTabExitingContainerAlpha(
     progress: Float,
     enhanced: Boolean,
     isTransitioning: Boolean,
 ): Float {
     if (!isTransitioning) return 0f
+    val millis = progress * if (enhanced) BOOK_TAB_SWAP_MILLIS else BOOK_TAB_ORDINARY_MILLIS
     return if (enhanced) {
-        if (progress >= BOOK_TAB_EXIT_DONE) 0f else 1f
+        1f - tabPhase(millis, BOOK_TAB_EXIT_FADE_START, BOOK_TAB_EXIT_END)
     } else {
-        (1f - tabSmoothstep(progress / BOOK_TAB_ORDINARY_EXIT_END)).coerceIn(0f, 1f)
+        1f - tabPhase(millis, 20f, BOOK_TAB_ORDINARY_EXIT_END)
     }
 }
 
-/** 退场分栏单行透明度：动画已收尾（[BOOK_TAB_SETTLED]）或非过渡期严格为 `0f`。 */
+internal fun shelfBookTabEnteringContainerAlpha(progress: Float, enhanced: Boolean): Float =
+    if (enhanced) {
+        tabPhase(progress * BOOK_TAB_SWAP_MILLIS, BOOK_TAB_REVEAL_START, BOOK_TAB_ENTER_OPAQUE)
+    } else {
+        tabPhase(progress * BOOK_TAB_ORDINARY_MILLIS, BOOK_TAB_REVEAL_START, BOOK_TAB_ORDINARY_ENTER_END)
+    }
+
+/** 墨迹先开始散开，再逐行淡去，给下一页的第一笔留出可见的交叠。 */
 internal fun shelfBookTabExitingRowAlpha(
     progress: Float,
     order: Int,
     isTransitioning: Boolean,
 ): Float {
-    if (!isTransitioning || progress >= BOOK_TAB_SETTLED) return 0f
-    val t = shelfBookTabRowExitPhase(progress, order)
-    return ((1f - t) * (1f - t * 0.25f)).coerceIn(0f, 1f)
+    if (!isTransitioning) return 0f
+    val start = BOOK_TAB_ROW_FADE_START + tabRowDelay(order, BOOK_TAB_EXIT_STEP)
+    return 1f - tabPhase(progress * BOOK_TAB_SWAP_MILLIS, start, BOOK_TAB_EXIT_END)
 }
 
-/**
- * 分栏切换时新页第 [order] 行块的显影进度（0 = 尚未浮现，1 = 清晰定稿）。
- * 不同行按 [BOOK_TAB_REVEAL_STEP] 错开波前起笔，并通过起点封顶确保在 `progress = 1f` 前全部收敛到 1。
- */
-internal fun shelfBookTabRevealPhase(progress: Float, order: Int, subDelay: Float = 0f): Float {
-    val rowStart = BOOK_TAB_REVEAL_START + order.coerceIn(0, BOOK_TAB_REVEAL_MAX_ORDER) * BOOK_TAB_REVEAL_STEP
-    val start = (rowStart + subDelay.coerceAtLeast(0f)).coerceAtMost(1f - BOOK_TAB_REVEAL_SPAN)
-    return tabSmoothstep((progress - start) / BOOK_TAB_REVEAL_SPAN)
-}
+/** 第 [order] 行的显影进度，行序和行内延迟各有上限。 */
+internal fun shelfBookTabRevealPhase(progress: Float, order: Int, subDelay: Float = 0f): Float =
+    tabInkReveal(progress * BOOK_TAB_SWAP_MILLIS, tabRevealStart(order, subDelay), BOOK_TAB_REVEAL_SPAN)
 
 /**
  * 分栏切换时新页第 [order] 行内第 [charIndex] 个字/段的「逐字模糊显影」进度（0..1）。
@@ -1505,19 +2183,21 @@ internal fun shelfBookTabCharPhase(
     charCount: Int,
     subDelay: Float = 0f,
 ): Float {
-    val rowStart = BOOK_TAB_REVEAL_START + order.coerceIn(0, BOOK_TAB_REVEAL_MAX_ORDER) * BOOK_TAB_REVEAL_STEP
     val spread = if (charCount <= 1) 0f else ((charCount - 1) * BOOK_TAB_CHAR_STEP).coerceAtMost(BOOK_TAB_CHAR_MAX_SPREAD)
-    val base = (rowStart + subDelay.coerceAtLeast(0f)).coerceAtMost(1f - BOOK_TAB_CHAR_SPAN - spread)
     val charDelay = if (charCount <= 1) 0f else spread * charIndex.coerceIn(0, charCount - 1) / (charCount - 1).toFloat()
-    return tabSmoothstep((progress - (base + charDelay)) / BOOK_TAB_CHAR_SPAN)
+    return tabInkReveal(progress * BOOK_TAB_SWAP_MILLIS, tabRevealStart(order, subDelay) + charDelay, BOOK_TAB_CHAR_SPAN)
 }
 
 /** 第 [order] 行目录/操作条的引导点「钢笔逐点绘出」进度（0..1）。 */
-internal fun shelfBookTabLeaderPhase(progress: Float, order: Int): Float {
-    val rowStart = BOOK_TAB_REVEAL_START + order.coerceIn(0, BOOK_TAB_REVEAL_MAX_ORDER) * BOOK_TAB_REVEAL_STEP
-    val start = (rowStart + BOOK_TAB_LEADER_DELAY).coerceAtMost(1f - BOOK_TAB_LEADER_SPAN)
-    return tabSmoothstep((progress - start) / BOOK_TAB_LEADER_SPAN)
-}
+internal fun shelfBookTabLeaderPhase(progress: Float, order: Int): Float =
+    tabInkReveal(progress * BOOK_TAB_SWAP_MILLIS, tabRevealStart(order) + BOOK_TAB_LEADER_DELAY, BOOK_TAB_LEADER_SPAN)
+
+internal fun shelfBookTabDirection(from: ShelfBookTab, to: ShelfBookTab): Float =
+    if (to.ordinal > from.ordinal) 1f else -1f
+
+/** 同一切换方向下，旧页的终点与新页的起点在停位两侧。 */
+internal fun shelfBookTabDrift(direction: Float, role: ShelfBookTabRole): Dp =
+    BOOK_TAB_DRIFT * if (role == ShelfBookTabRole.Entering) direction else -direction
 
 /** 将文案按 Unicode 码点拆分为逐字片段；超过 [maxSegments] 时按均匀步长合并，不拆断代理对且无损拼接。 */
 internal fun splitInkSegments(text: String, maxSegments: Int = BOOK_TAB_MAX_INK_SEGMENTS): List<String> {
@@ -1541,11 +2221,74 @@ internal fun splitInkSegments(text: String, maxSegments: Int = BOOK_TAB_MAX_INK_
     return grouped
 }
 
-/**
- * 书籍页内分栏切换动效控制器：管理选中态、正退场旧页、切换方向与过渡状态，
- * 在首帧同步等待新页完成首次组合/测量后再启动时轴，避免复杂新页的首帧构图吞掉旧页散墨退隐；
- * 同时驱动分栏标题下方笔触游标的弹簧滑行。系统关闭动画时瞬切，普通档使用轻柔渐变。
- */
+/** 同一栏在切换栈中保留自己的墨迹阶段，连点时可以从已绘制的状态接续。 */
+@Stable
+internal class ShelfBookTabLayer(
+    val tab: ShelfBookTab,
+    val enhanced: Boolean,
+) {
+    internal val laidOut = CompletableDeferred<Unit>()
+    var role by mutableStateOf(ShelfBookTabRole.Entering)
+        internal set
+    var isTransitioning by mutableStateOf(false)
+        internal set
+    var progress by mutableFloatStateOf(1f)
+        internal set
+    var opacity by mutableFloatStateOf(1f)
+        internal set
+    var offset by mutableStateOf(0.dp)
+        internal set
+
+    /** 外层栏已淡尽时清掉子图层的模糊，保留布局和墨迹进度供反选。 */
+    fun shouldBlur(contentAlpha: Float): Boolean = opacity > 0f && contentAlpha > 0f
+}
+
+private class ShelfBookTabLayerTransition(
+    private val layer: ShelfBookTabLayer,
+    private val incoming: Boolean,
+    direction: Float,
+) {
+    private val startOpacity = layer.opacity
+    private val startOffset = layer.offset
+    private val scatter = !incoming && !layer.isTransitioning && layer.enhanced
+    private val startInk = if (scatter) 0f else layer.progress
+    private val endOffset = if (incoming) 0.dp else shelfBookTabDrift(direction, ShelfBookTabRole.Exiting)
+
+    init {
+        if (scatter) {
+            layer.role = ShelfBookTabRole.Exiting
+            layer.progress = startInk
+            layer.isTransitioning = true
+        }
+    }
+
+    fun update(progress: Float) {
+        val duration = if (layer.enhanced) BOOK_TAB_SWAP_MILLIS else BOOK_TAB_ORDINARY_MILLIS
+        val millis = progress * duration
+        val exitEnd = if (layer.enhanced) BOOK_TAB_EXIT_END else BOOK_TAB_ORDINARY_EXIT_END
+        val drift = if (incoming) {
+            tabPhase(millis, BOOK_TAB_REVEAL_START, if (layer.enhanced) BOOK_TAB_DRIFT_END else duration.toFloat())
+        } else {
+            tabPhase(millis, 0f, exitEnd)
+        }
+        layer.offset = startOffset + (endOffset - startOffset) * drift
+        if (incoming) {
+            val reveal = shelfBookTabEnteringContainerAlpha(progress, layer.enhanced)
+            layer.opacity = startOpacity + (1f - startOpacity) * reveal
+            layer.progress = if (layer.role == ShelfBookTabRole.Exiting) {
+                // 反选还在退场的栏时，沿同一段散墨曲线收回。
+                startInk * (1f - tabPhase(millis, 0f, BOOK_TAB_EXIT_END))
+            } else {
+                startInk + (1f - startInk) * progress
+            }
+        } else {
+            layer.opacity = startOpacity * shelfBookTabExitingContainerAlpha(progress, layer.enhanced, true)
+            if (scatter) layer.progress = progress
+        }
+    }
+}
+
+/** 新页第一次完成布局后，用同一时钟播放内容交叠与分栏游标。 */
 @Stable
 internal class ShelfBookTabMotion(
     private val scope: CoroutineScope,
@@ -1554,11 +2297,8 @@ internal class ShelfBookTabMotion(
 ) {
     var selected by mutableStateOf(initial)
         private set
-    var shown by mutableStateOf(initial)
-        private set
-    var exiting by mutableStateOf<ShelfBookTab?>(null)
-        private set
-    var direction by mutableFloatStateOf(1f)
+    val shown: ShelfBookTab get() = selected
+    var layers by mutableStateOf(listOf(ShelfBookTabLayer(initial, enhanced)))
         private set
     var isTransitioning by mutableStateOf(false)
         private set
@@ -1569,50 +2309,76 @@ internal class ShelfBookTabMotion(
     private var generation = 0
     private var job: Job? = null
 
-    fun switchTo(tab: ShelfBookTab) {
+    fun switchTo(tab: ShelfBookTab, animate: Boolean = ValueAnimator.areAnimatorsEnabled()) {
         if (tab == selected) return
         MotionHaptics.perform(MotionHaptics.Kind.Tick)
-        val gen = ++generation
-        job?.cancel()
-        if (!ValueAnimator.areAnimatorsEnabled()) {
-            selected = tab
-            shown = tab
-            exiting = null
-            isTransitioning = false
-            job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                progress.snapTo(1f)
-                indicator.snapTo(tab.ordinal.toFloat())
-            }
+        if (!animate) {
+            snapTo(tab)
             return
         }
-        val previous = shown
-        direction = if (tab.ordinal >= previous.ordinal) 1f else -1f
-        exiting = previous
-        shown = tab
+        val gen = ++generation
+        val indicatorVelocity = indicator.velocity
+        job?.cancel()
+        val direction = shelfBookTabDirection(selected, tab)
+        val target = layers.firstOrNull { it.tab == tab } ?: ShelfBookTabLayer(tab, enhanced).also {
+            it.progress = 0f
+            it.opacity = 0f
+            it.offset = shelfBookTabDrift(direction, ShelfBookTabRole.Entering)
+            it.isTransitioning = true
+            layers = layers + it
+        }
+        val transitions = layers.map { ShelfBookTabLayerTransition(it, it === target, direction) }
         selected = tab
         isTransitioning = true
         job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 progress.snapTo(0f)
-                launch { indicator.animateTo(tab.ordinal.toFloat(), BOOK_TAB_INDICATOR_SPRING) }
-                // 等两帧让新分栏完成首次组合与测量，防止首帧布局耗时把退场散墨区间吞掉
-                withFrameNanos { }
-                withFrameNanos { }
-                if (generation != gen) return@launch
+                // 由布局发出就绪信号。Animatable 从之后的首个动画帧记时。
+                target.laidOut.await()
+                launch {
+                    indicator.animateTo(tab.ordinal.toFloat(), BOOK_TAB_INDICATOR_SPRING, initialVelocity = indicatorVelocity)
+                }
                 progress.animateTo(
                     1f,
                     tween(
                         durationMillis = if (enhanced) BOOK_TAB_SWAP_MILLIS else BOOK_TAB_ORDINARY_MILLIS,
                         easing = LinearEasing,
                     ),
-                )
+                ) {
+                    transitions.forEach { it.update(value) }
+                }
             } finally {
                 if (generation == gen) {
-                    exiting = null
-                    isTransitioning = false
+                    settle(target)
                 }
             }
         }
+    }
+
+    /**
+     * 不播切栏动画、直接停在 [tab]：单双页形态切换时同步左右页「正在读的那一栏」用，此时整页内容
+     * 已经在随形态交叉淡入淡出，不需要也不应该再叠一层散墨。进行中的切栏一并收尾。
+     */
+    fun snapTo(tab: ShelfBookTab) {
+        if (tab == selected && !isTransitioning) return
+        generation++
+        job?.cancel()
+        selected = tab
+        settle(layers.firstOrNull { it.tab == tab } ?: ShelfBookTabLayer(tab, enhanced))
+        job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            progress.snapTo(1f)
+            indicator.snapTo(tab.ordinal.toFloat())
+        }
+    }
+
+    private fun settle(target: ShelfBookTabLayer) {
+        target.role = ShelfBookTabRole.Entering
+        target.progress = 1f
+        target.opacity = 1f
+        target.offset = 0.dp
+        target.isTransitioning = false
+        layers = listOf(target)
+        isTransitioning = false
     }
 }
 
@@ -1623,23 +2389,82 @@ internal fun rememberShelfBookTabMotion(initial: ShelfBookTab = ShelfBookTab.Con
     return remember(enhanced, initial) { ShelfBookTabMotion(scope, enhanced, initial) }
 }
 
-/** 退场分栏外层容器：退场期间吞掉触摸防误触；普通档淡出、增强档退场完成后锁死 `alpha = 0f` 防止尾帧回闪。 */
-internal fun Modifier.shelfBookTabExitingContainer(motion: ShelfBookTabMotion): Modifier =
-    this
-        .graphicsLayer {
-            alpha = shelfBookTabExitingContainerAlpha(
-                progress = motion.progress.value,
-                enhanced = motion.enhanced,
-                isTransitioning = motion.isTransitioning,
-            )
+/** 单页右页和双页左页的分栏共用此切换栈。保留 key 和叠放顺序，反选时继续绘制已有内容。 */
+@Composable
+internal fun ShelfBookTabSwitchStack(
+    compact: Boolean,
+    motion: ShelfBookTabMotion,
+    content: @Composable (ShelfBookTabLayer) -> Unit,
+) {
+    val size = if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    Box(size) {
+        motion.layers.forEach { layer ->
+            key(layer.tab) {
+                // 新页透明时也提前画好；已完全淡出的旧页让出显示列表。
+                val visible by remember(layer, motion) {
+                    derivedStateOf { layer.opacity > 0f || layer.tab == motion.selected }
+                }
+                val interaction = if (layer.tab == motion.selected) {
+                    Modifier
+                } else {
+                    Modifier.shelfBookTabDrawOnly(windowWidth).clearAndSetSemantics { }
+                }
+                Box(
+                    size.graphicsLayer {
+                        alpha = layer.opacity
+                        translationX = layer.offset.toPx()
+                    }
+                        .skipDrawWhenHidden { visible }
+                        .onPlaced { if (!layer.laidOut.isCompleted) layer.laidOut.complete(Unit) }
+                        .then(interaction),
+                ) {
+                    content(layer)
+                }
+            }
         }
-        .shelfBookBlockTouches { true }
-
-/** 进场分栏外层容器：增强档由内部逐行/逐字各自显影；普通档负责整栏轻柔淡入。 */
-internal fun Modifier.shelfBookTabEnteringContainer(motion: ShelfBookTabMotion): Modifier =
-    if (motion.enhanced || !motion.isTransitioning) this else graphicsLayer {
-        alpha = tabSmoothstep((motion.progress.value - BOOK_TAB_ORDINARY_ENTER_START) / BOOK_TAB_ORDINARY_ENTER_SPAN)
     }
+}
+
+/** 把退场内容的命中区域移出窗口，在原坐标绘制，保留散墨层的叠放顺序。 */
+private fun Modifier.shelfBookTabDrawOnly(windowWidth: Int): Modifier =
+    drawWithContent {
+        val offset = windowWidth + size.width
+        translate(left = -offset) { this@drawWithContent.drawContent() }
+    }.layout { measurable, constraints ->
+        val page = measurable.measure(constraints)
+        layout(page.width, page.height) {
+            page.place(x = windowWidth + page.width, y = 0)
+        }
+    }
+
+/** 让笔锋越过末点一段，末端墨色也随波前连续补足。 */
+internal fun DrawScope.drawShelfBookTabLeader(
+    color: Color,
+    start: Float,
+    end: Float,
+    y: Float,
+    layer: ShelfBookTabLayer?,
+    role: ShelfBookTabRole,
+    order: Int,
+) {
+    val progress = if (layer != null && role == ShelfBookTabRole.Entering && layer.enhanced && layer.isTransitioning) {
+        shelfBookTabLeaderPhase(layer.progress, order)
+    } else {
+        1f
+    }
+    if (progress <= 0f) return
+    val gap = BOOK_TAB_LEADER_GAP.toPx()
+    val radius = 0.9.dp.toPx()
+    val softEdge = (gap * 2.5f).coerceAtLeast(1f)
+    val cutoff = start + ((end - start).coerceAtLeast(0f) + softEdge) * progress
+    var x = start + radius
+    while (x <= end - radius && x < cutoff) {
+        val dotAlpha = ((cutoff - x) / softEdge).coerceIn(0f, 1f)
+        drawCircle(color.copy(alpha = color.alpha * dotAlpha), radius, Offset(x, y))
+        x += gap
+    }
+}
 
 /** 分栏选项卡文字渐显层：零重组读取游标进度实现墨色沉浮。 */
 internal fun Modifier.shelfBookTabLabelFade(
@@ -1651,11 +2476,15 @@ internal fun Modifier.shelfBookTabLabelFade(
     alpha = if (activeLayer) focus else 1f - focus
 }
 
-/** 退场单行共享的散墨模糊与尾帧零透明锁死逻辑，供常规行与页脚按钮复用。 */
-private fun GraphicsLayerScope.applyExitingRowEffect(motion: ShelfBookTabMotion, order: Int) {
-    if (!motion.enhanced) return
-    val p = motion.progress.value
-    val a = shelfBookTabExitingRowAlpha(p, order, motion.isTransitioning)
+/** 常规行、分隔线和页脚按钮共用的散墨。 */
+private fun GraphicsLayerScope.applyExitingRowEffect(motion: ShelfBookTabLayer, order: Int) {
+    if (!motion.isTransitioning) {
+        alpha = 0f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) renderEffect = null
+        return
+    }
+    val p = motion.progress
+    val a = shelfBookTabExitingRowAlpha(p, order, isTransitioning = true)
     if (a <= 0.001f) {
         alpha = 0f
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) renderEffect = null
@@ -1666,110 +2495,94 @@ private fun GraphicsLayerScope.applyExitingRowEffect(motion: ShelfBookTabMotion,
     val scale = 1f - BOOK_TAB_EXIT_SCALE_DROP * t
     scaleX = scale
     scaleY = scale
-    translationX = -motion.direction * BOOK_TAB_EXIT_SHIFT_X.toPx() * t
     translationY = -BOOK_TAB_EXIT_SHIFT_Y.toPx() * t
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        renderEffect = cachedDecalBlur(BOOK_TAB_EXIT_BLUR.toPx() * t)
+        renderEffect = if (motion.shouldBlur(alpha)) cachedDecalBlur(BOOK_TAB_EXIT_BLUR.toPx() * t) else null
     }
 }
 
-/**
- * 分栏单个块/行/图标动效修饰符：
- * - 退场期先于早退判断执行，确保达到全透明后至卸载期间始终保持不可见；
- * - 进场期从轻雾微移与轻微模糊中聚拢定稿；静止期零额外开销。
- */
+private fun GraphicsLayerScope.applyEnteringRowEffect(motion: ShelfBookTabLayer, t: Float) {
+    if (t >= 1f) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) renderEffect = null
+        return
+    }
+    alpha = t
+    val inv = 1f - t
+    scaleX = 1f - BOOK_TAB_BLOCK_SCALE_DROP * inv
+    scaleY = 1f - BOOK_TAB_BLOCK_SCALE_DROP * inv
+    translationY = BOOK_TAB_BLOCK_SHIFT_Y.toPx() * inv
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        renderEffect = if (motion.shouldBlur(alpha)) cachedDecalBlur(BOOK_TAB_BLOCK_BLUR.toPx() * inv) else null
+    }
+}
+
+/** 分栏单个块、行或图标随所属页散墨或显影。 */
 internal fun Modifier.shelfBookTabItem(
-    motion: ShelfBookTabMotion,
+    motion: ShelfBookTabLayer,
     role: ShelfBookTabRole,
     order: Int,
     subDelay: Float = 0f,
-): Modifier = graphicsLayer {
+): Modifier = if (!motion.enhanced) this else graphicsLayer {
     if (role == ShelfBookTabRole.Exiting) {
         applyExitingRowEffect(motion, order)
         return@graphicsLayer
     }
-    if (!motion.enhanced || !motion.isTransitioning) return@graphicsLayer
-    val p = motion.progress.value
-    if (p >= BOOK_TAB_SETTLED) return@graphicsLayer
-    val t = shelfBookTabRevealPhase(p, order, subDelay)
-    val inv = 1f - t
-    alpha = t
-    val scale = 1f - BOOK_TAB_BLOCK_SCALE_DROP * inv
-    scaleX = scale
-    scaleY = scale
-    translationX = motion.direction * BOOK_TAB_BLOCK_SHIFT_X.toPx() * inv
-    translationY = BOOK_TAB_BLOCK_SHIFT_Y.toPx() * inv
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        renderEffect = cachedDecalBlur(BOOK_TAB_BLOCK_BLUR.toPx() * inv)
+    if (motion.isTransitioning) {
+        applyEnteringRowEffect(motion, shelfBookTabRevealPhase(motion.progress, order, subDelay))
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        // 切换结束后这一层恢复成普通文字：撤掉动画期间留下的离屏模糊。
+        renderEffect = null
     }
 }
 
 /** 书页细分隔线钢笔拉画动效：退场散墨，进场自左端舒展拉出。 */
 internal fun Modifier.shelfBookTabRuleReveal(
-    motion: ShelfBookTabMotion,
+    motion: ShelfBookTabLayer,
     role: ShelfBookTabRole,
     order: Int,
-): Modifier = if (role == ShelfBookTabRole.Exiting) {
+): Modifier = if (!motion.enhanced) {
+    this
+} else if (role == ShelfBookTabRole.Exiting) {
     shelfBookTabItem(motion, role, order)
 } else {
     graphicsLayer {
-        if (!motion.enhanced || !motion.isTransitioning) return@graphicsLayer
-        val p = motion.progress.value
-        if (p >= BOOK_TAB_SETTLED) return@graphicsLayer
-        val t = shelfBookTabRevealPhase(p, order, BOOK_TAB_RULE_SUB_DELAY)
+        if (!motion.isTransitioning) return@graphicsLayer
+        val t = shelfBookTabRevealPhase(motion.progress, order, BOOK_TAB_RULE_SUB_DELAY)
         transformOrigin = TransformOrigin(0f, 0.5f)
         scaleX = t
         alpha = t
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) renderEffect = null
     }
 }
 
-/** 页脚主按钮动效（启动游戏 / 删除游戏）：退场随末行散去并锁死尾帧零透明，进场自下方微升并从模糊定稿。 */
+/** 页脚主按钮（启动游戏 / 删除游戏）随末行散去，进场自下方微升。 */
 internal fun Modifier.shelfBookTabFooterReveal(
-    motion: ShelfBookTabMotion,
+    motion: ShelfBookTabLayer,
     role: ShelfBookTabRole,
     order: Int,
-): Modifier = graphicsLayer {
+): Modifier = if (!motion.enhanced) this else graphicsLayer {
     if (role == ShelfBookTabRole.Exiting) {
         applyExitingRowEffect(motion, order)
         return@graphicsLayer
     }
-    if (!motion.enhanced || !motion.isTransitioning) return@graphicsLayer
-    val p = motion.progress.value
-    if (p >= BOOK_TAB_SETTLED) return@graphicsLayer
-    val t = shelfBookTabRevealPhase(p, order)
-    val inv = 1f - t
+    if (!motion.isTransitioning) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) renderEffect = null
+        return@graphicsLayer
+    }
+    val t = shelfBookTabRevealPhase(motion.progress, order)
+    if (t >= 1f) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) renderEffect = null
+        return@graphicsLayer
+    }
     alpha = t
+    val inv = 1f - t
     val scale = 1f - BOOK_TAB_FOOTER_SCALE_DROP * inv
     scaleX = scale
     scaleY = scale
     translationY = BOOK_TAB_FOOTER_SHIFT_Y.toPx() * inv
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        renderEffect = cachedDecalBlur(BOOK_TAB_FOOTER_BLUR.toPx() * inv)
+        renderEffect = if (motion.shouldBlur(alpha)) cachedDecalBlur(BOOK_TAB_FOOTER_BLUR.toPx() * inv) else null
     }
-}
-
-/** 切栏期间掠过纸面的柔和墨息光带（仅切换途中使用，静止时零绘制）。 */
-internal fun Modifier.shelfBookTabPageWash(motion: ShelfBookTabMotion, tint: Color): Modifier = drawWithContent {
-    drawContent()
-    if (!motion.enhanced || !motion.isTransitioning) return@drawWithContent
-    val p = motion.progress.value
-    if (p <= BOOK_TAB_WASH_START || p >= BOOK_TAB_WASH_END) return@drawWithContent
-    val u = ((p - BOOK_TAB_WASH_START) / (BOOK_TAB_WASH_END - BOOK_TAB_WASH_START)).coerceIn(0f, 1f)
-    val envelope = sin(PI.toFloat() * u)
-    val washAlpha = BOOK_TAB_WASH_ALPHA * envelope
-    if (washAlpha <= 0.002f || size.width <= 0f) return@drawWithContent
-    val bandWidth = size.width * BOOK_TAB_WASH_BAND
-    val travel = if (motion.direction >= 0f) u else 1f - u
-    val centerX = -bandWidth * 0.5f + (size.width + bandWidth) * travel
-    drawRect(
-        Brush.horizontalGradient(
-            0f to Color.Transparent,
-            0.5f to tint.copy(alpha = washAlpha),
-            1f to Color.Transparent,
-            startX = centerX - bandWidth * 0.5f,
-            endX = centerX + bandWidth * 0.5f,
-        ),
-    )
 }
 
 /**
@@ -1783,7 +2596,7 @@ internal fun ShelfBookInkText(
     text: String,
     style: TextStyle = LocalTextStyle.current,
     color: Color = Color.Unspecified,
-    tabMotion: ShelfBookTabMotion,
+    tabMotion: ShelfBookTabLayer,
     tabRole: ShelfBookTabRole,
     order: Int,
     modifier: Modifier = Modifier,
@@ -1815,7 +2628,7 @@ internal fun ShelfBookInkText(
     }
     val segments = remember(text) { splitInkSegments(text) }
     val content: @Composable () -> Unit = {
-        plainText(Modifier.shelfBookTabItem(tabMotion, tabRole, order, subDelay))
+        plainText(Modifier)
         segments.forEachIndexed { idx, segment ->
             Text(
                 text = segment,
@@ -1823,19 +2636,22 @@ internal fun ShelfBookInkText(
                 color = color,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.graphicsLayer {
-                    val p = tabMotion.progress.value
-                    if (p >= BOOK_TAB_SETTLED) return@graphicsLayer
+                modifier = Modifier.clearAndSetSemantics { }.graphicsLayer {
+                    val p = tabMotion.progress
                     val t = shelfBookTabCharPhase(p, order, idx, segments.size, subDelay)
+                    alpha = t * shelfBookTabSegmentInkAlpha(p)
+                    if (t >= 1f) {
+                        // 模糊为 0 时必须撤掉上一帧的 Decal 模糊，否则落定文字会残留一层离屏效果。
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) renderEffect = null
+                        return@graphicsLayer
+                    }
                     val inv = 1f - t
-                    alpha = t
-                    translationX = tabMotion.direction * BOOK_TAB_CHAR_SHIFT_X.toPx() * inv
                     translationY = BOOK_TAB_CHAR_SHIFT_Y.toPx() * inv
                     val scale = 1f - BOOK_TAB_CHAR_SCALE_DROP * inv
                     scaleX = scale
                     scaleY = scale
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        renderEffect = cachedDecalBlur(BOOK_TAB_CHAR_BLUR.toPx() * inv)
+                        renderEffect = if (tabMotion.shouldBlur(alpha)) cachedDecalBlur(BOOK_TAB_CHAR_BLUR.toPx() * inv) else null
                     }
                 },
             )
@@ -1846,81 +2662,93 @@ internal fun ShelfBookInkText(
         val wholeLine = measurables.first()
         val wholeLineFits = !constraints.hasBoundedWidth ||
             wholeLine.maxIntrinsicWidth(constraints.maxHeight) <= constraints.maxWidth
+        val line = wholeLine.measure(constraints)
         val loose = Constraints(maxWidth = Constraints.Infinity, maxHeight = constraints.maxHeight)
         val placeables = if (wholeLineFits) measurables.drop(1).map { it.measure(loose) } else emptyList()
         val totalWidth = placeables.sumOf { it.width }
+        val baseline = line[FirstBaseline]
+        val alignmentLines: Map<AlignmentLine, Int> =
+            if (baseline == AlignmentLine.Unspecified) emptyMap() else mapOf(FirstBaseline to baseline)
         if (!wholeLineFits || totalWidth > constraints.maxWidth) {
-            val line = wholeLine.measure(constraints)
-            return@Layout layout(line.width, line.height) { line.placeRelative(0, 0) }
+            return@Layout layout(line.width, line.height, alignmentLines) {
+                line.placeRelativeWithLayer(0, 0) {
+                    applyEnteringRowEffect(tabMotion, shelfBookTabRevealPhase(tabMotion.progress, order, subDelay))
+                }
+            }
         }
-        val height = placeables.maxOfOrNull { it.height } ?: constraints.minHeight
-        val layoutWidth = totalWidth.coerceIn(constraints.minWidth, constraints.maxWidth)
-        val firstPlaceable = placeables.firstOrNull()
-        val firstBaseline = firstPlaceable?.get(FirstBaseline)?.takeIf { it != AlignmentLine.Unspecified }
-        val alignmentLines: Map<AlignmentLine, Int> = if (firstBaseline != null) {
-            val firstY = (height - firstPlaceable.height) / 2
-            mapOf<AlignmentLine, Int>(FirstBaseline to firstY + firstBaseline)
-        } else {
-            emptyMap()
-        }
+        // 原文始终决定版面与基线；片段只作为显影用的绘制层。
         val startX = when {
-            totalWidth >= layoutWidth -> 0
-            textAlign == TextAlign.Center -> (layoutWidth - totalWidth) / 2
-            textAlign == TextAlign.End || textAlign == TextAlign.Right -> layoutWidth - totalWidth
+            totalWidth >= line.width -> 0
+            textAlign == TextAlign.Center -> (line.width - totalWidth) / 2
+            textAlign == TextAlign.End || textAlign == TextAlign.Right -> line.width - totalWidth
             else -> 0
         }
-        layout(layoutWidth, height, alignmentLines) {
+        layout(line.width, line.height, alignmentLines) {
+            line.placeRelativeWithLayer(0, 0) { alpha = shelfBookTabPlainInkAlpha(tabMotion.progress) }
             var textX = startX
             for (placeable in placeables) {
-                placeable.placeRelative(textX, (height - placeable.height) / 2)
+                val segmentBaseline = placeable[FirstBaseline]
+                val y = if (baseline == AlignmentLine.Unspecified || segmentBaseline == AlignmentLine.Unspecified) {
+                    (line.height - placeable.height) / 2
+                } else {
+                    baseline - segmentBaseline
+                }
+                placeable.placeRelative(textX, y)
                 textX += placeable.width
             }
         }
     }
 }
 
+internal fun shelfBookTabPlainInkAlpha(progress: Float): Float =
+    tabPhase(progress * BOOK_TAB_SWAP_MILLIS, BOOK_TAB_PLAIN_INK_START, BOOK_TAB_PLAIN_INK_END)
+
+internal fun shelfBookTabSegmentInkAlpha(progress: Float): Float =
+    1f - tabPhase(progress * BOOK_TAB_SWAP_MILLIS, BOOK_TAB_SEGMENT_FADE_START, BOOK_TAB_SEGMENT_FADE_END)
+
 /** 分栏切换节奏、逐行/逐字波前曲线与笔触游标弹簧。 */
-private const val BOOK_TAB_SWAP_MILLIS = 740
-private const val BOOK_TAB_ORDINARY_MILLIS = 240
-private const val BOOK_TAB_ORDINARY_EXIT_END = 0.55f
-private const val BOOK_TAB_ORDINARY_ENTER_START = 0.25f
-private const val BOOK_TAB_ORDINARY_ENTER_SPAN = 0.75f
-private val BOOK_TAB_INDICATOR_SPRING = MotionSprings.response<Float>(0.36f, 0.78f, 0.001f)
+internal const val BOOK_TAB_SWAP_MILLIS = 304
+internal const val BOOK_TAB_ORDINARY_MILLIS = 220
+private const val BOOK_TAB_ORDINARY_EXIT_END = 156f
+private const val BOOK_TAB_ORDINARY_ENTER_END = 200f
+internal val BOOK_TAB_INDICATOR_SPRING = MotionSprings.response<Float>(0.165f, 0.84f, 0.003f)
 private const val BOOK_TAB_MAX_INK_SEGMENTS = 12
-private const val BOOK_TAB_EXIT_STEP = 0.024f
-private const val BOOK_TAB_EXIT_SPAN = 0.24f
-private const val BOOK_TAB_EXIT_MAX_ORDER = 6
-private const val BOOK_TAB_EXIT_DONE = BOOK_TAB_EXIT_MAX_ORDER * BOOK_TAB_EXIT_STEP + BOOK_TAB_EXIT_SPAN
-private val BOOK_TAB_EXIT_BLUR = 14.dp
-private val BOOK_TAB_EXIT_SHIFT_X = 14.dp
-private val BOOK_TAB_EXIT_SHIFT_Y = 4.dp
-private const val BOOK_TAB_EXIT_SCALE_DROP = 0.035f
-private const val BOOK_TAB_REVEAL_START = 0.22f
-private const val BOOK_TAB_REVEAL_STEP = 0.068f
-private const val BOOK_TAB_REVEAL_SPAN = 0.26f
-private const val BOOK_TAB_REVEAL_MAX_ORDER = 6
-private val BOOK_TAB_BLOCK_BLUR = 12.dp
-private val BOOK_TAB_BLOCK_SHIFT_X = 10.dp
-private val BOOK_TAB_BLOCK_SHIFT_Y = 5.dp
-private const val BOOK_TAB_BLOCK_SCALE_DROP = 0.10f
-private const val BOOK_TAB_CHAR_STEP = 0.036f
-private const val BOOK_TAB_CHAR_MAX_SPREAD = 0.19f
-private const val BOOK_TAB_CHAR_SPAN = 0.17f
-private val BOOK_TAB_CHAR_BLUR = 11.dp
-private val BOOK_TAB_CHAR_SHIFT_X = 7.dp
-private val BOOK_TAB_CHAR_SHIFT_Y = 4.5.dp
-private const val BOOK_TAB_CHAR_SCALE_DROP = 0.14f
-private const val BOOK_TAB_LEADER_DELAY = 0.08f
-private const val BOOK_TAB_LEADER_SPAN = 0.20f
-private const val BOOK_TAB_RULE_SUB_DELAY = 0.04f
-private val BOOK_TAB_FOOTER_BLUR = 12.dp
-private val BOOK_TAB_FOOTER_SHIFT_Y = 12.dp
-private const val BOOK_TAB_FOOTER_SCALE_DROP = 0.06f
-private const val BOOK_TAB_WASH_START = 0.08f
-private const val BOOK_TAB_WASH_END = 0.62f
-private const val BOOK_TAB_WASH_ALPHA = 0.065f
-private const val BOOK_TAB_WASH_BAND = 0.42f
-private const val BOOK_TAB_SETTLED = 0.999f
+private const val BOOK_TAB_MAX_ORDER = 6
+private const val BOOK_TAB_EXIT_STEP = 3f
+private const val BOOK_TAB_EXIT_SPAN = 148f
+private const val BOOK_TAB_ROW_FADE_START = 86f
+private const val BOOK_TAB_EXIT_FADE_START = 120f
+private const val BOOK_TAB_EXIT_END = 174f
+private val BOOK_TAB_EXIT_BLUR = 6.dp
+private val BOOK_TAB_EXIT_SHIFT_Y = 2.dp
+private const val BOOK_TAB_EXIT_SCALE_DROP = 0.018f
+private val BOOK_TAB_DRIFT = 4.dp
+private const val BOOK_TAB_DRIFT_END = 258f
+private const val BOOK_TAB_REVEAL_START = 64f
+private const val BOOK_TAB_ENTER_OPAQUE = 120f
+private const val BOOK_TAB_REVEAL_STEP = 4f
+private const val BOOK_TAB_MAX_SUB_DELAY = 20f
+private const val BOOK_TAB_REVEAL_SPAN = 152f
+private val BOOK_TAB_BLOCK_BLUR = 8.dp
+private val BOOK_TAB_BLOCK_SHIFT_Y = 3.dp
+private const val BOOK_TAB_BLOCK_SCALE_DROP = 0.04f
+private const val BOOK_TAB_CHAR_STEP = 2.5f
+private const val BOOK_TAB_CHAR_MAX_SPREAD = 16f
+private const val BOOK_TAB_CHAR_SPAN = 132f
+private val BOOK_TAB_CHAR_BLUR = 7.dp
+private val BOOK_TAB_CHAR_SHIFT_Y = 2.dp
+private const val BOOK_TAB_CHAR_SCALE_DROP = 0.06f
+private const val BOOK_TAB_PLAIN_INK_START = 224f
+private const val BOOK_TAB_PLAIN_INK_END = 272f
+private const val BOOK_TAB_SEGMENT_FADE_START = 244f
+private const val BOOK_TAB_SEGMENT_FADE_END = 292f
+private const val BOOK_TAB_LEADER_DELAY = 10f
+private const val BOOK_TAB_LEADER_SPAN = 146f
+private val BOOK_TAB_LEADER_GAP = 5.dp
+private const val BOOK_TAB_RULE_SUB_DELAY = 12f / BOOK_TAB_SWAP_MILLIS
+private val BOOK_TAB_FOOTER_BLUR = 8.dp
+private val BOOK_TAB_FOOTER_SHIFT_Y = 5.dp
+private const val BOOK_TAB_FOOTER_SCALE_DROP = 0.04f
 
 private val decalBlurCache = java.util.concurrent.ConcurrentHashMap<Int, BlurEffect>(64)
 
@@ -2116,9 +2944,10 @@ internal class ShelfBookLayoutMorph(
     fun isInteractiveLeftMode(mode: ShelfBookLayoutMode): Boolean =
         currentMode == mode && (!isMorphing || morphProgress.value >= 0.45f)
 
+    /** 单 ↔ 双页跨界时右页正文是否要换：双页的右页固定是目录，单页停在别的栏时两边内容不同。 */
     fun rightNeedsSpreadBodySwap(selectedTab: ShelfBookTab): Boolean {
         val prev = previousMode ?: return false
-        return selectedTab == ShelfBookTab.Manage &&
+        return selectedTab != ShelfBookTab.Contents &&
             ((prev == ShelfBookLayoutMode.Spread) != (currentMode == ShelfBookLayoutMode.Spread))
     }
 
@@ -2408,31 +3237,24 @@ internal fun Modifier.shelfBookMorphSpineShadow(
     morph: ShelfBookLayoutMorph,
     shade: Color,
     gutterAtStart: Boolean,
-): Modifier = drawWithContent {
-    drawContent()
-    val angle = morph.hingeAngle
-    if (angle <= 0.1f || size.width <= 0f) return@drawWithContent
-    val strength = (angle / BOOK_MORPH_HINGE_LARGE_DEG).coerceIn(0f, 1f)
+): Modifier = drawWithCache {
     val span = minOf(size.width * 0.32f, 26.dp.toPx())
-    val alpha = 0.16f * strength
-    if (gutterAtStart) {
-        drawRect(
-            Brush.horizontalGradient(
-                0f to shade.copy(alpha = alpha),
-                1f to Color.Transparent,
-                startX = 0f,
-                endX = span,
-            ),
-        )
-    } else {
-        drawRect(
-            Brush.horizontalGradient(
-                0f to Color.Transparent,
-                1f to shade.copy(alpha = alpha),
-                startX = size.width - span,
-                endX = size.width,
-            ),
-        )
+    val start = if (gutterAtStart) 0f else size.width - span
+    val end = if (gutterAtStart) span else size.width
+    val brushes = android.util.SparseArray<Brush>()
+    onDrawWithContent {
+        drawContent()
+        val angle = morph.hingeAngle
+        if (angle <= 0.1f || span <= 0f) return@onDrawWithContent
+        val strength = (angle / BOOK_MORPH_HINGE_LARGE_DEG).coerceIn(0f, 1f)
+        val ink = shade.copy(alpha = 0.16f * strength)
+        val key = ink.toArgb() ushr 24
+        val brush = brushes[key] ?: Brush.horizontalGradient(
+            colors = if (gutterAtStart) listOf(ink, Color.Transparent) else listOf(Color.Transparent, ink),
+            startX = start,
+            endX = end,
+        ).also { brushes.put(key, it) }
+        drawRect(brush)
     }
 }
 

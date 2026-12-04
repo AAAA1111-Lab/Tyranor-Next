@@ -1,10 +1,14 @@
 package com.tyranor.next.core.settings
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
 import com.core.engine.EnginePrefs
 import com.core.engine.LaunchContract
+import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.engine.external.WinlatorContract
 import com.tyranor.runtime.systemnnn.SystemNnnHost
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 /**
@@ -118,6 +122,20 @@ object EngineSettingsStore {
     const val KEY_RENPY_DONT_USE_GL2 = "renpy_dont_use_gl2"
     const val KEY_RENPY_RECOMPILE = "renpy_recompile"
 
+    // Ren'Py 8.6 运行时（t-satoru-Studio/renpy-android-runtime）的 App prefs 键；与 PerGameSettingsStore.F_RENPY86_*、
+    // GameOverridePartitions.KEY_RENPY86_* 字面量锚定（由 RenPy86SettingsKeysTest 约束）。
+    // 与上面 JoiPlay 插件的 renpy_* 开关互不共用：默认值不同（运行时默认跟随游戏），8.6 运行时也不认 JoiPlay 的键。
+    const val KEY_RENPY86_HW_VIDEO = "renpy86_hw_video"
+    const val KEY_RENPY86_AUTOSAVE = "renpy86_autosave"
+    const val KEY_RENPY86_PHONE_SMALL_VARIANT = "renpy86_phone_small_variant"
+    const val KEY_RENPY86_VSYNC = "renpy86_vsync"
+    const val KEY_RENPY86_LESS_MEMORY = "renpy86_less_memory"
+    const val KEY_RENPY86_LESS_UPDATES = "renpy86_less_updates"
+    const val KEY_RENPY86_RECOMPILE = "renpy86_recompile"
+    const val KEY_RENPY86_VIRTUAL_KEYS = "renpy86_virtual_keys"
+    const val KEY_RENPY86_GAMEPAD = "renpy86_gamepad"
+    const val KEY_RENPY86_UPDATE_CHECK = "renpy86_update_check"
+
     // Ruffle 外置模块的 App prefs 键（独立于插件 wire 键：插件 settings 节的键名是 backend/quality/
     // scaleMode/letterbox/loadBehavior 与 app.screenTimeout，由 RuffleExternalEngineModule 组装）
     const val KEY_RUFFLE_SCREEN_TIMEOUT = "ruffle_screen_timeout"
@@ -153,6 +171,29 @@ object EngineSettingsStore {
     const val KEY_EASYRPG_PATCH_MODE = "easyrpg_patch_mode"
     const val KEY_EASYRPG_TEST_PLAY = "easyrpg_test_play"
 
+    // YU-RIS 外置宿主的 App prefs 键；与 PerGameSettingsStore.F_YURIS_*、
+    // GameOverridePartitions.KEY_YURIS_* 字面量锚定（由 YurisSettingsKeysTest / YurisOverridePartitionsTest 约束）
+    const val KEY_YURIS_FPS = "yuris_fps"
+    const val KEY_YURIS_BACKEND = "yuris_backend"
+    const val KEY_YURIS_GPU_BACKEND = "yuris_gpu_backend"
+    const val KEY_YURIS_MOVIE_BACKEND = "yuris_movie_backend"
+    const val KEY_YURIS_SAVE_CODEC = "yuris_save_codec"
+    const val KEY_YURIS_PATCH = "yuris_patch"
+    const val KEY_YURIS_FONT_FILE = "yuris_font_file"
+    // 旧版全局翻译项：翻译已改为单游戏覆盖（见 PerGameSettingsStore.F_YURIS_TRANSLATE*），
+    // 这里只为在 saveYuris / resetYuris 时清掉历史值而保留，本身不再读写。
+    const val KEY_YURIS_TRANSLATE = "yuris_translate"
+    const val KEY_YURIS_TRANSLATE_FILE = "yuris_translate_file"
+    const val KEY_YURIS_SHOW_FPS = "yuris_show_fps"
+    const val KEY_YURIS_SHOW_VERSION = "yuris_show_version"
+    const val KEY_YURIS_BILINEAR_SCALE = "yuris_bilinear_scale"
+    const val KEY_YURIS_FONT_FALLBACK = "yuris_font_fallback"
+    const val KEY_YURIS_PREFETCH = "yuris_prefetch"
+    const val KEY_YURIS_SNAPSHOT_DEFER = "yuris_snapshot_defer"
+    const val KEY_YURIS_DEBUG_LOG = "yuris_debug_log"
+    const val KEY_YURIS_MOUSE_MODE = "yuris_mouse_mode"
+    const val KEY_YURIS_AUDIO = "yuris_audio"
+
     // Tyrano 与 RPG Maker Web 共用同一套 WebView 宿主设置；启动链路按同一键读取。
     const val KEY_TYRANO_EXTERNAL_NETWORK = "tyrano_external_network"
     const val KEY_TYRANO_SCOPED_SAVE_DIR = "tyrano_scoped_save_dir"
@@ -165,6 +206,10 @@ object EngineSettingsStore {
     const val KEY_RPG_SAVE_INTEROP = "rpg_save_interop"
     const val KEY_RPG_MV_ENGINE_VERSION = "rpg_mv_engine_version"
     const val KEY_RPG_MZ_ENGINE_VERSION = "rpg_mz_engine_version"
+    // MZ（TynMZ-0.2）专有：Effekseer 闸门与音频流式解码。只对 MZ 会话有意义，
+    // MV 的三条链路不读这两项（见 docs/RPGMaker-MZ-移植实施方案.md 阶段 C/D）。
+    const val KEY_RPG_EFFEKSEER_MODE = "rpg_effekseer_mode"
+    const val KEY_RPG_AUDIO_STREAMING = "rpg_audio_streaming"
 
     // RPG Maker RGSS 外置模块（settings extra 的 rpg 节，键名与 RPGM 插件 MKXPConfigurationParser 一致）
     const val KEY_RPG_USE_RUBY18 = "rpg_use_ruby18"
@@ -305,12 +350,37 @@ object EngineSettingsStore {
     const val RPG_MZ_V1 = "v1"
     const val RPG_MV_V2 = "v2"
     const val RPG_MZ_V2 = "v2"
+
+    /**
+     * MZ 的 Effekseer 闸门取值域。`auto` 按 WebView 的 Chromium 主版本判定（< 124 关闭），
+     * `on` / `off` 是手动逃生口——阈值来自单方记录，是本计划最大的不确定项，
+     * 所以必须允许用户绕过自动判定。
+     */
+    const val RPG_EFFEKSEER_AUTO = "auto"
+    const val RPG_EFFEKSEER_ON = "on"
+    const val RPG_EFFEKSEER_OFF = "off"
+    val RPG_EFFEKSEER_MODES = setOf(RPG_EFFEKSEER_AUTO, RPG_EFFEKSEER_ON, RPG_EFFEKSEER_OFF)
+
+    /** MZ 音频流式解码默认开：长 BGM 不走整段 decodeAudioData（慢机上会 20s+ 才出声）。 */
+    const val RPG_AUDIO_STREAMING_DEFAULT = true
     // 与 PerGameSettingsStore.F_RPG_* 同名，分属不同 prefs 文件（yukihub_prefs vs tyranor_game_overrides）
     // Ren'Py 版本取值常量
     const val RENPY_AUTO = "auto"
     const val RENPY_85 = "8.5"
     const val RENPY_850 = "8.5.0"
     const val RENPY_853 = "8.5.3"
+
+    /** Ren'Py 8.6 系列（SDL3），由独立运行时 APK 承载，覆盖 8.6.x 各补丁版本。 */
+    const val RENPY_86 = "8.6"
+
+    // Ren'Py 8.6 运行时的三态取值（与运行时 tyranor_runtime.json 的 enum 取值一致）：game = 交给游戏自己决定
+    const val RENPY86_FOLLOW_GAME = "game"
+    const val RENPY86_ON = "on"
+    const val RENPY86_OFF = "off"
+    val RENPY86_TRISTATE: Set<String> = linkedSetOf(RENPY86_FOLLOW_GAME, RENPY86_ON, RENPY86_OFF)
+
+    fun normalizeRenPy86TriState(v: String?): String =
+        v?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it in RENPY86_TRISTATE } ?: RENPY86_FOLLOW_GAME
     const val RENPY_77 = "7.7.1"
 
     /** 历史 8.5 选择值对应原 8.5.0 模块，不自动升级到 8.5.3。 */
@@ -360,6 +430,29 @@ object EngineSettingsStore {
 
     const val EASYRPG_PATCH_MODE_AUTO = "auto"
     val EASYRPG_PATCH_MODES: Set<String> = linkedSetOf(EASYRPG_PATCH_MODE_AUTO, "none", "easyrpg", "maniac", "dynrpg")
+
+    // YU-RIS 宿主设置取值域（与宿主 YurisSettings 白名单严格同步）
+    const val YURIS_BACKEND_WGPU = "wgpu"
+    const val YURIS_BACKEND_SOFT = "soft"
+    val YURIS_BACKENDS: Set<String> = linkedSetOf(YURIS_BACKEND_WGPU, YURIS_BACKEND_SOFT)
+
+    const val YURIS_GPU_BACKEND_AUTO = "auto"
+    val YURIS_GPU_BACKENDS: Set<String> = linkedSetOf(YURIS_GPU_BACKEND_AUTO, "gles", "vulkan")
+
+    const val YURIS_MOVIE_BACKEND_AUTO = "auto"
+    val YURIS_MOVIE_BACKENDS: Set<String> =
+        linkedSetOf(YURIS_MOVIE_BACKEND_AUTO, "media", "ffmpeg", "builtin")
+
+    const val YURIS_SAVE_CODEC_AUTO = "auto"
+    val YURIS_SAVE_CODECS: Set<String> = linkedSetOf(YURIS_SAVE_CODEC_AUTO, "zlib", "snappy")
+
+    const val YURIS_PATCH_AUTO = "auto"
+    val YURIS_PATCHES: Set<String> =
+        linkedSetOf(YURIS_PATCH_AUTO, "original", "gbk", "big5", "cp949", "cp1252", "tunnel", "utf8")
+
+    const val YURIS_FPS_DEFAULT = 60
+    val YURIS_FPS_RANGE: IntRange = 30..120
+    const val YURIS_FONT_MAX_LENGTH = 1024
 
     // Siglus 语言取值常量（auto 不设置 SIGLUS_LANGUAGE，保持引擎默认 JP）
     const val SIGLUS_LANGUAGE_AUTO = "auto"
@@ -510,7 +603,7 @@ object EngineSettingsStore {
     /** winlator-cn `Box64Preset.CUSTOM` 形态（用户自定义预设，仅回读校验用）。 */
     private val WINLATOR_BOX64_CUSTOM_PATTERN = Regex("^CUSTOM-\\d+$")
 
-    /** 被删实现遗留的 Winlator prefs 键（一次性清理；不含当前实现使用的键）。 */
+    /** 被删实现遗留的 Winlator prefs 键，含三项与当前实现同名的键。 */
     private val WINLATOR_LEGACY_KEYS = listOf(
         "winlator_locale",
         "winlator_dx_accel",
@@ -537,6 +630,7 @@ object EngineSettingsStore {
     )
     private const val KEY_WINLATOR_LEGACY_CLEANED = "winlator_legacy_clean_version"
     private const val WINLATOR_LEGACY_CLEAN_VERSION = 3
+    private val winlatorPrefsLock = Any()
 
     // RPG Maker RGSS 外置模块取值域（对齐 JoiPlay utilities/f.java；verticalAlign 对齐插件默认）
     const val RPG_WINDOW_SIZE_DEFAULT = "640x480"
@@ -809,6 +903,7 @@ object EngineSettingsStore {
         return when (normalizeRenpyVersion(v)?.trim()) {
             RENPY_850 -> RENPY_850
             RENPY_853 -> RENPY_853
+            RENPY_86 -> RENPY_86
             RENPY_77 -> RENPY_77
             else -> RENPY_AUTO
         }
@@ -985,41 +1080,66 @@ object EngineSettingsStore {
         var save: Boolean = false,
     )
 
-    fun loadWinlator(c: Context): Winlator {
-        val p = prefs(c)
+    fun loadWinlator(c: Context): Winlator = withWinlatorPrefs(c) { p ->
+        try {
+            cleanupLegacyWinlatorKeys(p)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            runCatching { Log.w("EngineSettingsStore", "Failed to clean up legacy Winlator settings", e) }
+        }
+        // 清理失败时使用容器默认值，避免设置草稿重新保存同名旧值。
+        val legacyPending = p.getInt(KEY_WINLATOR_LEGACY_CLEANED, 0) < WINLATOR_LEGACY_CLEAN_VERSION
         val d = Winlator()
-        return Winlator(
+        Winlator(
             containerId = p.getInt(KEY_WINLATOR_CONTAINER_ID, d.containerId).coerceAtLeast(0),
             containerName = p.getString(KEY_WINLATOR_CONTAINER_NAME, d.containerName).orEmpty().trim(),
-            graphicsDriver = normalizeWinlatorGraphicsDriver(p.getString(KEY_WINLATOR_GRAPHICS_DRIVER, d.graphicsDriver)),
+            graphicsDriver = if (legacyPending) d.graphicsDriver else {
+                normalizeWinlatorGraphicsDriver(p.getString(KEY_WINLATOR_GRAPHICS_DRIVER, d.graphicsDriver))
+            },
             dxwrapper = normalizeWinlatorDxWrapper(p.getString(KEY_WINLATOR_DXWRAPPER, d.dxwrapper)),
-            screenSize = normalizeWinlatorScreenSize(p.getString(KEY_WINLATOR_SCREEN_SIZE, d.screenSize)),
+            screenSize = if (legacyPending) d.screenSize else {
+                normalizeWinlatorScreenSize(p.getString(KEY_WINLATOR_SCREEN_SIZE, d.screenSize))
+            },
             lcAll = normalizeWinlatorLcAll(p.getString(KEY_WINLATOR_LC_ALL, d.lcAll)),
             tz = normalizeWinlatorTz(p.getString(KEY_WINLATOR_TZ, d.tz)),
-            box64Preset = normalizeWinlatorBox64Preset(p.getString(KEY_WINLATOR_BOX64_PRESET, d.box64Preset)),
+            box64Preset = if (legacyPending) d.box64Preset else {
+                normalizeWinlatorBox64Preset(p.getString(KEY_WINLATOR_BOX64_PRESET, d.box64Preset))
+            },
             save = p.getBoolean(KEY_WINLATOR_SAVE, d.save),
         )
     }
 
-    /**
-     * 一次性清理被删实现遗留的 Winlator prefs 键（应用启动时调用，版本号保证每轮只跑一次）。
-     * 含与当前实现同名的图形驱动/分辨率/Box64 预设（被删实现写入的值清回默认「跟随容器配置」）
-     * 与已下线的「追加启动参数」键；其余当前实现的键不在清理范围内。
-     */
-    fun cleanupLegacyWinlatorKeys(c: Context) {
-        val p = prefs(c)
+    fun cleanupLegacyWinlatorKeys(c: Context) = withWinlatorPrefs(c) { p ->
+        cleanupLegacyWinlatorKeys(p)
+    }
+
+    /** 标记与旧键在同一次编辑中更新；首次读取、保存和显式清理使用同一把锁。 */
+    private inline fun <T> withWinlatorPrefs(c: Context, access: (SharedPreferences) -> T): T =
+        synchronized(winlatorPrefsLock) {
+            access(prefs(c))
+        }
+
+    private fun cleanupLegacyWinlatorKeys(p: SharedPreferences) {
         if (p.getInt(KEY_WINLATOR_LEGACY_CLEANED, 0) >= WINLATOR_LEGACY_CLEAN_VERSION) return
         val editor = p.edit()
+        removeLegacyWinlatorKeys(editor)
+        editor.apply()
+    }
+
+    private fun removeLegacyWinlatorKeys(editor: SharedPreferences.Editor) {
         WINLATOR_LEGACY_KEYS.forEach(editor::remove)
         // 旧轮次的布尔标记一并移除（v1/v2）
         editor.remove("winlator_legacy_keys_cleaned")
         editor.remove("winlator_legacy_keys_cleaned_v2")
         editor.putInt(KEY_WINLATOR_LEGACY_CLEANED, WINLATOR_LEGACY_CLEAN_VERSION)
-        editor.apply()
     }
 
-    fun saveWinlator(c: Context, w: Winlator) {
-        prefs(c).edit().apply {
+    fun saveWinlator(c: Context, w: Winlator): Unit = withWinlatorPrefs(c) { p ->
+        p.edit().apply {
+            if (p.getInt(KEY_WINLATOR_LEGACY_CLEANED, 0) < WINLATOR_LEGACY_CLEAN_VERSION) {
+                removeLegacyWinlatorKeys(this)
+            }
             putInt(KEY_WINLATOR_CONTAINER_ID, w.containerId.coerceAtLeast(0))
             putString(KEY_WINLATOR_CONTAINER_NAME, w.containerName.trim())
             putString(KEY_WINLATOR_GRAPHICS_DRIVER, normalizeWinlatorGraphicsDriver(w.graphicsDriver))
@@ -1108,6 +1228,16 @@ object EngineSettingsStore {
     fun setRpgMzEngineVersion(c: Context, v: String) =
         prefs(c).edit().putString(KEY_RPG_MZ_ENGINE_VERSION, normalizeRpgMz(v)).apply()
 
+    fun getRpgEffekseerMode(c: Context): String =
+        normalizeRpgEffekseerMode(prefs(c).getString(KEY_RPG_EFFEKSEER_MODE, RPG_EFFEKSEER_AUTO))
+    fun setRpgEffekseerMode(c: Context, v: String) =
+        prefs(c).edit().putString(KEY_RPG_EFFEKSEER_MODE, normalizeRpgEffekseerMode(v)).apply()
+
+    fun isRpgAudioStreaming(c: Context): Boolean =
+        prefs(c).getBoolean(KEY_RPG_AUDIO_STREAMING, RPG_AUDIO_STREAMING_DEFAULT)
+    fun setRpgAudioStreaming(c: Context, b: Boolean) =
+        prefs(c).edit().putBoolean(KEY_RPG_AUDIO_STREAMING, b).apply()
+
     private fun normalizeRpgMv(v: String?): String = when (v?.trim()?.lowercase()) {
         RPG_MV_V1 -> RPG_MV_V1
         RPG_MV_V2 -> RPG_MV_V2
@@ -1120,6 +1250,12 @@ object EngineSettingsStore {
         RPG_MZ_V2 -> RPG_MZ_V2
         RPG_MZ_V0 -> RPG_MZ_V0
         else -> RPG_MZ_V0
+    }
+
+    /** Effekseer 模式：未知值一律归 `auto`，不让下拉之外的脏值一路带到宿主。 */
+    fun normalizeRpgEffekseerMode(v: String?): String {
+        val t = v?.trim()?.lowercase().orEmpty()
+        return if (t in RPG_EFFEKSEER_MODES) t else RPG_EFFEKSEER_AUTO
     }
 
     // ---------- RPG Maker RGSS 外置模块 ----------
@@ -1298,6 +1434,70 @@ object EngineSettingsStore {
         editor.apply()
     }
 
+    // ---------- Ren'Py 8.6 运行时 ----------
+
+    /**
+     * Ren'Py 8.6 运行时的配置节（10 项，与运行时 SETTINGS 载荷 values 的键一一对应）。
+     * 默认值与运行时自己的默认值相同：使用默认值时，一切由 Ren'Py 和游戏自己决定。
+     */
+    data class RenPy86(
+        var hwVideo: String = RENPY86_FOLLOW_GAME,
+        var autosave: String = RENPY86_FOLLOW_GAME,
+        var phoneSmallVariant: Boolean = false,
+        var vsync: Boolean = true,
+        var lessMemory: Boolean = false,
+        var lessUpdates: Boolean = false,
+        var recompile: Boolean = false,
+        var virtualKeys: Boolean = true,
+        var gamepad: Boolean = true,
+        var updateCheck: Boolean = true,
+    )
+
+    private val RENPY86_KEYS = listOf(
+        KEY_RENPY86_HW_VIDEO, KEY_RENPY86_AUTOSAVE, KEY_RENPY86_PHONE_SMALL_VARIANT, KEY_RENPY86_VSYNC,
+        KEY_RENPY86_LESS_MEMORY, KEY_RENPY86_LESS_UPDATES, KEY_RENPY86_RECOMPILE,
+        KEY_RENPY86_VIRTUAL_KEYS, KEY_RENPY86_GAMEPAD, KEY_RENPY86_UPDATE_CHECK,
+    )
+
+    fun loadRenPy86(c: Context): RenPy86 {
+        val p = prefs(c)
+        val d = RenPy86()
+        return RenPy86(
+            hwVideo = normalizeRenPy86TriState(p.getString(KEY_RENPY86_HW_VIDEO, null)),
+            autosave = normalizeRenPy86TriState(p.getString(KEY_RENPY86_AUTOSAVE, null)),
+            phoneSmallVariant = p.getBoolean(KEY_RENPY86_PHONE_SMALL_VARIANT, d.phoneSmallVariant),
+            vsync = p.getBoolean(KEY_RENPY86_VSYNC, d.vsync),
+            lessMemory = p.getBoolean(KEY_RENPY86_LESS_MEMORY, d.lessMemory),
+            lessUpdates = p.getBoolean(KEY_RENPY86_LESS_UPDATES, d.lessUpdates),
+            recompile = p.getBoolean(KEY_RENPY86_RECOMPILE, d.recompile),
+            virtualKeys = p.getBoolean(KEY_RENPY86_VIRTUAL_KEYS, d.virtualKeys),
+            gamepad = p.getBoolean(KEY_RENPY86_GAMEPAD, d.gamepad),
+            updateCheck = p.getBoolean(KEY_RENPY86_UPDATE_CHECK, d.updateCheck),
+        )
+    }
+
+    fun saveRenPy86(c: Context, r: RenPy86) {
+        prefs(c).edit().apply {
+            putString(KEY_RENPY86_HW_VIDEO, normalizeRenPy86TriState(r.hwVideo))
+            putString(KEY_RENPY86_AUTOSAVE, normalizeRenPy86TriState(r.autosave))
+            putBoolean(KEY_RENPY86_PHONE_SMALL_VARIANT, r.phoneSmallVariant)
+            putBoolean(KEY_RENPY86_VSYNC, r.vsync)
+            putBoolean(KEY_RENPY86_LESS_MEMORY, r.lessMemory)
+            putBoolean(KEY_RENPY86_LESS_UPDATES, r.lessUpdates)
+            putBoolean(KEY_RENPY86_RECOMPILE, r.recompile)
+            putBoolean(KEY_RENPY86_VIRTUAL_KEYS, r.virtualKeys)
+            putBoolean(KEY_RENPY86_GAMEPAD, r.gamepad)
+            putBoolean(KEY_RENPY86_UPDATE_CHECK, r.updateCheck)
+        }.apply()
+    }
+
+    /** 仅重置 Ren'Py 8.6 节，其余引擎设置不动。 */
+    fun resetRenPy86(c: Context) {
+        val editor = prefs(c).edit()
+        RENPY86_KEYS.forEach(editor::remove)
+        editor.apply()
+    }
+
     // ---------- Ruffle 外置模块 ----------
 
     /**
@@ -1371,6 +1571,20 @@ object EngineSettingsStore {
 
     private fun normalizeRuffleAllowed(v: String?, allowed: Set<String>, fallback: String): String =
         v?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it in allowed } ?: fallback
+
+    private fun godotSettingsKey(engine: EngineType): String = when (engine) {
+        EngineType.GODOT3 -> "godot3_settings"
+        EngineType.GODOT4 -> "godot4_settings"
+        else -> error("Unsupported Godot engine: $engine")
+    }
+
+    fun loadGodot(context: Context, engine: EngineType): GodotSettings =
+        GodotSettings.fromStoredJson(prefs(context).getString(godotSettingsKey(engine), null))
+            .withFallback(GodotSettings.Defaults)
+
+    fun saveGodot(context: Context, engine: EngineType, settings: GodotSettings) {
+        prefs(context).edit().putString(godotSettingsKey(engine), settings.toJson().toString()).apply()
+    }
 
     private const val KEY_SHIINARIO_SETTINGS = "shiinario_settings"
 
@@ -1471,6 +1685,49 @@ object EngineSettingsStore {
         var testPlay: Boolean = false,
     )
 
+    /**
+     * YU-RIS 外置宿主配置节。字段与 `EXTRA_SETTINGS` JSON 键不是一一对应：JSON 是扁平 17 键，
+     * 布尔 [Yuris.translate] 与 [Yuris.translateFile] 合并下发为同一个字符串键 `translate`
+     * （空串 = 关闭），映射见 `YurisExternalEngineModule.buildSettingsJson`。
+     */
+    data class Yuris(
+        var fps: Int = YURIS_FPS_DEFAULT,
+        var backend: String = YURIS_BACKEND_WGPU,
+        var gpuBackend: String = YURIS_GPU_BACKEND_AUTO,
+        var movieBackend: String = YURIS_MOVIE_BACKEND_AUTO,
+        var saveCodec: String = YURIS_SAVE_CODEC_AUTO,
+        var patch: String = YURIS_PATCH_AUTO,
+        /** 已导入到应用私有目录的字体文件绝对路径；空 = 内置字体。 */
+        var fontFile: String = "",
+        /** 运行时翻译开关；打开时 [translateFile] 必须非空。 */
+        var translate: Boolean = false,
+        /** 已导入到应用私有目录的翻译文件绝对路径（保留用户选择的文件名；宿主侧固定复制为 translate.json）。 */
+        var translateFile: String = "",
+        var showFps: Boolean = true,
+        var showVersion: Boolean = true,
+        var bilinearScale: Boolean = true,
+        var fontFallback: Boolean = false,
+        var prefetch: Boolean = false,
+        var snapshotDefer: Boolean = false,
+        var debugLog: Boolean = false,
+        var mouseMode: Boolean = false,
+        var audio: Boolean = true,
+    )
+
+    private val YURIS_BOOL_KEYS = listOf(
+        KEY_YURIS_SHOW_FPS, KEY_YURIS_SHOW_VERSION,
+        KEY_YURIS_BILINEAR_SCALE, KEY_YURIS_FONT_FALLBACK,
+        KEY_YURIS_PREFETCH, KEY_YURIS_SNAPSHOT_DEFER, KEY_YURIS_DEBUG_LOG,
+        KEY_YURIS_MOUSE_MODE, KEY_YURIS_AUDIO,
+    )
+
+    private val YURIS_INT_KEYS = listOf(KEY_YURIS_FPS)
+
+    private val YURIS_STRING_KEYS = listOf(
+        KEY_YURIS_BACKEND, KEY_YURIS_GPU_BACKEND, KEY_YURIS_MOVIE_BACKEND,
+        KEY_YURIS_SAVE_CODEC, KEY_YURIS_PATCH, KEY_YURIS_FONT_FILE,
+    )
+
     private val EASYRPG_BOOL_KEYS = listOf(
         KEY_EASYRPG_STRETCH, KEY_EASYRPG_VSYNC, KEY_EASYRPG_SHOW_FPS,
         KEY_EASYRPG_DISABLE_AUDIO, KEY_EASYRPG_NO_RTP, KEY_EASYRPG_TEST_PLAY,
@@ -1521,6 +1778,86 @@ object EngineSettingsStore {
             putBoolean(KEY_EASYRPG_TEST_PLAY, s.testPlay)
         }.apply()
     }
+
+    fun loadYuris(c: Context): Yuris {
+        val p = prefs(c)
+        val d = Yuris()
+        return Yuris(
+            fps = normalizeYurisFps(p.getInt(KEY_YURIS_FPS, d.fps)),
+            backend = normalizeYurisBackend(p.getString(KEY_YURIS_BACKEND, null)),
+            gpuBackend = normalizeYurisGpuBackend(p.getString(KEY_YURIS_GPU_BACKEND, null)),
+            movieBackend = normalizeYurisMovieBackend(p.getString(KEY_YURIS_MOVIE_BACKEND, null)),
+            saveCodec = normalizeYurisSaveCodec(p.getString(KEY_YURIS_SAVE_CODEC, null)),
+            patch = normalizeYurisPatch(p.getString(KEY_YURIS_PATCH, null)),
+            fontFile = normalizeYurisPath(p.getString(KEY_YURIS_FONT_FILE, null)),
+            showFps = p.getBoolean(KEY_YURIS_SHOW_FPS, d.showFps),
+            showVersion = p.getBoolean(KEY_YURIS_SHOW_VERSION, d.showVersion),
+            bilinearScale = p.getBoolean(KEY_YURIS_BILINEAR_SCALE, d.bilinearScale),
+            fontFallback = p.getBoolean(KEY_YURIS_FONT_FALLBACK, d.fontFallback),
+            prefetch = p.getBoolean(KEY_YURIS_PREFETCH, d.prefetch),
+            snapshotDefer = p.getBoolean(KEY_YURIS_SNAPSHOT_DEFER, d.snapshotDefer),
+            debugLog = p.getBoolean(KEY_YURIS_DEBUG_LOG, d.debugLog),
+            mouseMode = p.getBoolean(KEY_YURIS_MOUSE_MODE, d.mouseMode),
+            audio = p.getBoolean(KEY_YURIS_AUDIO, d.audio),
+        )
+    }
+
+    fun saveYuris(c: Context, s: Yuris) {
+        prefs(c).edit().apply {
+            putInt(KEY_YURIS_FPS, normalizeYurisFps(s.fps))
+            putString(KEY_YURIS_BACKEND, normalizeYurisBackend(s.backend))
+            putString(KEY_YURIS_GPU_BACKEND, normalizeYurisGpuBackend(s.gpuBackend))
+            putString(KEY_YURIS_MOVIE_BACKEND, normalizeYurisMovieBackend(s.movieBackend))
+            putString(KEY_YURIS_SAVE_CODEC, normalizeYurisSaveCodec(s.saveCodec))
+            putString(KEY_YURIS_PATCH, normalizeYurisPatch(s.patch))
+            putString(KEY_YURIS_FONT_FILE, normalizeYurisPath(s.fontFile))
+            remove(KEY_YURIS_TRANSLATE)
+            remove(KEY_YURIS_TRANSLATE_FILE)
+            putBoolean(KEY_YURIS_SHOW_FPS, s.showFps)
+            putBoolean(KEY_YURIS_SHOW_VERSION, s.showVersion)
+            putBoolean(KEY_YURIS_BILINEAR_SCALE, s.bilinearScale)
+            putBoolean(KEY_YURIS_FONT_FALLBACK, s.fontFallback)
+            putBoolean(KEY_YURIS_PREFETCH, s.prefetch)
+            putBoolean(KEY_YURIS_SNAPSHOT_DEFER, s.snapshotDefer)
+            putBoolean(KEY_YURIS_DEBUG_LOG, s.debugLog)
+            putBoolean(KEY_YURIS_MOUSE_MODE, s.mouseMode)
+            putBoolean(KEY_YURIS_AUDIO, s.audio)
+        }.apply()
+    }
+
+    /** 仅重置 yuris 节，其余引擎设置不动。 */
+    fun resetYuris(c: Context) {
+        val editor = prefs(c).edit()
+        YURIS_BOOL_KEYS.forEach(editor::remove)
+        YURIS_INT_KEYS.forEach(editor::remove)
+        YURIS_STRING_KEYS.forEach(editor::remove)
+        // 旧版全局翻译键不在上面三组里，单独清，避免重置后残留历史值。
+        editor.remove(KEY_YURIS_TRANSLATE)
+        editor.remove(KEY_YURIS_TRANSLATE_FILE)
+        editor.apply()
+    }
+
+    fun normalizeYurisFps(v: Int?): Int =
+        v?.takeIf { it in YURIS_FPS_RANGE } ?: YURIS_FPS_DEFAULT
+
+    fun normalizeYurisBackend(v: String?): String =
+        normalizeAllowed(v, YURIS_BACKENDS, YURIS_BACKEND_WGPU)
+
+    fun normalizeYurisGpuBackend(v: String?): String =
+        normalizeAllowed(v, YURIS_GPU_BACKENDS, YURIS_GPU_BACKEND_AUTO)
+
+    fun normalizeYurisMovieBackend(v: String?): String =
+        normalizeAllowed(v, YURIS_MOVIE_BACKENDS, YURIS_MOVIE_BACKEND_AUTO)
+
+    fun normalizeYurisSaveCodec(v: String?): String =
+        normalizeAllowed(v, YURIS_SAVE_CODECS, YURIS_SAVE_CODEC_AUTO)
+
+    fun normalizeYurisPatch(v: String?): String =
+        normalizeAllowed(v, YURIS_PATCHES, YURIS_PATCH_AUTO)
+
+    /** 字体 / 翻译文件路径：仅裁剪与限长，是否存在由导入与启动准备阶段检查。 */
+    fun normalizeYurisPath(v: String?): String =
+        v?.trim()?.take(YURIS_FONT_MAX_LENGTH) ?: ""
 
     /** 仅重置 easyRpg 节，其余引擎设置不动。 */
     fun resetEasyRpg(c: Context) {

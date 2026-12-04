@@ -1,5 +1,6 @@
 package com.tyranor.next.ui.runtime
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Arrangement
@@ -17,13 +18,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -35,26 +39,34 @@ import com.tyranor.next.R
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.engine.runtime.RuntimeModuleDescriptor
 import com.tyranor.next.core.engine.runtime.RuntimeModuleDiscoveryResult
+import com.tyranor.next.core.engine.runtime.RuntimeModuleFileImportSpec
 import com.tyranor.next.core.engine.runtime.RuntimeModuleRegistry
 import com.tyranor.next.core.engine.runtime.RuntimeModuleSettingItemSpec
+import com.tyranor.next.core.engine.runtime.RuntimeModuleSettingsEntry
 import com.tyranor.next.core.engine.runtime.RuntimeModuleSettingsParser
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.storage.GameLibraryFacade
 import com.tyranor.next.core.settings.PerGameSettingsStore
 import com.tyranor.next.theme.AppComponentCornerRadius
+import com.tyranor.next.theme.CurrentBookPaperPalette
 import com.tyranor.next.theme.DialogItemSurface
 import com.tyranor.next.theme.LocalAppDialogContent
+import com.tyranor.next.theme.LocalShelfBookLeaf
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.theme.PageTextColor
 import com.tyranor.next.theme.TextColor
 import com.tyranor.next.theme.glassBorder
 import com.tyranor.next.ui.common.AppAlertDialog
+import com.tyranor.next.ui.common.AppNavItem
 import com.tyranor.next.ui.common.AppSearchField
+import com.tyranor.next.ui.common.AppSectionCard
+import com.tyranor.next.ui.common.AppSectionNote
 import com.tyranor.next.ui.common.AppSecondaryTopBar
 import com.tyranor.next.ui.common.DialogTextButton
 import com.tyranor.next.ui.common.LocalDialogExit
 import com.tyranor.next.ui.common.NoRippleTextButton
 import com.tyranor.next.ui.common.OverlayDropdownPreference
+import com.tyranor.next.ui.common.SliderRow
 import com.tyranor.next.ui.common.SwitchPreference
 import com.tyranor.next.ui.common.TopBarIcon
 import com.tyranor.next.ui.common.motion.BlurCrossfade
@@ -68,6 +80,7 @@ import com.tyranor.next.ui.game.ShelfBookLeafBackHandler
 import com.tyranor.next.ui.game.rememberGameDialogExitHandle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -75,7 +88,11 @@ import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardDefaults as MiuixCardDefaults
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import android.widget.Toast
+
+private fun RuntimeModuleSettingsEntry.lazyListKey(): String = when (this) {
+    is RuntimeModuleSettingsEntry.Item -> spec.key
+    is RuntimeModuleSettingsEntry.Card -> "card:${spec.key}"
+}
 
 /** Dynamic, per-game settings declared by a bound third-party runtime module. */
 @Composable
@@ -109,6 +126,7 @@ private fun RuntimeModuleSettingsView(
     var loadError by remember(game.uri, packageName) { mutableStateOf(false) }
     var bindingValid by remember(game.uri, packageName) { mutableStateOf(false) }
     var descriptorConfirmed by remember(game.uri, packageName) { mutableStateOf(false) }
+    var pathPickerReady by remember(game.uri, packageName) { mutableStateOf(false) }
     var baselineJson by rememberSaveable(game.uri, packageName) { mutableStateOf<String?>(null) }
     var draftJson by rememberSaveable(game.uri, packageName) { mutableStateOf<String?>(null) }
     var draftFingerprint by rememberSaveable(game.uri, packageName) { mutableStateOf<String?>(null) }
@@ -137,6 +155,43 @@ private fun RuntimeModuleSettingsView(
         else -> RuntimeSettingsScreenState.Content
     }
 
+    fun changeOverride(
+        item: RuntimeModuleSettingItemSpec,
+        value: Any?,
+        source: String? = draft.toString(),
+        fingerprint: String? = settings?.fingerprint,
+    ) {
+        val changed = parseObject(source)
+        if (value == null) changed.remove(item.key) else changed.put(item.key, value)
+        draftJson = changed.toString()
+        draftFingerprint = fingerprint
+        saveDescriptorChanged = false
+        saveError = false
+    }
+
+    val pathPicker = rememberRuntimeModuleSettingPathPicker(
+        gameUri = game.uri,
+        packageName = packageName,
+        settingsReady = { pathPickerReady && !loading && !saveRunning },
+        descriptorFingerprint = settings?.fingerprint,
+    ) { key, path, fingerprint, type ->
+        val currentSettings = module?.settings
+        val item = currentSettings?.items?.firstOrNull { it.key == key }
+        val dirtyDraft = baselineJson != null && draftJson != baselineJson
+        val conflict = dirtyDraft && draftFingerprint != null && draftFingerprint != currentSettings?.fingerprint
+        when {
+            !bindingValid || !descriptorConfirmed || loadError -> RuntimeModulePathSelectionResult.BINDING_CHANGED
+            item == null || conflict ||
+                !isRuntimeModuleSettingPathRequestCompatible(fingerprint, type, currentSettings.fingerprint, item.type) ->
+                RuntimeModulePathSelectionResult.DESCRIPTION_CHANGED
+            !RuntimeModuleSettingsParser.isValidValue(item, path) -> RuntimeModulePathSelectionResult.INVALID_PATH
+            else -> {
+                changeOverride(item, path, draftJson, fingerprint)
+                RuntimeModulePathSelectionResult.APPLIED
+            }
+        }
+    }
+
     suspend fun reload() {
         loading = true
         loadError = false
@@ -159,6 +214,7 @@ private fun RuntimeModuleSettingsView(
                 PerGameSettingsStore.getRuntimeModuleSettings(context, game.uri, packageName)
             }
             val storedJson = stored.toString()
+            val keepDraft = baselineJson != null && draftJson != baselineJson
             if (draftJson == null || draftFingerprint == null) {
                 baselineJson = storedJson
                 draftJson = storedJson
@@ -168,7 +224,7 @@ private fun RuntimeModuleSettingsView(
                 // SavedState draft wins over disk after rotation/process recreation.
                 baselineJson = baselineJson ?: storedJson
                 baselineFingerprint = baselineFingerprint ?: spec.fingerprint
-            } else if (!dirty) {
+            } else if (!keepDraft) {
                 baselineJson = storedJson
                 draftJson = storedJson
                 baselineFingerprint = spec.fingerprint
@@ -185,27 +241,30 @@ private fun RuntimeModuleSettingsView(
     }
 
     LaunchedEffect(game.uri, packageName, refreshEpoch) {
-        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { reload() }
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try {
+                reload()
+                // A returned document must be checked against this foreground session's descriptor.
+                pathPickerReady = true
+                awaitCancellation()
+            } finally {
+                pathPickerReady = false
+            }
+        }
     }
 
-    if (!inBook) BackHandler(enabled = dirty) { showUnsavedDialog = true }
-    LaunchedEffect(backRequested, dirty) {
-        if (backRequested && !dirty) {
+    if (!inBook) BackHandler(enabled = dirty || pathPicker.busy) {
+        if (pathPicker.busy) pathPicker.invalidatePendingRequest() else showUnsavedDialog = true
+    }
+    LaunchedEffect(backRequested, dirty, pathPicker.busy) {
+        if (backRequested && !dirty && !pathPicker.busy) {
             backRequested = false
             backDispatcher?.onBackPressed()
         }
     }
 
-    fun changeOverride(item: RuntimeModuleSettingItemSpec, value: Any?) {
-        val changed = JSONObject(draft.toString())
-        if (value == null) changed.remove(item.key) else changed.put(item.key, value)
-        draftJson = changed.toString()
-        draftFingerprint = settings?.fingerprint
-        saveDescriptorChanged = false
-        saveError = false
-    }
-
     fun restoreAllDefaults() {
+        pathPicker.invalidatePendingRequest()
         draftJson = JSONObject().toString()
         draftFingerprint = settings?.fingerprint
         saveError = false
@@ -213,7 +272,8 @@ private fun RuntimeModuleSettingsView(
 
     suspend fun saveDraft() {
         val spec = settings ?: return
-        if (saveRunning || !bindingValid || !descriptorConfirmed || descriptionConflict || draftFingerprint != spec.fingerprint) return
+        if (pathPicker.busy || saveRunning || !bindingValid || !descriptorConfirmed || descriptionConflict || draftFingerprint != spec.fingerprint) return
+        val draftToSave = parseObject(draftJson)
         saveRunning = true
         saveError = false
         saveDescriptorChanged = false
@@ -234,10 +294,10 @@ private fun RuntimeModuleSettingsView(
                 loadError = !bindingValid || !descriptorConfirmed || current?.settings?.items.isNullOrEmpty()
                 return
             }
-            val invalidKeys = spec.resolve(draft).invalidOverrideKeys
+            val invalidKeys = spec.resolve(draftToSave).invalidOverrideKeys
             val json = JSONObject()
             spec.items.forEach { item ->
-                if (draft.has(item.key) && item.key !in invalidKeys) json.put(item.key, draft.opt(item.key))
+                if (draftToSave.has(item.key) && item.key !in invalidKeys) json.put(item.key, draftToSave.opt(item.key))
             }
             val result = withContext(Dispatchers.IO) {
                 PerGameSettingsStore.saveRuntimeModuleSettings(context, game.uri, packageName, spec, json)
@@ -283,17 +343,17 @@ private fun RuntimeModuleSettingsView(
         }
     }
 
-    val canSave = dirty && bindingValid && descriptorConfirmed && !saveRunning && !descriptionConflict
+    val canSave = dirty && bindingValid && descriptorConfirmed && !loading && !saveRunning && !descriptionConflict && !pathPicker.busy
 
     fun saveNow() {
-        if (!saveRunning && !loading && bindingValid && !descriptionConflict) {
+        if (canSave) {
             scope.launch { saveDraft() }
         }
     }
 
     @Composable
     fun RuntimeSettingsList(
-        pickFiles: ((com.tyranor.next.core.engine.runtime.RuntimeModuleFileImportSpec) -> Unit)?,
+        pickFiles: ((RuntimeModuleFileImportSpec) -> Unit)?,
         modifier: Modifier,
         contentPadding: PaddingValues,
     ) {
@@ -302,7 +362,7 @@ private fun RuntimeModuleSettingsView(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (screenState != RuntimeSettingsScreenState.Content) item(key = "runtime_settings_state") {
+            if (screenState != RuntimeSettingsScreenState.Content) item(key = "runtime_settings:state") {
                 Column(Modifier.then(listItemMotion())) {
                     BlurCrossfade(targetState = screenState, label = "runtimeSettingsState") { state ->
                         when (state) {
@@ -323,6 +383,7 @@ private fun RuntimeModuleSettingsView(
                                 text = stringResource(R.string.runtime_settings_description_changed),
                                 action = stringResource(R.string.runtime_settings_discard_draft),
                                 onAction = {
+                                    pathPicker.invalidatePendingRequest()
                                     draftJson = baselineJson ?: "{}"
                                     draftFingerprint = baselineFingerprint
                                     refreshEpoch++
@@ -333,7 +394,7 @@ private fun RuntimeModuleSettingsView(
                     }
                 }
             }
-            item(key = "runtime_settings_save_error") {
+            item(key = "runtime_settings:save_error") {
                 Column(Modifier.then(listItemMotion())) {
                     ExpandVisibility(visible = saveError) {
                         StatusCard(stringResource(if (saveDescriptorChanged) R.string.runtime_settings_descriptor_changed else R.string.runtime_settings_save_failed))
@@ -355,30 +416,53 @@ private fun RuntimeModuleSettingsView(
                         StatusCard(stringResource(R.string.runtime_settings_invalid_overrides))
                     }
                 }
-                items(settings.items, key = { it.key }) { item ->
+                val values = settings.resolve(draft).values
+                val row: @Composable (RuntimeModuleSettingItemSpec) -> Unit = { item ->
                     RuntimeSettingRow(
-                        modifier = Modifier.then(listItemMotion()),
                         item = item,
-                        value = settings.resolve(draft).values[item.key] ?: item.defaultValue,
+                        value = values.getValue(item.key),
                         overridden = draft.has(item.key),
-                        enabled = !saveRunning && bindingValid && descriptorConfirmed,
+                        resolvingPath = pathPicker.resolvingKey == item.key,
+                        enabled = !saveRunning && bindingValid && descriptorConfirmed &&
+                            (!item.type.isPathSetting || (pathPickerReady && !loadError && !pathPicker.busy && pathPicker.canPick)),
                         onChange = { value -> changeOverride(item, value) },
                         onEdit = {
-                            editItem = item
-                            editText = settings.resolve(draft).values[item.key].toString()
-                            inputError = false
+                            if (item.type.isPathSetting) {
+                                pathPicker.pick(item)
+                            } else {
+                                editItem = item
+                                editText = values.getValue(item.key).toString()
+                                inputError = false
+                            }
                         },
                         onRestore = { changeOverride(item, null) },
                     )
+                }
+                items(settings.entries, key = { it.lazyListKey() }) { entry ->
+                    val entryModifier = Modifier.then(listItemMotion()).pressSquishGroup()
+                    when (entry) {
+                        is RuntimeModuleSettingsEntry.Item -> AppSectionCard(
+                            modifier = entryModifier,
+                        ) {
+                            row(entry.spec)
+                        }
+                        is RuntimeModuleSettingsEntry.Card -> AppSectionCard(
+                            modifier = entryModifier,
+                            title = entry.spec.title,
+                        ) {
+                            entry.spec.description?.let { AppSectionNote(it) }
+                            entry.spec.items.forEach { item -> row(item) }
+                        }
+                    }
                 }
             }
             if (bindingValid && descriptorConfirmed && !loadError) {
                 items(module?.fileImports.orEmpty(), key = { "runtime_file_import:${it.key}" }) { item ->
                     val enabled = pickFiles != null && !loading && !saveRunning
-                    com.tyranor.next.ui.common.AppSectionCard(
+                    AppSectionCard(
                         modifier = Modifier.pressSquishGroup().then(listItemMotion()),
                     ) {
-                        com.tyranor.next.ui.common.AppNavItem(
+                        AppNavItem(
                             title = item.title,
                             summary = stringResource(R.string.runtime_file_import_destination, item.displayPath),
                             drawSurface = false,
@@ -395,14 +479,18 @@ private fun RuntimeModuleSettingsView(
     if (inBook) {
         AppAlertDialog(
             onDismissRequest = {
-                if (!saveRunning) {
+                if (!saveRunning && pathPicker.busy) {
+                    pathPicker.invalidatePendingRequest()
+                } else if (!saveRunning) {
                     if (dirty) showUnsavedDialog = true else onDismiss()
                 }
             },
             dismissEnabledNow = { !saveRunning },
             title = { Text(stringResource(R.string.runtime_settings_title), style = MaterialTheme.typography.titleMedium) },
             text = {
-                ShelfBookLeafBackHandler(enabled = dirty) { showUnsavedDialog = true }
+                ShelfBookLeafBackHandler(enabled = dirty || pathPicker.busy) {
+                    if (pathPicker.busy) pathPicker.invalidatePendingRequest() else showUnsavedDialog = true
+                }
                 MiuixSettingsTheme {
                     RuntimeSettingsList(
                         pickFiles = pickFiles,
@@ -417,6 +505,10 @@ private fun RuntimeModuleSettingsView(
                 CompositionLocalProvider(LocalDialogExit provides null) {
                     DialogTextButton(text = stringResource(R.string.common_close), enabled = !saveRunning) {
                         if (saveRunning) return@DialogTextButton
+                        if (pathPicker.busy) {
+                            pathPicker.invalidatePendingRequest()
+                            return@DialogTextButton
+                        }
                         if (dirty) {
                             showUnsavedDialog = true
                         } else if (exit != null) {
@@ -440,16 +532,16 @@ private fun RuntimeModuleSettingsView(
             ProvideEntrance {
                 MiuixScaffold(
                     modifier = Modifier.fillMaxSize().skipEntranceOnDrag(),
-                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets(0.dp),
                     topBar = {
                         AppSecondaryTopBar(
-                            title = stringResource(R.string.runtime_settings_title),
-                            background = androidx.compose.ui.graphics.Color.Transparent,
+                            title = game.title,
+                            background = Color.Transparent,
                             contentColor = PageTextColor,
                             trailing = {
                                 if (canSave) TopBarIcon(
-                                    painter = androidx.compose.ui.res.painterResource(R.drawable.ic_save),
+                                    painter = painterResource(R.drawable.ic_save),
                                     contentDescription = stringResource(R.string.runtime_settings_save),
                                     tint = MiuixTheme.colorScheme.primary,
                                     onClick = ::saveNow,
@@ -510,6 +602,7 @@ private fun RuntimeModuleSettingsView(
                 DialogTextButton(text = stringResource(R.string.common_confirm), onClick = {
                     unsavedExitHandle.closeThen {
                         showUnsavedDialog = false
+                        pathPicker.invalidatePendingRequest()
                         draftJson = baselineJson
                         if (inBook) {
                             onDismiss()
@@ -529,19 +622,17 @@ private fun RuntimeModuleSettingsView(
 
 @Composable
 private fun RuntimeSettingRow(
-    modifier: Modifier = Modifier,
     item: RuntimeModuleSettingItemSpec,
     value: Any,
     overridden: Boolean,
+    resolvingPath: Boolean,
     enabled: Boolean,
     onChange: (Any) -> Unit,
     onEdit: () -> Unit,
     onRestore: () -> Unit,
 ) {
-    com.tyranor.next.ui.common.AppSectionCard(
-        modifier = modifier.pressSquishGroup(),
-    ) {
-        val inBook = com.tyranor.next.theme.LocalShelfBookLeaf.current
+    key(item.key) {
+        val inBook = LocalShelfBookLeaf.current
         val bodyPad = if (inBook) Modifier.fillMaxWidth().padding(vertical = 4.dp) else Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
         Column(bodyPad) {
             when (item.type) {
@@ -563,10 +654,44 @@ private fun RuntimeSettingRow(
                         onSelectedIndexChange = { index -> item.options.getOrNull(index)?.let { onChange(it.value) } },
                     )
                 }
-                RuntimeModuleSettingItemSpec.Type.TEXT, RuntimeModuleSettingItemSpec.Type.INTEGER -> {
-                    com.tyranor.next.ui.common.AppNavItem(
+                RuntimeModuleSettingItemSpec.Type.INTEGER -> {
+                    val min = item.min
+                    val max = item.max
+                    if (min != null && max != null && max >= min && max.toLong() - min <= RUNTIME_SLIDER_MAX_SPAN) {
+                        // 范围有限的整数用滑条（与内置引擎的档位滑条同一组件）；范围太大时一格一个整数拖不准，仍点开输入
+                        val options = remember(min, max) { (min..max).map { it.toString() to it.toString() } }
+                        val current = (value as? Number)?.toInt() ?: value.toString().toIntOrNull() ?: min
+                        SliderRow(
+                            label = item.title,
+                            options = options,
+                            current = current.toString(),
+                            discrete = max - min <= RUNTIME_SLIDER_TICK_SPAN,
+                            enabled = enabled,
+                        ) { picked -> picked.toIntOrNull()?.takeIf { it != current }?.let(onChange) }
+                    } else {
+                        AppNavItem(
+                            title = item.title,
+                            summary = value.toString(),
+                            drawSurface = false,
+                            showLeadingIcon = false,
+                            showArrow = enabled,
+                            onClick = if (enabled) onEdit else null,
+                        )
+                    }
+                }
+                RuntimeModuleSettingItemSpec.Type.TEXT,
+                RuntimeModuleSettingItemSpec.Type.FILE,
+                RuntimeModuleSettingItemSpec.Type.FOLDER -> {
+                    val summary = if (resolvingPath) {
+                        stringResource(R.string.runtime_settings_resolving_path)
+                    } else if (value == "" && item.type == RuntimeModuleSettingItemSpec.Type.FILE) {
+                        stringResource(R.string.runtime_settings_choose_file)
+                    } else if (value == "" && item.type == RuntimeModuleSettingItemSpec.Type.FOLDER) {
+                        stringResource(R.string.runtime_settings_choose_folder)
+                    } else value.toString()
+                    AppNavItem(
                         title = item.title,
-                        summary = value.toString(),
+                        summary = summary,
                         drawSurface = false,
                         showLeadingIcon = false,
                         showArrow = enabled,
@@ -588,13 +713,13 @@ private fun RuntimeSettingRow(
 
 @Composable
 private fun StatusCard(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
-    val inBook = com.tyranor.next.theme.LocalShelfBookLeaf.current
-    com.tyranor.next.ui.common.AppSectionCard {
+    val inBook = LocalShelfBookLeaf.current
+    AppSectionCard {
         Column(Modifier.fillMaxWidth().padding(if (inBook) 4.dp else 16.dp)) {
             Text(
                 text,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (inBook) com.tyranor.next.theme.CurrentBookPaperPalette.ink else TextColor,
+                color = if (inBook) CurrentBookPaperPalette.ink else TextColor,
             )
             if (action != null && onAction != null) NoRippleTextButton(text = action, onClick = onAction)
         }
@@ -607,11 +732,19 @@ private fun parseObject(value: String?): JSONObject = try {
     JSONObject()
 }
 
+/** 整数配置项改用滑条的最大跨度（档数 - 1）；更大的范围仍点开输入。 */
+private const val RUNTIME_SLIDER_MAX_SPAN = 200
+
+/** 跨度不超过此值时滑条显示刻度并逐格磁吸。 */
+private const val RUNTIME_SLIDER_TICK_SPAN = 10
+
 private enum class RuntimeSettingsScreenState { Loading, Error, Empty, Conflict, Content }
 
 internal fun parseRuntimeSettingInput(item: RuntimeModuleSettingItemSpec, raw: String): Any? = when (item.type) {
     RuntimeModuleSettingItemSpec.Type.TEXT -> raw.takeIf { RuntimeModuleSettingsParser.isValidValue(item, it) }
     RuntimeModuleSettingItemSpec.Type.INTEGER -> raw.toIntOrNull()?.takeIf { RuntimeModuleSettingsParser.isValidValue(item, it) }
     RuntimeModuleSettingItemSpec.Type.BOOLEAN,
-    RuntimeModuleSettingItemSpec.Type.ENUM -> null
+    RuntimeModuleSettingItemSpec.Type.ENUM,
+    RuntimeModuleSettingItemSpec.Type.FILE,
+    RuntimeModuleSettingItemSpec.Type.FOLDER -> null
 }

@@ -1,8 +1,16 @@
 # docs 目录索引
 
-`docs/` 下的文档是专题方案与历史记录，保留生成时的上下文与结论；当前实现行为以仓库根 [SPEC.md](../SPEC.md) 与 [ARCHITECTURE.md](../ARCHITECTURE.md) 为准。文档未标注状态不代表其内容仍然有效，引用前请对照当前代码与上述两份文档。
+`docs/standards/` 收录 [AGENTS.md](../AGENTS.md#按改动范围阅读规范) 引用的现行开发规范。其他专题方案与历史记录保留生成时的上下文与结论。当前实现行为以仓库根 [SPEC.md](../SPEC.md) 与 [ARCHITECTURE.md](../ARCHITECTURE.md) 为准。文档未标注状态不代表其内容仍然有效，引用前请对照当前代码与上述两份文档。
 
 本索引按类别列出 `docs/*.md`（不含 `docs/adr/`、`docs/reviews/`、`docs/skills/` 与本文件），子目录在末尾单独列出。
+
+## 现行开发规范
+
+- [App 页面与公共组件](standards/ui-components.md)
+- [界面动效、窗口与导航](standards/ui-motion.md)
+- [主题、材质与圆角](standards/ui-theme.md)
+- [书架、藏书阁与游戏盒](standards/game-shelf.md)
+- [构建、授权与发版配置](standards/build-and-release.md)
 
 ## 引擎接入
 
@@ -23,6 +31,7 @@
 - [System4（xsystem4）内置引擎接入方案](System4-xsystem4-引擎接入方案.md)
 - [krkrsdl3 引擎壳配置能力清单与 TyranorNext 完善方案](krkrsdl3-engine-config-plan.md)
 - [Ren’Py 8.5.3 外置模块接入分析](renpy-8.5.3-module-analysis.md)
+- Ren’Py 8.6 运行时的接入边界见 [SPEC 第 4 节](../SPEC.md)
 - [外置 APK 引擎模块接入方案](外置APK引擎模块接入方案.md)
 - [外置 Ren'Py 模块配置接入引擎设置清单计划](外置RenPy模块配置接入引擎设置清单计划.md)
 - [外置 RPGM 模块配置接入引擎设置清单计划](外置RPGM模块配置接入引擎设置清单计划.md)
@@ -31,6 +40,7 @@
 - [第三方 APK 运行时模块接入方案（计划）](第三方APK运行时模块接入方案.md)
 - [第三方 APK 运行时模块接入指南](第三方APK运行时模块接入指南.md)
 - [第三方 APK 运行时模块单游戏引擎配置与存档管理计划](第三方APK运行时模块单游戏引擎配置计划.md)
+- [第三方 APK 运行时模块游玩时长实施方案](第三方APK运行时模块游玩时长计划.md)
 - [统一引擎宿主启动加载界面实施计划](统一引擎宿主启动加载界面实施计划.md)
 - [汉化补丁字体映射移植适配说明](汉化补丁字体映射移植适配说明.md)
 
@@ -49,6 +59,7 @@
 - [高级玻璃外观风格计划方案（含「玻璃 → 复古玻璃」更名）](高级玻璃外观风格计划方案.md)
 - [滤镜纹理方向接口](graphics-filter-coordinates.md)
 - [共用画质滤镜链](graphics-filters.md)
+- [画质滤镜 hook 维护与接入评估](画质滤镜hook维护与接入评估.md)
 - [Kirikiroid2（含已移除 1.2.6 历史记录）与 krkrsdl3 的画质滤镜接入](krkr-local-raw-filters.md)
 - [VN-SR 滤镜集](vnsr-filters.md)
 
@@ -60,6 +71,9 @@
 ## 工具与构建
 
 - [RPG Maker MV/MZ 游戏修改器实施方案](RPGMaker修改器实施方案.md)
+- [RPG Maker MZ 运行时移植实施方案（TynMZ-0.2）](RPGMaker-MZ-移植实施方案.md)
+- [RPG Maker MZ 移植评估（TynMV-0.2 → MZ 可行性）](RPGMaker-MZ-移植评估.md)
+- [RPG Maker MZ 移植方案审阅意见（评估 + 实施两文档的代码核对）](RPGMaker-MZ-移植方案审阅意见.md)
 - [XP3 拆封包功能方案（解包 / 封包独立工具页）](XP3拆封包功能方案.md)
 - [Native Plugin Release Hardening Plan](native-plugin-release-hardening-plan.md)
 

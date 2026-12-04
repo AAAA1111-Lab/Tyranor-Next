@@ -5,9 +5,11 @@ import android.util.Log
 import androidx.room.withTransaction
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.process.AppProcess
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.map
@@ -17,7 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** Reads and imports playtime recorded by built-in engine host processes. */
+/** Aggregates playtime from built-in checkpoints and third-party runtime modules. */
 object GamePlaytimeRepository {
     private const val TAG = "GamePlaytimeRepository"
     private const val ORDER_PREFS = "game_playtime_order"
@@ -49,7 +51,7 @@ object GamePlaytimeRepository {
     fun supports(engine: EngineType): Boolean = engine in supportedEngines
 
     /** Returns a persisted ordering key; wall-clock rollback cannot move a new session backwards. */
-    fun nextSessionStartedAt(context: Context): Long = synchronized(sessionOrderLock) {
+    internal fun nextSessionOrder(context: Context, wallStartedAtMillis: Long): Long = synchronized(sessionOrderLock) {
         val preferences = try {
             context.applicationContext.getSharedPreferences(ORDER_PREFS, Context.MODE_PRIVATE)
         } catch (failure: Exception) {
@@ -65,7 +67,7 @@ object GamePlaytimeRepository {
             }
         } ?: 0L
         val previous = maxOf(storedOrder, lastSessionOrderInProcess)
-        val next = nextSessionOrder(System.currentTimeMillis(), previous)
+        val next = nextSessionOrder(wallStartedAtMillis, previous)
         lastSessionOrderInProcess = next
         if (preferences != null) {
             try {
@@ -93,6 +95,26 @@ object GamePlaytimeRepository {
         }
     }
 
+    fun observeHistory(context: Context, gameUri: String, zone: ZoneId): Flow<PlaytimeHistory> = flow {
+        if (gameUri.isBlank() || !AppProcess.isMain(context)) {
+            emit(PlaytimeHistory())
+            return@flow
+        }
+        val database = withContext(Dispatchers.IO) { GamePlaytimeDatabase.get(context) }
+        emitAll(database.records().observeGameWithDays(gameUri).map { rows ->
+            val snapshots = rows.map { row ->
+                row.record.toSnapshot().copy(
+                    days = row.days.map { day -> PlaytimeDay(day.epochDay, day.durationMillis) },
+                )
+            }
+            PlaytimeRecordLogic.historyFor(gameUri, snapshots, zone)
+        }.flowOn(Dispatchers.Default))
+    }.catch { failure ->
+        if (failure is CancellationException || failure !is Exception) throw failure
+        Log.w(TAG, "Could not observe playtime history; reporting empty history", failure)
+        emit(PlaytimeHistory())
+    }
+
     suspend fun refresh(context: Context) {
         try {
             if (!AppProcess.isMain(context)) return
@@ -104,15 +126,10 @@ object GamePlaytimeRepository {
                     val database = GamePlaytimeDatabase.get(context)
                     database.withTransaction {
                         checkpoints.forEach { snapshot ->
-                            database.records().merge(
-                                PlaytimeRecordEntity(
-                                    recordId = snapshot.recordId,
-                                    sessionId = snapshot.sessionId,
-                                    gameUri = snapshot.gameUri,
-                                    durationMillis = snapshot.durationMillis,
-                                    startedAtMillis = snapshot.startedAtMillis,
-                                ),
-                            )
+                            database.records().merge(snapshot.toRecordEntity())
+                            for (day in snapshot.days) {
+                                database.days().merge(snapshot.toDayEntity(day))
+                            }
                         }
                     }
                     checkpoints.filter(PlaytimeRecordSnapshot::closed)
@@ -127,4 +144,26 @@ object GamePlaytimeRepository {
         }
     }
 
+    /** [isCurrentBinding] must be an in-memory check. Document reads happen before this call. */
+    internal suspend fun importRuntimeModule(
+        context: Context,
+        gameUri: String,
+        packageName: String,
+        records: List<RuntimeModulePlaytimeRecord>,
+        isCurrentBinding: () -> Boolean,
+    ): Boolean {
+        if (!AppProcess.isMain(context) || gameUri.isBlank() || packageName.isBlank()) return false
+        return try {
+            withContext(Dispatchers.IO) {
+                if (records.isEmpty()) return@withContext isCurrentBinding()
+                val snapshots = runtimeModulePlaytimeSnapshots(gameUri, packageName, records)
+                GamePlaytimeDatabase.get(context).importRuntimeModuleSnapshots(gameUri, snapshots, isCurrentBinding)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w(TAG, "Could not import runtime module playtime", failure)
+            false
+        }
+    }
 }

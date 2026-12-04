@@ -722,6 +722,13 @@ object EngineScanner {
             ?: localizedText(context, R.string.scan_unnamed_game)
     }
 
+    private fun isLaunchableRom(name: String, size: () -> Long?): Boolean =
+        when (romEngineOf(name)) {
+            null -> false
+            EngineType.RUFFLE -> size()?.let { it > 0L } ?: true
+            else -> true
+        }
+
     private fun romGamesForSaf(
         children: List<SafNode>,
         coverUri: String?,
@@ -730,8 +737,7 @@ object EngineScanner {
     ): List<ScanGame> {
         val roms = children.filter { child ->
             !child.isDirectory &&
-                romEngineOf(child.name) != null &&
-                (romEngineOf(child.name) != EngineType.RUFFLE || child.size == null || child.size > 0L) &&
+                isLaunchableRom(child.name) { child.size } &&
                 (known == null || child.uri.toString() !in known)
         }
         if (roms.isEmpty()) return emptyList()
@@ -762,8 +768,7 @@ object EngineScanner {
     ): List<ScanGame> {
         val roms = children.filter { child ->
             child.isFile &&
-                romEngineOf(child.name) != null &&
-                (romEngineOf(child.name) != EngineType.RUFFLE || child.length() > 0L) &&
+                isLaunchableRom(child.name, child::length) &&
                 (known == null || child.absolutePath !in known)
         }
         if (roms.isEmpty()) return emptyList()
@@ -1215,8 +1220,8 @@ object EngineScanner {
         var seenArchiveNode: T? = null
         var seenArchiveIsRoot = false
         var uk2MesNode: T? = null
-        var ethornellSystemNode: T? = null
-        var ambiguousEthornellSystem = false
+        // null marks an ambiguous case-insensitive archive name.
+        val ethornellSystemArchives = mutableMapOf<String, T?>()
         var hasCmvsScript = false
         var cmvsStartCount = 0
         var hasCmvsStartHeader = false
@@ -1333,9 +1338,9 @@ object EngineScanner {
                 rel.isEmpty() && lower in setOf("cmvs.exe", "cmvs32.exe", "cmvs64.exe", "cvns.exe") -> {
                     hasCmvsExe = true
                 }
-                rel.isEmpty() && lower == "system.arc" -> {
-                    if (ethornellSystemNode != null) ambiguousEthornellSystem = true
-                    ethornellSystemNode = entry
+                rel.isEmpty() && EthornellArchiveProbe.isBootstrapArchiveName(lower) &&
+                    nameOf(entry).all { it.code <= 0x7f } -> {
+                    ethornellSystemArchives[lower] = if (lower in ethornellSystemArchives) null else entry
                 }
                 lower == "index.html" || lower == "index.htm" -> {
                     hasIndex = true
@@ -1460,7 +1465,7 @@ object EngineScanner {
             return Detection(EngineType.UK2, 90, LAUNCH_TARGET_GAME_DIR)
         }
         // Preserve explicit UK2 evidence; only outrank its weak generic .mes fallback.
-        if (!ambiguousEthornellSystem && ethornellSystemNode?.let { EthornellArchiveProbe.hasBootstrap(headOf(it), sizeOf(it)) } == true) {
+        if (EthornellArchiveProbe.hasBootableArchive(ethornellSystemArchives, headOf, sizeOf)) {
             return Detection(EngineType.ETHORNELL, 96, LAUNCH_TARGET_GAME_DIR)
         }
         val seenKind = seenArchiveNode?.let(seenArchiveKind)
@@ -1671,6 +1676,11 @@ object EngineScanner {
         // 像 MAGES. 但没有 profile 能识别：仍作为 MAGES. 游戏入库（标题标注「暂不支持」），用布局指定的 profile 尝试运行
         ImpactoGameCatalog.unsupportedLayoutFor(impactoEntries, impactoRules)?.let {
             return Detection(EngineType.IMPACTO, 60, it.tryProfile, IMPACTO_MODULE_ALIAS, unsupported = true)
+        }
+        // Godot 宿主会自行枚举根目录的 .pck。已有引擎与逐文件入库的 ROM 保持优先。
+        val godotPack = GodotPack.detect(children, nameOf, { !isDirectory(it) }, headOf)
+        if (godotPack != null && children.none { !isDirectory(it) && isLaunchableRom(nameOf(it)) { sizeOf(it) } }) {
+            return Detection(godotPack.engine, 96, godotPack.name)
         }
         return UNKNOWN_DETECTION
     }

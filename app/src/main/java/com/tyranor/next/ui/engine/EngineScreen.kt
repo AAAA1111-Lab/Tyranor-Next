@@ -62,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -129,6 +130,11 @@ import com.tyranor.next.ui.common.motion.rememberScrollJellyState
 import com.tyranor.next.ui.common.motion.scrollJelly
 import com.tyranor.next.ui.common.motion.scrollJellyHost
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import com.tyranor.next.ui.common.motion.MotionMode
 import com.tyranor.next.ui.common.motion.HiddenPageAlpha
 import com.tyranor.next.ui.common.motion.skipDrawWhenHidden
@@ -162,7 +168,7 @@ fun EngineScreen(
     onCoachAnchorChanged: (Rect) -> Unit = {},
     reportCoachAnchor: Boolean = true,
     isSelected: Boolean = true,
-    gameCount: Int = 0,
+    gameCount: () -> Int = { 0 },
 ) {
     val latestOnCoachAnchorChanged = rememberUpdatedState(onCoachAnchorChanged)
     val context = LocalContext.current
@@ -199,10 +205,18 @@ fun EngineScreen(
     // 内部存储读取是常数级开销，先同步显示；游戏目录大小在后台用批量查询补齐，
     // 避免首次进入时卡片长时间停在加载态。
     val internalStorage = remember { readInternalStorage() }
-    val gameDirsBytes by produceState<Long?>(initialValue = null, gameCount) {
-        value = withContext(Dispatchers.IO) {
-            GameDirsSizeCache.getOrCompute(context, gameCount)
-        }
+    var gameDirsBytes by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(isSelected, gameCount) {
+        // 目录大小只在引擎页真正可见时才算：冷启动时本页是隐藏的常驻页，立刻对全部游戏目录
+        // walkTopDown 会与首帧 / 扫描抢同一块磁盘与两个核（低端机尤其明显）。
+        // 切到本页、库里的游戏数变化或根目录改动时重新取数。
+        if (!isSelected) return@LaunchedEffect
+        collectLatestGameDirectorySize(
+            gameCounts = snapshotFlow { gameCount() },
+            rootsRevision = GameLibraryFacade.rootsRevision,
+            compute = { count -> withContext(Dispatchers.IO) { GameDirsSizeCache.getOrCompute(context, count) } },
+            publish = { gameDirsBytes = it },
+        )
     }
     val storageStats = StorageStats(
         internalTotalBytes = internalStorage.totalBytes,
@@ -339,7 +353,7 @@ fun EngineScreen(
                 span = { GridItemSpan(maxLineSpan) },
             ) {
                 StorageOverviewCard(
-                    gameCount = gameCount,
+                    gameCount = gameCount(),
                     engineCount = engines.distinctBy { engineDisplayName(it) }.size,
                     stats = storageStats,
                     gameBytesLoading = gameDirsBytes == null,
@@ -413,7 +427,12 @@ fun EngineScreen(
                     showIcon = showEngineCardIcon,
                     onClick = {
                         when {
-                            // 外置模拟器（PPSSPP / Eden / Winlator）：打开本引擎的运行时列表弹窗
+                            // 外置 APK 模块优先：YU-RIS 同时登记了 Winlator，但原生宿主才是当前启动路径
+                            module != null -> {
+                                moduleDialogEngine = engine
+                                moduleDialogSeq++
+                            }
+                            // 其余外置模拟器（PPSSPP / Eden / Winlator）：打开本引擎的运行时列表弹窗
                             emulator != null -> {
                                 emulatorDialogEngine = engine
                                 emulatorDialogSeq++
@@ -776,6 +795,19 @@ private data class StorageStats(
         }
 }
 
+internal suspend fun collectLatestGameDirectorySize(
+    gameCounts: Flow<Int>,
+    rootsRevision: StateFlow<Int>,
+    compute: suspend (Int) -> Long,
+    publish: (Long) -> Unit,
+) {
+    gameCounts.combine(rootsRevision) { count, revision -> count to revision }
+        .collectLatest { (count, revision) ->
+            val bytes = compute(count)
+            if (rootsRevision.value == revision) publish(bytes)
+        }
+}
+
 /** 游戏目录大小缓存：按「根列表 + 游戏数」记忆，避免切页/重组重复遍历。 */
 private object GameDirsSizeCache {
     private var key: String? = null
@@ -1039,6 +1071,7 @@ private fun engineIconRes(engine: EngineType): Int = when (engine) {
     EngineType.PC -> R.drawable.ic_engine_card_pc
     EngineType.PSP -> R.drawable.ic_engine_card_psp
     EngineType.NINTENDO_SWITCH -> R.drawable.ic_engine_card_switch
+    EngineType.GODOT3, EngineType.GODOT4 -> R.drawable.ic_engine_card_godot
     EngineType.ANDROID_APP, EngineType.RUNTIME_MODULE, EngineType.UNKNOWN -> R.drawable.ic_engine_icon
 }
 
@@ -1108,7 +1141,8 @@ private fun engineTabOf(engine: EngineType): EngineTab = when (engine) {
     EngineType.ETHORNELL, EngineType.CMVS, EngineType.SYSTEMNNN,
     EngineType.RENPY, EngineType.YURIS, EngineType.CATSYSTEM2, EngineType.IMPACTO, EngineType.SHIINARIO -> EngineTab.GAL
     // PC（手动添加，经 Winlator 运行）与主机模拟器同属「主机」分类
-    EngineType.PSP, EngineType.NINTENDO_SWITCH, EngineType.PC -> EngineTab.CONSOLE
+    EngineType.PSP, EngineType.NINTENDO_SWITCH, EngineType.PC,
+    EngineType.GODOT3, EngineType.GODOT4 -> EngineTab.CONSOLE
     // 手动添加的安卓应用不进入引擎页（supportedEngines 未收录），此处仅为 when 完备性
     EngineType.ANDROID_APP -> EngineTab.CONSOLE
     // Flash 属于 Web 时代的格式，与 Tyrano / WebOther / VN 同归「网页」分类

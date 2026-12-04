@@ -112,6 +112,7 @@ internal fun artKernelOptions(): List<Pair<String, String>> = listOf(
 @Composable
 internal fun renpyVersionOptions(): List<Pair<String, String>> = listOf(
     EngineSettingsStore.RENPY_AUTO to stringResource(R.string.common_auto),
+    EngineSettingsStore.RENPY_86 to "8.6",
     EngineSettingsStore.RENPY_850 to "8.5.0",
     EngineSettingsStore.RENPY_853 to "8.5.3",
     EngineSettingsStore.RENPY_77 to "7.7.1",
@@ -234,26 +235,12 @@ internal fun krRendererOptionsMap(): Map<String, String> =
     krRendererOptions().filterNot { it.first == "default" }.toMap()
 
 @Composable
-internal fun krThreadOptionsMap(): Map<String, String> = krThreadOptions().toMap()
-
-@Composable
 internal fun krSoftwareCompressOptionsMap(): Map<String, String> =
     krSoftwareCompressOptions().filterNot { it.first.isEmpty() }.toMap()
 
 @Composable
 internal fun krOglCompressOptionsMap(): Map<String, String> =
     krOglCompressOptions().filterNot { it.first.isEmpty() }.toMap()
-
-@Composable
-internal fun krMemOptionsMap(): Map<String, String> =
-    krMemOptions().filterNot { it.first.isEmpty() }.toMap()
-
-@Composable
-internal fun krTexSizeOptionsMap(): Map<String, String> = krTexSizeOptions().toMap()
-
-@Composable
-internal fun krFpsOptionsMap(): Map<String, String> =
-    krFpsOptions().filterNot { it.first.isEmpty() }.toMap()
 
 internal fun onsEncodingOptionsMap(): Map<String, String> = onsEncodingOptions().toMap()
 
@@ -265,6 +252,17 @@ internal fun artKernelOptionsMap(): Map<String, String> = artKernelOptions().toM
 
 @Composable
 internal fun renpyVersionOptionsMap(): Map<String, String> = renpyVersionOptions().toMap()
+
+/** Ren'Py 8.6 运行时的三态选项（硬件视频解码、自动存档）：跟随游戏 / 开 / 关。 */
+@Composable
+internal fun renpy86TriStateOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.RENPY86_FOLLOW_GAME to stringResource(R.string.engine_settings_renpy86_follow_game),
+    EngineSettingsStore.RENPY86_ON to stringResource(R.string.common_enabled),
+    EngineSettingsStore.RENPY86_OFF to stringResource(R.string.common_disabled),
+)
+
+@Composable
+internal fun renpy86TriStateOptionsMap(): Map<String, String> = renpy86TriStateOptions().toMap()
 
 @Composable
 internal fun siglusLanguageOptionsMap(): Map<String, String> = siglusLanguageOptions().toMap()
@@ -415,6 +413,14 @@ internal fun rpgMvVersionOptionsMap(): Map<String, String> = rpgMvVersionOptions
 
 @Composable
 internal fun rpgMzVersionOptionsMap(): Map<String, String> = rpgMzVersionOptions().toMap()
+
+/** MZ 的 Effekseer 闸门模式（TynMZ-0.2 专有）。 */
+@Composable
+internal fun rpgEffekseerModeOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.RPG_EFFEKSEER_AUTO to stringResource(R.string.engine_settings_rpg_effekseer_mode_auto),
+    EngineSettingsStore.RPG_EFFEKSEER_ON to stringResource(R.string.engine_settings_rpg_effekseer_mode_on),
+    EngineSettingsStore.RPG_EFFEKSEER_OFF to stringResource(R.string.engine_settings_rpg_effekseer_mode_off),
+)
 
 @Composable
 internal fun artResolutionOptionsMap(): Map<String, String> = artResolutionOptions().toMap()
@@ -568,6 +574,63 @@ internal fun easyRpgPatchModeOptions(): List<Pair<String, String>> = listOf(
 
 @Composable
 internal fun easyRpgPatchModeOptionsMap(): Map<String, String> = easyRpgPatchModeOptions().toMap()
+
+// ───────────────────────── YU-RIS 外置宿主 ─────────────────────────
+
+@Composable
+internal fun yurisBackendOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.YURIS_BACKEND_WGPU to "wgpu",
+    EngineSettingsStore.YURIS_BACKEND_SOFT to "soft",
+)
+
+@Composable
+internal fun yurisBackendOptionsMap(): Map<String, String> = yurisBackendOptions().toMap()
+
+@Composable
+internal fun yurisGpuBackendOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.YURIS_GPU_BACKEND_AUTO to stringResource(R.string.common_auto),
+    "gles" to stringResource(R.string.engine_settings_yuris_gpu_gles),
+    "vulkan" to stringResource(R.string.engine_settings_yuris_gpu_vulkan),
+)
+
+@Composable
+internal fun yurisGpuBackendOptionsMap(): Map<String, String> = yurisGpuBackendOptions().toMap()
+
+@Composable
+internal fun yurisMovieBackendOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.YURIS_MOVIE_BACKEND_AUTO to stringResource(R.string.common_auto),
+    "media" to stringResource(R.string.engine_settings_yuris_movie_media),
+    "ffmpeg" to stringResource(R.string.engine_settings_yuris_movie_ffmpeg),
+    "builtin" to stringResource(R.string.engine_settings_yuris_movie_builtin),
+)
+
+@Composable
+internal fun yurisMovieBackendOptionsMap(): Map<String, String> = yurisMovieBackendOptions().toMap()
+
+@Composable
+internal fun yurisSaveCodecOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.YURIS_SAVE_CODEC_AUTO to stringResource(R.string.common_auto),
+    "zlib" to "zlib",
+    "snappy" to "snappy",
+)
+
+@Composable
+internal fun yurisSaveCodecOptionsMap(): Map<String, String> = yurisSaveCodecOptions().toMap()
+
+@Composable
+internal fun yurisPatchOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.YURIS_PATCH_AUTO to stringResource(R.string.engine_settings_yuris_patch_auto),
+    "original" to stringResource(R.string.engine_settings_yuris_patch_original),
+    "gbk" to stringResource(R.string.engine_settings_yuris_patch_gbk),
+    "big5" to stringResource(R.string.engine_settings_yuris_patch_big5),
+    "cp949" to stringResource(R.string.engine_settings_yuris_patch_cp949),
+    "cp1252" to stringResource(R.string.engine_settings_yuris_patch_cp1252),
+    "tunnel" to stringResource(R.string.engine_settings_yuris_patch_tunnel),
+    "utf8" to stringResource(R.string.engine_settings_yuris_patch_utf8),
+)
+
+@Composable
+internal fun yurisPatchOptionsMap(): Map<String, String> = yurisPatchOptions().toMap()
 
 // ───────────────────────── RPG Maker RGSS 外置模块 ─────────────────────────
 

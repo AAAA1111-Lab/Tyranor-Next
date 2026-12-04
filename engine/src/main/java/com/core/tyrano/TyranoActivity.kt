@@ -14,6 +14,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.core.input.VirtualMouseLayer
+import com.core.input.WebVirtualMouseSink
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -88,18 +90,9 @@ class TyranoActivity : Activity() {
         val changed = newDir != gameDir || behaviorSignature(intent) != behaviorSignature(getIntent())
         val activeRootUri = getIntent().getStringExtra(LaunchContract.ROOT_URI)
         val requestedRootUri = intent.getStringExtra(LaunchContract.ROOT_URI)
-        val activePlaytimeSession = getIntent().getStringExtra(LaunchContract.PLAYTIME_SESSION_ID)
-        val activePlaytimeStartedAt = getIntent().getLongExtra(LaunchContract.PLAYTIME_SESSION_STARTED_AT, 0L)
-        if (!changed && !activeRootUri.isNullOrBlank() && activeRootUri == requestedRootUri &&
-            !activePlaytimeSession.isNullOrBlank()
-        ) {
+        if (!changed && !activeRootUri.isNullOrBlank() && activeRootUri == requestedRootUri) {
             // Same running game re-dispatched (e.g. shortcut/update): keep its original time session.
-            intent.putExtra(LaunchContract.PLAYTIME_SESSION_ID, activePlaytimeSession)
-            if (activePlaytimeStartedAt > 0L) {
-                intent.putExtra(LaunchContract.PLAYTIME_SESSION_STARTED_AT, activePlaytimeStartedAt)
-            } else {
-                intent.removeExtra(LaunchContract.PLAYTIME_SESSION_STARTED_AT)
-            }
+            LaunchContract.forwardPlaytimeSession(getIntent(), intent)
         }
         EnginePlayerOrientation.syncOnNewIntent(this, intent, changed)
         setIntent(intent)
@@ -261,9 +254,12 @@ class TyranoActivity : Activity() {
         root.addView(browser)
         // 虚拟鼠标层（issue #25）：仅 RPG Maker MV/MZ 需要，叠在 WebView 之上
         if (webGameType == WebGameType.RPG_MV || webGameType == WebGameType.RPG_MZ) {
-            val layer = VirtualMouseLayer(this) { js ->
-                webView?.let { v -> runCatching { v.evaluateJavascript(js, null) } }
-            }
+            val layer = VirtualMouseLayer(
+                this,
+                WebVirtualMouseSink(resources.displayMetrics.density) { js ->
+                    webView?.let { v -> runCatching { v.evaluateJavascript(js, null) } }
+                },
+            )
             virtualMouseLayer = layer
             root.addView(layer, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))

@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Log
@@ -81,8 +80,10 @@ import com.tyranor.next.core.game.save.sync.SaveSyncError
 import com.tyranor.next.core.game.save.sync.withSaveSyncLaunchAdmission
 import com.tyranor.next.core.game.scan.EngineScanner
 import com.tyranor.next.core.game.storage.GameLibraryFacade
+import com.tyranor.next.core.game.storage.AllFilesAccess
 import com.tyranor.next.core.game.storage.EngineDetectionRepository
 import com.tyranor.next.core.game.scan.GameDirFingerprint
+import com.tyranor.next.core.game.scan.RenPyVersionDetector
 import com.tyranor.next.core.settings.AppIconSwitcher
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.core.settings.GraphicsCapabilities
@@ -162,10 +163,12 @@ object EngineLauncher {
         EngineType.CMVS,
         EngineType.RENPY,
         EngineType.RUFFLE,
+        EngineType.GODOT3,
+        EngineType.GODOT4,
         EngineType.IMPACTO,
         EngineType.EASYRPG,
         EngineType.SHIINARIO,
-        // YURIS / CatSystem2 / PC 由外置 Winlator 承载（GAL 分组），引擎页条目点击进入引擎专属弹窗
+        // YURIS 走外置宿主；CatSystem2 / PC 仍经外置 Winlator（GAL 分组），引擎页条目点击进入引擎专属弹窗
         EngineType.YURIS,
         EngineType.CATSYSTEM2,
         EngineType.PC,
@@ -300,19 +303,8 @@ object EngineLauncher {
     suspend fun launchNativeKirikiroidUi(context: Context): LaunchResult = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         // 原生界面同样需要「所有文件访问」才能浏览共享存储中的游戏目录
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
-            val opened = runCatching {
-                app.startActivity(
-                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${app.packageName}"))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }.recoverCatching {
-                app.startActivity(
-                    Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }.isSuccess
-            return@withContext if (opened) {
+        if (AllFilesAccess.isMissing()) {
+            return@withContext if (AllFilesAccess.openSettings(app)) {
                 LaunchResult.Failure.AllFilesAccessRequested
             } else {
                 LaunchResult.Failure.AllFilesAccessMissing
@@ -424,26 +416,29 @@ object EngineLauncher {
             return launchRuntimeModule(context, game, runtimeModule, expectedSaveDirectoryKey, onDispatched)
         }
         // 外置模拟器跳转：PSP / Switch 为 ROM 文件型（不解析目录），
-        // YURIS 为 Windows 游戏（目录 + 主 exe，经 Winlator 外置启动协议挂载目录）
-        ExternalEmulatorRegistry.forEngine(game.engine)?.let { target ->
-            currentCoroutineContext().ensureActive()
-            if (target.launchStyle == EmulatorLaunchStyle.WINLATOR_EXTERNAL) {
-                return launchWindowsViaWinlator(context, game, target, onDispatched)
+        // CatSystem2 / 手动添加的 PC 为 Windows 游戏（目录 + 主 exe，经 Winlator 挂载目录）。
+        // 已有外置 APK 模块的引擎（含 YU-RIS）优先走原生宿主，不再落入 Winlator。
+        ExternalEmulatorRegistry.forEngine(game.engine)
+            ?.takeUnless { ExternalEngineModuleRegistry.isExternalEngine(game.engine) }
+            ?.let { target ->
+                currentCoroutineContext().ensureActive()
+                if (target.launchStyle == EmulatorLaunchStyle.WINLATOR_EXTERNAL) {
+                    return launchWindowsViaWinlator(context, game, target, onDispatched)
+                }
+                // PSP：按三级设置的「PPSSPP 版本」解析标准版/黄金版目标；其余目标（Eden）固定
+                val resolvedTarget = if (target.supports(EngineType.PSP)) {
+                    ExternalEmulatorRegistry.ppssppTarget(
+                        EngineSettingsResolver.resolve(context, game, null).ppssppVersion,
+                    )
+                } else {
+                    target
+                }
+                val result = ExternalEmulatorLauncher.launch(context, resolvedTarget, game.uri)
+                if (result.success) {
+                    return completeLaunch(context, game, onDispatched)
+                }
+                return LaunchResult.Failure.ExternalEmulatorFailed(result)
             }
-            // PSP：按三级设置的「PPSSPP 版本」解析标准版/黄金版目标；其余目标（Eden）固定
-            val resolvedTarget = if (target.supports(EngineType.PSP)) {
-                ExternalEmulatorRegistry.ppssppTarget(
-                    EngineSettingsResolver.resolve(context, game, null).ppssppVersion,
-                )
-            } else {
-                target
-            }
-            val result = ExternalEmulatorLauncher.launch(context, resolvedTarget, game.uri)
-            if (result.success) {
-                return completeLaunch(context, game, onDispatched)
-            }
-            return LaunchResult.Failure.ExternalEmulatorFailed(result)
-        }
         // 外置模块先于内置目录解析确定路径：文件型入口（SWF）取所在目录，其余保持目录解析
         val defaultModule = ExternalEngineModuleRegistry.moduleForEngine(game.engine)
         val path = if (defaultModule?.launchEntryIsFile == true) {
@@ -454,15 +449,30 @@ object EngineLauncher {
         // 三级设置（应用级 + 单游戏覆盖）一次性解析，后续 Intent 组装只消费生效值（P0-3）
         val settings = EngineSettingsResolver.resolve(context, game, path)
         defaultModule?.let { defaultModule ->
+            // 游戏自带的 script_version 比游戏库里的扫描记录新（接入 8.6 之前的扫描会把 8.6 游戏记成 8.x）；
+            // 读不到（如尚未授予存储权限）时沿用扫描记录。
+            val scriptRenpyVersion = if (game.engine == EngineType.RENPY) {
+                path?.let { RenPyVersionDetector.detectFromScriptVersion(File(it)) }
+            } else {
+                null
+            }
+            val configuredRenpyVersion = if (game.engine == EngineType.RENPY) settings.renpyVersion else null
             val module = ExternalEngineModuleRegistry.resolveModule(
                 game.engine,
-                if (game.engine == EngineType.RENPY) settings.renpyVersion else null,
-                detectedRenpyVersion = game.detectedRenpyVersion,
+                configuredRenpyVersion,
+                detectedRenpyVersion = scriptRenpyVersion ?: game.detectedRenpyVersion,
             ) ?: defaultModule
             // 先确认模块已安装，再走目录/权限门禁：否则未安装时会把用户先送去「所有文件访问」，
             // 真正的缺失原因（应安装模块）反而看不到。
-            ExternalEngineLauncher.checkInstallation(context, module, game.launchTarget)?.let {
-                return LaunchResult.Failure.ExternalModuleFailed(it)
+            ExternalEngineLauncher.checkInstallation(context, module, game.launchTarget)?.let { missing ->
+                // 例外：Ren'Py 自动选版本却读不到 script_version 时，所选模块只来自可能过期的扫描记录
+                // （如只装了 8.6 运行时、库里仍记成 8.5 的游戏）。先申请存储权限，授权后再次启动会重新读取版本。
+                if (renpyModuleChoiceUnverified(game.engine, configuredRenpyVersion, scriptRenpyVersion) &&
+                    module.requiresGameDirectoryPath && path != null
+                ) {
+                    requestGameStorageAccess(context, game, path)?.let { return it }
+                }
+                return LaunchResult.Failure.ExternalModuleFailed(missing)
             }
             if (module.requiresGameDirectoryPath) {
                 requestGameStorageAccess(context, game, path)?.let { return it }
@@ -626,16 +636,14 @@ object EngineLauncher {
             return LaunchResult.Failure.EngineLibraryPackFailed(packId)
         }
         return try {
-            val playtimeSession = if (GamePlaytimeRepository.supports(game.engine) && game.uri.isNotBlank()) {
-                java.util.UUID.randomUUID().toString() to GamePlaytimeRepository.nextSessionStartedAt(context)
-            } else {
-                null
-            }
             val intent = buildIntent(context, game.engine, path, game, patchChoice, krSafMirror, settings).apply {
                 putExtra(LaunchContract.ROOT_URI, game.uri)
-                playtimeSession?.let { (sessionId, startedAt) ->
-                    putExtra(LaunchContract.PLAYTIME_SESSION_ID, sessionId)
-                    putExtra(LaunchContract.PLAYTIME_SESSION_STARTED_AT, startedAt)
+                if (GamePlaytimeRepository.supports(game.engine) && game.uri.isNotBlank()) {
+                    val wallStartedAt = System.currentTimeMillis()
+                    val sessionOrder = GamePlaytimeRepository.nextSessionOrder(context, wallStartedAt)
+                    putExtra(LaunchContract.PLAYTIME_SESSION_ID, java.util.UUID.randomUUID().toString())
+                    putExtra(LaunchContract.PLAYTIME_SESSION_STARTED_AT, sessionOrder)
+                    putExtra(LaunchContract.PLAYTIME_SESSION_WALL_STARTED_AT, wallStartedAt)
                 }
             }
             // Intent 组装后、真正拉起引擎前最后一次确认，取消后不 startActivity
@@ -1108,28 +1116,13 @@ object EngineLauncher {
      * Match RinneMobile's requirement: ask the user to enable "Manage all files" before launching.
      */
     private fun requestAllFilesAccessIfNeeded(context: Context, game: ScanGame, path: String): LaunchResult.Failure? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
-        if (Environment.isExternalStorageManager()) return null
+        if (!AllFilesAccess.isMissing()) return null
         // A persisted SAF tree grant is sufficient for the mirror itself. Direct
         // directory/MediaStore supplementation remains best-effort on restricted ROMs.
         if (game.engine == EngineType.KIRIKIRI && GamePathUtils.isRemovableStoragePath(path)) return null
         if (!needsAllFilesAccess(path)) return null
 
-        val app = context.applicationContext
-        val packageUri = Uri.parse("package:${app.packageName}")
-        val opened = runCatching {
-            app.startActivity(
-                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }.recoverCatching {
-            app.startActivity(
-                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
-        }.isSuccess
-
-        return if (opened) {
+        return if (AllFilesAccess.openSettings(context)) {
             LaunchResult.Failure.AllFilesAccessRequested
         } else {
             LaunchResult.Failure.AllFilesAccessMissing
@@ -1375,6 +1368,7 @@ object EngineLauncher {
                     putExtra(LaunchContract.LAUNCH_TARGET, game.launchTarget)
                     putExtra(LaunchContract.LAUNCH_MODE, LaunchContract.LAUNCH_MODE_ONS)
                     putExtra(LaunchContract.IGNORE_CUTOUT, ons.ignoreCutout)
+                    putLaunchedGraphicsSettings(game.engine, settings)
                 }
             }
 
@@ -1412,14 +1406,16 @@ object EngineLauncher {
             EngineType.RPGMAKER,
             EngineType.RENPY,
             EngineType.RUFFLE,
+            EngineType.GODOT3,
+            EngineType.GODOT4,
             EngineType.IMPACTO,
             EngineType.EASYRPG,
-            EngineType.SHIINARIO -> error("${engine.displayName} is handled by external engine launcher")
+            EngineType.SHIINARIO,
+            EngineType.YURIS -> error("${engine.displayName} is handled by external engine launcher")
 
             EngineType.RUNTIME_MODULE -> error("${engine.displayName} is handled by RuntimeModuleLauncher")
 
-            // YURIS / CatSystem2 / PC 由外置 Winlator 承载，在 launchInternalChecked 前置分流，不会走到这里
-            EngineType.YURIS,
+            // CatSystem2 / PC 由外置 Winlator 承载，在 launchInternalChecked 前置分流，不会走到这里
             EngineType.CATSYSTEM2,
             EngineType.PC -> error("${engine.displayName} is handled by ExternalEmulatorLauncher")
 
@@ -1496,9 +1492,12 @@ object EngineLauncher {
     }
 
     /**
-     * Windows 游戏（YU-RIS / 手动添加的 PC）经外置 Winlator 启动：解析游戏目录真实路径 →
+     * Windows 游戏（CatSystem2 / 手动添加的 PC）经外置 Winlator 启动：解析游戏目录真实路径 →
      * 解析主 exe（`launchFile` 优先）→ 交给 Winlator 挂载目录（自动空闲盘符）并按相对文件名启动。
      * 运行参数由 Winlator 管理，主 App 只负责识别与跳转。
+     *
+     * YU-RIS 不会到这里：它已有外置 APK 模块，在调用方的
+     * `ExternalEngineModuleRegistry.isExternalEngine` 分流处就被排除。
      */
     private suspend fun launchWindowsViaWinlator(
         context: Context,
@@ -1581,6 +1580,9 @@ object EngineLauncher {
         game: ScanGame,
         settings: ResolvedEngineSettings,
     ): Intent = Intent(context, FramebufferGameActivity::class.java).apply {
+        // RealLive / AVG32 / UK2 与 Siglus 共用同一 libsiglus.so 运行库并走 CPU 帧缓冲 ABI，
+        // 滤镜设置与单游戏覆盖键沿用 Siglus，不另立偏好键。
+        putLaunchedGraphicsSettings(game.engine, settings)
         putExtra(LaunchContract.PATH, path)
         putExtra(LaunchContract.GAME_PATH, path)
         putExtra(LaunchContract.PROJECT_ROOT, path)
@@ -2253,6 +2255,18 @@ object EngineLauncher {
         putGraphicsExtras(GraphicsLaunchPolicy.extras(settings, capability))
     }
 
+    /**
+     * 内置滤镜宿主的滤镜下发：设置取哪一族、能力按哪一族算，都由
+     * [GraphicsLaunchPolicy.launchedExtras] 单点决定，避免「ONS 分支误用 siglusGraphics」
+     * 这类接线错误只能靠真机才发现。无内置滤镜宿主的引擎不下发（由各自分支已有逻辑决定）。
+     */
+    private fun Intent.putLaunchedGraphicsSettings(engine: EngineType, settings: ResolvedEngineSettings) {
+        val extras = GraphicsLaunchPolicy.launchedExtras(
+            engine, settings.siglusGraphics, settings.onsGraphics)
+            ?: return
+        putGraphicsExtras(extras)
+    }
+
     private fun fallbackChainStartingWith(version: String): List<String> =
         (listOf(version) + ARTEMIS_DEFAULT_FALLBACK_CHAIN.filterNot { it == version }).distinct()
 
@@ -2328,6 +2342,12 @@ object EngineLauncher {
             if (useRpgMakerRuntime) {
                 rpgMakerVersion?.let { putExtra(LaunchContract.RPG_MAKER_VERSION, it) }
                 putExtra(LaunchContract.RPG_LEGACY_RENDERER, rpgLegacyRenderer)
+                // MZ 专有：Effekseer 闸门与音频流式解码。MV 会话不下发，宿主按缺省值与
+                // 引擎类型门控（见 RpgMakerActivity 的 RPG_EFFEKSEER_MODE 读取）。
+                if (game.engine == EngineType.RPG_MZ) {
+                    putExtra(LaunchContract.RPG_EFFEKSEER_MODE, settings.rpgEffekseerMode)
+                    putExtra(LaunchContract.RPG_AUDIO_STREAMING, settings.rpgAudioStreaming)
+                }
             }
         }
     }
@@ -2800,21 +2820,15 @@ object EngineLauncher {
         val path = resolveGameDirectory(context, game)
         val entries = readLaunchFileEntries(context, game, path)
         return when (game.engine) {
-            // YU-RIS / CatSystem2 / 手动添加的 PC 共用 Windows exe 候选（过滤干扰项并按可信度排序）；
-            // CatSystem2 额外接受 .bin（Runtime 可能被改名/改扩展名）并优先 cs2.exe
-            EngineType.YURIS, EngineType.CATSYSTEM2, EngineType.PC -> {
-                val allowBin = game.engine == EngineType.CATSYSTEM2
-                val candidates = YurisLaunchFiles.candidatesOf(
-                    entries.map { YurisLaunchFiles.ExeCandidate(it.name, it.size) },
-                    launchFileDirName(path, game.title),
-                    allowBin = allowBin,
-                    preferCs2Runtime = game.engine == EngineType.CATSYSTEM2,
-                )
-                LaunchFileOptions(
-                    names = candidates.map { it.name },
-                    current = LaunchFileCandidates.windowsCurrentName(candidates, game.launchFile, allowBin),
-                )
-            }
+            // CatSystem2 / 手动添加的 PC 用 Windows exe 候选（过滤干扰项并按可信度排序）；
+            // CatSystem2 额外接受 .bin（Runtime 可能被改名/改扩展名）并优先 cs2.exe。
+            // YU-RIS 不在其列：外置宿主直接吃游戏目录，操作面板已不为它显示「启动文件」。
+            EngineType.CATSYSTEM2, EngineType.PC -> LaunchFileCandidates.windowsOptions(
+                entries,
+                launchFileDirName(path, game.title),
+                game.engine,
+                game.launchFile,
+            )
             else -> LaunchFileOptions(
                 names = LaunchFileCandidates.krkrNames(entries),
                 current = LaunchFileCandidates.krkrCurrentName(entries, game),
@@ -2827,18 +2841,18 @@ object EngineLauncher {
         context: Context,
         game: ScanGame,
         path: String?,
-    ): List<LaunchFileCandidates.Entry> {
+    ): List<LaunchFileEntry> {
         if (path != null) {
             val files = runCatching { File(path).listFiles() }.getOrNull()
             if (!files.isNullOrEmpty()) {
-                return files.filter { it.isFile }.map { LaunchFileCandidates.Entry(it.name, it.length()) }
+                return files.filter { it.isFile }.map { LaunchFileEntry(it.name, it.length()) }
             }
         }
         return readSafLaunchFileEntries(context, game.uri)
     }
 
     /** 经 SAF 查询游戏目录子项；查询失败返回空列表（弹窗按空态提示，不阻断其它功能）。 */
-    private fun readSafLaunchFileEntries(context: Context, uriText: String): List<LaunchFileCandidates.Entry> {
+    private fun readSafLaunchFileEntries(context: Context, uriText: String): List<LaunchFileEntry> {
         val uri = runCatching { Uri.parse(uriText) }.getOrNull() ?: return emptyList()
         if (!uri.scheme.equals("content", ignoreCase = true)) return emptyList()
         return runCatching {
@@ -2860,7 +2874,7 @@ object EngineLauncher {
                     while (cursor.moveToNext()) {
                         val name = cursor.getString(0) ?: continue
                         if (cursor.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                        add(LaunchFileCandidates.Entry(name, if (cursor.isNull(2)) 0L else cursor.getLong(2)))
+                        add(LaunchFileEntry(name, if (cursor.isNull(2)) 0L else cursor.getLong(2)))
                     }
                 }
             }
@@ -2958,7 +2972,7 @@ internal fun effectiveRpgMakerModEnabled(
 
 /**
  * 字体 extras 装配（纯函数，JVM 可断言接线）：值来自 ResolvedEngineSettings；scope extra
- * 仅在游戏作用域出现（缺省=引擎 fontWriteTarget 落全局文件，无回落）。FORCE_DEFAULT_FONT 保持 Boolean
+ * 仅在游戏作用域出现（缺省=引擎 scopeWriteTarget 落全局文件，无回落）。FORCE_DEFAULT_FONT 保持 Boolean
  * 类型（引擎侧按 getBooleanExtra 读取，字符串化会导致恒读默认 false）。全局参照 extras
  * 恒下发：GlobalPreference.xml 全仓仅 launcher 一个写入者，引擎在 game scope 写入后据其
  * 回收与参照不一致的全局陈旧带标记注入项（旧版泄漏自愈判据，见 LaunchContract.FONT_GLOBAL_*）。
@@ -2978,3 +2992,15 @@ internal fun krFontLaunchExtras(
     add(LaunchContract.FONT_GLOBAL_FORCE to globalForceFont)
     if (forceFontGameScope) add(LaunchContract.FONT_SCOPE_FORCE to LaunchContract.SCOPE_GAME)
 }
+
+/**
+ * Ren'Py 自动选版本、却没读到游戏的 script_version 时，所选模块只来自扫描记录，可能已过期。
+ * 此时模块缺失不一定是真缺失，启动流程应先申请存储权限，授权后再次启动会重新读取版本。
+ */
+internal fun renpyModuleChoiceUnverified(
+    engine: EngineType,
+    configuredRenpyVersion: String?,
+    scriptRenpyVersion: String?,
+): Boolean = engine == EngineType.RENPY &&
+    scriptRenpyVersion == null &&
+    ExternalEngineModuleRegistry.moduleForRenpyVersion(configuredRenpyVersion) == null

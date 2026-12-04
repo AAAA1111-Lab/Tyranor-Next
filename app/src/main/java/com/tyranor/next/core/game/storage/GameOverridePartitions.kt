@@ -45,6 +45,9 @@ internal object GameOverridePartitions {
     const val KEY_RPG_SAVE_INTEROP = "rpg_save_interop"
     const val KEY_RPG_MV_VERSION = "rpg_mv_engine_version"
     const val KEY_RPG_MZ_VERSION = "rpg_mz_engine_version"
+    // MZ（TynMZ-0.2）专有：Effekseer 闸门与音频流式解码（与 PerGameSettingsStore.F_RPG_* 字面量锚定）
+    const val KEY_RPG_EFFEKSEER_MODE = "rpg_effekseer_mode"
+    const val KEY_RPG_AUDIO_STREAMING = "rpg_audio_streaming"
     // 输入重映射（虚拟按键 + 手柄映射）单游戏覆盖键；与 engine 侧 InputConfigStore 字面量锚定
     const val KEY_INPUT_PAD_ENABLED = "input_pad_enabled"
     const val KEY_INPUT_GAMEPAD_ENABLED = "input_gamepad_enabled"
@@ -119,6 +122,17 @@ internal object GameOverridePartitions {
     const val KEY_RENPY_LESS_UPDATES = "renpy_less_updates"
     const val KEY_RENPY_DONT_USE_GL2 = "renpy_dont_use_gl2"
     const val KEY_RENPY_RECOMPILE = "renpy_recompile"
+    // Ren'Py 8.6 运行时覆盖键（与 PerGameSettingsStore.F_RENPY86_*、EngineSettingsStore.KEY_RENPY86_* 字面量锚定）
+    const val KEY_RENPY86_HW_VIDEO = "renpy86_hw_video"
+    const val KEY_RENPY86_AUTOSAVE = "renpy86_autosave"
+    const val KEY_RENPY86_PHONE_SMALL_VARIANT = "renpy86_phone_small_variant"
+    const val KEY_RENPY86_VSYNC = "renpy86_vsync"
+    const val KEY_RENPY86_LESS_MEMORY = "renpy86_less_memory"
+    const val KEY_RENPY86_LESS_UPDATES = "renpy86_less_updates"
+    const val KEY_RENPY86_RECOMPILE = "renpy86_recompile"
+    const val KEY_RENPY86_VIRTUAL_KEYS = "renpy86_virtual_keys"
+    const val KEY_RENPY86_GAMEPAD = "renpy86_gamepad"
+    const val KEY_RENPY86_UPDATE_CHECK = "renpy86_update_check"
     // Ruffle 外置模块配置覆盖键（与 PerGameSettingsStore.F_RUFFLE_*、EngineSettingsStore.KEY_RUFFLE_* 字面量锚定）
     const val KEY_RUFFLE_SCREEN_TIMEOUT = "ruffle_screen_timeout"
     const val KEY_RUFFLE_BACKEND = "ruffle_backend"
@@ -136,6 +150,7 @@ internal object GameOverridePartitions {
     const val KEY_IMPACTO_LOG_LEVEL = "impacto_log_level"
     const val KEY_IMPACTO_DEBUG_MODE = "impacto_debug_mode"
     const val KEY_SHIINARIO_SETTINGS = "shiinario_settings"
+    const val KEY_GODOT_SETTINGS = "godot_settings"
     // EasyRPG 外置宿主配置覆盖键（与 PerGameSettingsStore.F_EASYRPG_*、EngineSettingsStore.KEY_EASYRPG_* 字面量锚定）
     const val KEY_EASYRPG_ENCODING = "easyrpg_encoding"
     const val KEY_EASYRPG_SCALING = "easyrpg_scaling"
@@ -150,6 +165,25 @@ internal object GameOverridePartitions {
     const val KEY_EASYRPG_NO_RTP = "easyrpg_no_rtp"
     const val KEY_EASYRPG_PATCH_MODE = "easyrpg_patch_mode"
     const val KEY_EASYRPG_TEST_PLAY = "easyrpg_test_play"
+    // YU-RIS 无独立分区：覆盖随 tyrano 分区持久化，显式登记防止未来收紧分区时丢键
+    // （与 PerGameSettingsStore.F_YURIS_*、EngineSettingsStore.KEY_YURIS_* 字面量锚定）
+    const val KEY_YURIS_FPS = "yuris_fps"
+    const val KEY_YURIS_BACKEND = "yuris_backend"
+    const val KEY_YURIS_GPU_BACKEND = "yuris_gpu_backend"
+    const val KEY_YURIS_MOVIE_BACKEND = "yuris_movie_backend"
+    const val KEY_YURIS_SAVE_CODEC = "yuris_save_codec"
+    const val KEY_YURIS_PATCH = "yuris_patch"
+    const val KEY_YURIS_TRANSLATE = "yuris_translate"
+    const val KEY_YURIS_TRANSLATE_FILE = "yuris_translate_file"
+    const val KEY_YURIS_SHOW_FPS = "yuris_show_fps"
+    const val KEY_YURIS_SHOW_VERSION = "yuris_show_version"
+    const val KEY_YURIS_BILINEAR_SCALE = "yuris_bilinear_scale"
+    const val KEY_YURIS_FONT_FALLBACK = "yuris_font_fallback"
+    const val KEY_YURIS_PREFETCH = "yuris_prefetch"
+    const val KEY_YURIS_SNAPSHOT_DEFER = "yuris_snapshot_defer"
+    const val KEY_YURIS_DEBUG_LOG = "yuris_debug_log"
+    const val KEY_YURIS_MOUSE_MODE = "yuris_mouse_mode"
+    const val KEY_YURIS_AUDIO = "yuris_audio"
     const val ONS_OBJECT_KEY = "ons"
     const val KEY_RUNTIME_MODULE_SETTINGS = "runtime_module_settings"
 
@@ -159,6 +193,9 @@ internal object GameOverridePartitions {
     const val KEY_KR_GRAPHICS = "kr_graphics_v1"
     const val KEY_ART_GRAPHICS = "artemis_graphics_v1"
     const val KEY_SIGLUS_GRAPHICS = "siglus_graphics_v1"
+    const val KEY_ONS_GRAPHICS = "ons_graphics_v1"
+
+    val ONS_KEYS: Set<String> = setOf(ONS_OBJECT_KEY, KEY_ONS_GRAPHICS)
 
     val KR_KEYS: Set<String> = setOf(
         KEY_KR_GRAPHICS, KEY_KR_LEGACY_ANIME4K_MODE,
@@ -184,6 +221,7 @@ internal object GameOverridePartitions {
         KEY_WINLATOR_LC_ALL, KEY_WINLATOR_TZ, KEY_WINLATOR_BOX64_PRESET, KEY_WINLATOR_SAVE,
         KEY_RPG_MAKER_MOD_ENABLED, KEY_RPG_SAVE_INTEROP,
         KEY_RPG_LEGACY_RENDERER, KEY_RPG_MV_VERSION, KEY_RPG_MZ_VERSION,
+        KEY_RPG_EFFEKSEER_MODE, KEY_RPG_AUDIO_STREAMING,
         KEY_INPUT_PAD_ENABLED, KEY_INPUT_GAMEPAD_ENABLED, KEY_INPUT_PROFILE_ID,
         KEY_INPUT_LEGACY_MIGRATED,
         KEY_RPG_USE_RUBY18, KEY_RPG_DEBUG, KEY_RPG_SMOOTH_SCALING, KEY_RPG_VSYNC,
@@ -207,11 +245,17 @@ internal object GameOverridePartitions {
         KEY_IMPACTO_SUBTITLES,
         KEY_IMPACTO_CLOSE_BACKLOG_AT_END, KEY_IMPACTO_DELUSION_MOUSE, KEY_IMPACTO_LOG_LEVEL,
         KEY_IMPACTO_DEBUG_MODE,
-        KEY_SHIINARIO_SETTINGS,
+        KEY_SHIINARIO_SETTINGS, KEY_GODOT_SETTINGS,
         KEY_EASYRPG_ENCODING, KEY_EASYRPG_SCALING, KEY_EASYRPG_GAME_RESOLUTION,
         KEY_EASYRPG_STRETCH, KEY_EASYRPG_VSYNC, KEY_EASYRPG_FPS_LIMIT, KEY_EASYRPG_SHOW_FPS,
         KEY_EASYRPG_DISABLE_AUDIO, KEY_EASYRPG_MUSIC_VOLUME, KEY_EASYRPG_SOUND_VOLUME,
         KEY_EASYRPG_NO_RTP, KEY_EASYRPG_PATCH_MODE, KEY_EASYRPG_TEST_PLAY,
+        KEY_YURIS_FPS, KEY_YURIS_BACKEND, KEY_YURIS_GPU_BACKEND, KEY_YURIS_MOVIE_BACKEND,
+        KEY_YURIS_SAVE_CODEC, KEY_YURIS_PATCH, KEY_YURIS_TRANSLATE,
+        KEY_YURIS_TRANSLATE_FILE,
+        KEY_YURIS_SHOW_FPS, KEY_YURIS_SHOW_VERSION,
+        KEY_YURIS_BILINEAR_SCALE, KEY_YURIS_FONT_FALLBACK, KEY_YURIS_PREFETCH,
+        KEY_YURIS_SNAPSHOT_DEFER, KEY_YURIS_DEBUG_LOG, KEY_YURIS_MOUSE_MODE, KEY_YURIS_AUDIO,
     )
     // Ren'Py 分区：版本选择 + 外置模块配置，显式建模防止未来收紧分区时丢键
     val RENPY_KEYS: Set<String> = setOf(
@@ -219,6 +263,9 @@ internal object GameOverridePartitions {
         KEY_RENPY_CHEATS, KEY_RENPY_HW_VIDEO, KEY_RENPY_AUTOSAVE,
         KEY_RENPY_PHONE_SMALL_VARIANT, KEY_RENPY_VSYNC, KEY_RENPY_LESS_MEMORY,
         KEY_RENPY_LESS_UPDATES, KEY_RENPY_DONT_USE_GL2, KEY_RENPY_RECOMPILE,
+        KEY_RENPY86_HW_VIDEO, KEY_RENPY86_AUTOSAVE, KEY_RENPY86_PHONE_SMALL_VARIANT, KEY_RENPY86_VSYNC,
+        KEY_RENPY86_LESS_MEMORY, KEY_RENPY86_LESS_UPDATES, KEY_RENPY86_RECOMPILE,
+        KEY_RENPY86_VIRTUAL_KEYS, KEY_RENPY86_GAMEPAD, KEY_RENPY86_UPDATE_CHECK,
     )
     val TOUCHPAD_KEYS: Set<String> = setOf(TOUCH_PAD_CONFIG_KEY, TOUCH_PAD_PRESETS_KEY)
 
@@ -233,7 +280,7 @@ internal object GameOverridePartitions {
         for (key in blob.keys()) {
             val value = blob.opt(key) ?: continue
             when {
-                key == ONS_OBJECT_KEY -> ons.put(key, value)
+                key in ONS_KEYS -> ons.put(key, value)
                 key in TOUCHPAD_KEYS -> touchpad.put(key, value)
                 key in KR_KEYS -> kr.put(key, value)
                 key in ARTEMIS_KEYS -> artemis.put(key, value)

@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
@@ -16,16 +17,22 @@
         <package android:name="cyou.joiplay.runtime.rpgmaker" />
         <package android:name="cyou.joiplay.runtime.renpy.v8d4d1" />
         <package android:name="cyou.joiplay.runtime.renpy.v7d7d1" />
+        <!-- Ren'Py 8.6 运行时（t-satoru-Studio/renpy-android-runtime），内置注册表硬编码 -->
+        <package android:name="com.tyranor.runtime.renpy86" />
         <package android:name="cyou.joiplay.runtime.ruffle" />
+        <package android:name="cyou.joiplay.runtime.godot3" />
+        <package android:name="cyou.joiplay.runtime.godot4" />
         <!-- Impacto 外置宿主 APK（安装探测 + 显式组件启动；Android 11+ 不声明则看不到该包） -->
         <package android:name="com.tyranor.next.impacto" />
         <!-- EasyRPG 外置宿主 APK（安装探测 + 显式组件启动；Android 11+ 不声明则看不到该包） -->
         <package android:name="com.tyranor.next.easyrpg" />
         <package android:name="com.tyranor.next.shiinario" />
+        <!-- YU-RIS 外置宿主 APK（安装探测 + 显式组件启动；Android 11+ 不声明则看不到该包） -->
+        <package android:name="com.tyranor.next.yuris" />
         <!-- 外置主机模拟器跳转目标（安装探测 + 显式组件启动） -->
         <package android:name="org.ppsspp.ppsspp" />
         <package android:name="dev.eden.eden_emulator" />
-        <!-- YU-RIS 经外置 Winlator（winlator-cn 外置启动协议；应用 id 为 com.winlator） -->
+        <!-- Winlator（winlator-cn 外置启动协议；应用 id 为 com.winlator）承载 CatSystem2 / 手动添加的 PC -->
         <package android:name="com.winlator" />
         <!-- 「添加安卓游戏」枚举可启动应用（Android 11+ 包可见性：只放开有 LAUNCHER 入口的应用，
              不使用过宽的 QUERY_ALL_PACKAGES；getLaunchIntentForPackage 对这些包同样可见） -->
@@ -102,6 +109,10 @@
             android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden" />
         <activity
             android:name=".ui.settings.EngineSettingsActivity"
+            android:exported="false"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden" />
+        <activity
+            android:name=".ui.game.NotesShareActivity"
             android:exported="false"
             android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden" />
         <activity

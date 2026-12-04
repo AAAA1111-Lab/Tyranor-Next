@@ -41,6 +41,7 @@ import com.core.engine.EngineUiText;
 import com.core.engine.LaunchContract;
 import com.core.engine.R;
 import com.core.input.CanonicalKeys;
+import com.core.input.VirtualMouseLayer;
 import com.core.input.InputRemapController;
 import java.io.File;
 import java.io.IOException;
@@ -58,18 +59,20 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
     }
 
     private static final AtomicLong TOKENS = new AtomicLong(1);
+    private static final long LEFT_PRESS_DELAY_MS = 90L;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private EthornellSession session;
     private EthornellInputSink input;
     private InputRemapController remap;
     private SurfaceView surface;
     private FrameLayout root;
+    private VirtualMouseLayer virtualMouse;
     private EngineStartupOverlay loading;
     private EngineSurfaceReadyProbe startupProbe;
     private Payload payload;
     private long generation, attachedGeneration;
+    private int surfaceWidth, surfaceHeight;
     private boolean resumed, destroyed, frameScheduled, processVerified;
-    private int primaryPointer = -1;
     private final Set<Integer> mouseButtons = new HashSet<>();
     private AudioManager audio;
     private AudioFocusRequest focusRequest;
@@ -77,7 +80,24 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
     private EthornellHostDialog inputDialog;
     private final ArrayDeque<EthornellSession.Event> requests = new ArrayDeque<>();
     private final Set<Long> uiPending = new HashSet<>();
-    private Runnable pendingFocusAction;
+    private final EthornellMenuAction menuAction = new EthornellMenuAction();
+    private final Runnable sendLeftPress = () -> EthornellActivity.this.touchState.fireLeft();
+    private final EthornellTouchState touchState = new EthornellTouchState(new EthornellTouchState.Listener() {
+        @Override public void move(float x, float y) { if (input != null) input.position(x, y); }
+        @Override public void left(boolean down) { if (input != null) input.send(CanonicalKeys.MOUSE_LEFT, down); }
+        @Override public void leftTimer(boolean armed) {
+            ui.removeCallbacks(sendLeftPress);
+            if (armed) ui.postDelayed(sendLeftPress, LEFT_PRESS_DELAY_MS);
+        }
+        @Override public void right(float x, float y) {
+            if (input == null) return;
+            input.position(x, y);
+            input.send(CanonicalKeys.MOUSE_RIGHT, true);
+            input.send(CanonicalKeys.MOUSE_RIGHT, false);
+        }
+        @Override public void wheel(boolean up) { if (input != null) input.wheel(up ? 1 : -1); }
+        @Override public void cancel() { releaseInput(); }
+    });
     private final EthornellProcessExit processExit = new EthornellProcessExit();
     private String dispatchToken, dispatchIdentity, dispatchStart;
     private int dispatchPid;
@@ -148,6 +168,14 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
         surface = new SurfaceView(this); surface.setKeepScreenOn(true);
         surface.setFocusableInTouchMode(true);
         root.addView(surface, new FrameLayout.LayoutParams(-1, -1));
+        // 虚拟鼠标层（issue #147）：默认隐藏，菜单开启后覆盖在 surface 上；
+        // 真实鼠标事件由容器继续派发给 surface，不受影响。
+        EthornellVirtualMouseSink mouseSink = new EthornellVirtualMouseSink(
+                () -> input, getResources().getDisplayMetrics().density);
+        // 默认手柄位置取屏幕中上：避开虚拟按键 FAB（0.055/0.48）与左侧摇杆区。
+        virtualMouse = new VirtualMouseLayer(this, mouseSink, "ethornell_virtual_mouse", 0.5f, 0.48f);
+        virtualMouse.setVisibility(View.GONE);
+        root.addView(virtualMouse, new FrameLayout.LayoutParams(-1, -1));
         loading = new EngineStartupOverlay(this);
         loading.attachTo(root);
         setContentView(root);
@@ -207,7 +235,12 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
         focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(attributes)
                 .setWillPauseWhenDucked(true)
                 .setOnAudioFocusChangeListener(change -> {
-                    if (session != null && !destroyed) session.pause(EthornellSession.PAUSE_AUDIO, change != AudioManager.AUDIOFOCUS_GAIN);
+                    if (session == null || destroyed) return;
+                    session.pause(EthornellSession.PAUSE_AUDIO, change != AudioManager.AUDIOFOCUS_GAIN);
+                    // 音频恢复后补发光标位置：焦点可能早于音频恢复，之前的 syncCursor 会被 PAUSE_AUDIO 丢弃。
+                    if (change == AudioManager.AUDIOFOCUS_GAIN && virtualMouse != null && virtualMouse.isActive()) {
+                        virtualMouse.syncCursor();
+                    }
                 }, ui).build();
         ContextCompat.registerReceiver(this, noisyReceiver, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
                 ContextCompat.RECEIVER_NOT_EXPORTED);
@@ -284,8 +317,13 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
         if (remap != null) remap.onResume();
         session.pause(EthornellSession.PAUSE_ACTIVITY, false);
         requestAudio();
+        // 焦点恢复可能早于 onResume（或音频焦点被拒导致 PAUSE_AUDIO 延迟清除）：
+        // 暂停位全部解除后再补发一次光标位置，避免 native hover 停在旧位置。
+        if (virtualMouse != null && virtualMouse.isActive()) virtualMouse.syncCursor();
         updateStartupProbe();
         scheduleFrame(); immersive();
+        // Covers focus arriving before resume; the action itself clears PAUSE_FOCUS in FIFO order.
+        menuAction.onResume(hasWindowFocus(), menuSurfaceReady());
     }
     private void requestAudio() {
         boolean granted = false;
@@ -297,6 +335,7 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
         resumed = false; stopFrames();
         if (startupProbe != null) startupProbe.stop();
         if (remap != null) remap.onPause();
+        if (virtualMouse != null) virtualMouse.reset();
         releaseInput();
         if (session != null) {
             session.pause(EthornellSession.PAUSE_ACTIVITY, true);
@@ -309,15 +348,20 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
         super.onWindowFocusChanged(focus);
         if (!focus) {
             if (remap != null) remap.onPause();
+            // 焦点丢失（宿主对话框/系统弹窗）会中断进行中的触摸；清理手势，
+            // 避免残留 pid1 让恢复后的第一次触摸被整体放行。
+            if (virtualMouse != null) virtualMouse.reset();
             releaseInput();
         }
         if (session != null) session.pause(EthornellSession.PAUSE_FOCUS, !focus);
         updateStartupProbe();
         if (focus) {
             immersive();
-            if (pendingFocusAction != null && resumed && !destroyed) {
-                Runnable action = pendingFocusAction; pendingFocusAction = null; action.run();
-            }
+            // 开启虚拟鼠标时若窗口尚未恢复焦点，setActive 发出的位置会被 PAUSE_FOCUS 丢弃；
+            // 焦点恢复后补发一次，避免原生光标停留在旧位置。
+            if (virtualMouse != null && virtualMouse.isActive()) virtualMouse.syncCursor();
+            // Covers resume arriving before focus. request() uses this same single pending slot.
+            menuAction.onWindowFocusChanged(true, resumed && !destroyed, menuSurfaceReady());
         }
     }
     @Override protected void onDestroy() {
@@ -336,20 +380,27 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
         if (session == null || destroyed) return;
         if (attachedGeneration != 0) session.detachAndWait(attachedGeneration);
         attachedGeneration = 0;
+        surfaceWidth = 0; surfaceHeight = 0;
         if (width > 0 && height > 0) {
             attachedGeneration = ++generation;
+            surfaceWidth = width; surfaceHeight = height;
             session.attach(holder.getSurface(), width, height, attachedGeneration);
             // Touch-free right-click/backlog controls must also work before the first pointer event.
             input.position(width / 2f, height / 2f);
+            // surface 重建会把原生光标移到中心；虚拟光标仍保留原位置，重新同步一次。
+            if (virtualMouse != null) virtualMouse.syncCursor();
             scheduleFrame();
             updateStartupProbe();
         }
+        // A menu action may have been requested while this Surface was detached or invalid.
+        menuAction.onSurfaceChanged(menuSurfaceReady(), resumed && !destroyed, hasWindowFocus());
     }
     @Override public void surfaceDestroyed(@NonNull SurfaceHolder holder) {
         stopFrames(); releaseInput();
         if (startupProbe != null) startupProbe.stop();
         if (session != null && attachedGeneration != 0) session.detachAndWait(attachedGeneration);
         attachedGeneration = 0;
+        surfaceWidth = 0; surfaceHeight = 0;
     }
     private void updateStartupProbe() {
         if (startupProbe == null) return;
@@ -370,22 +421,58 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
     private void stopFrames() { Choreographer.getInstance().removeFrameCallback(this); frameScheduled = false; }
     private boolean touch(MotionEvent event) {
         if (input == null) return false;
+        // Physical mouse buttons and AXIS_VSCROLL retain their own route and button-state tracking.
         if (event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) return pointerMotion(event);
         int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_CANCEL) { releaseInput(); return true; }
-        if (action == MotionEvent.ACTION_DOWN && primaryPointer == -1) {
-            primaryPointer = event.getPointerId(0); input.position(event.getX(), event.getY()); input.send(CanonicalKeys.MOUSE_LEFT, true);
-        } else {
-            int index = event.findPointerIndex(primaryPointer);
-            if (index < 0) return true;
-            input.position(event.getX(index), event.getY(index));
-            if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
-                    && event.getPointerId(event.getActionIndex()) == primaryPointer) {
-                input.send(CanonicalKeys.MOUSE_LEFT, false); primaryPointer = -1;
-            } else if (event.getX(index) < 0 || event.getY(index) < 0 || event.getX(index) >= surface.getWidth()
-                    || event.getY(index) >= surface.getHeight()) { input.send(CanonicalKeys.MOUSE_LEFT, false); primaryPointer = -1; }
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+                touchState.down(event.getPointerId(0), event.getX(), event.getY(), insideSurface(event.getX(), event.getY()));
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                touchState.pointerDown(event.getPointerCount(), averageY(event, -1));
+                break;
+            case MotionEvent.ACTION_MOVE: {
+                int index = event.findPointerIndex(touchState.primaryPointer());
+                boolean present = index >= 0;
+                float x = present ? event.getX(index) : Float.NaN;
+                float y = present ? event.getY(index) : Float.NaN;
+                touchState.move(averageY(event, -1), present, x, y, present && insideSurface(x, y));
+                break;
+            }
+            case MotionEvent.ACTION_POINTER_UP: {
+                // The event still contains the lifting pointer; exclude it from the new anchor.
+                int upIndex = event.getActionIndex();
+                touchState.pointerUp(event.getPointerCount() - 1, averageY(event, upIndex),
+                        event.getPointerId(upIndex) == touchState.primaryPointer());
+                break;
+            }
+            case MotionEvent.ACTION_UP:
+                touchState.up(event.getX(), event.getY(), insideSurface(event.getX(), event.getY()));
+                break;
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_OUTSIDE:
+                touchState.cancel();
+                break;
+            default:
+                break;
         }
         return true;
+    }
+    private boolean insideSurface(float x, float y) {
+        return surface != null && EthornellTouchState.inside(x, y, surface.getWidth(), surface.getHeight());
+    }
+    private static float averageY(MotionEvent event, int excludeIndex) {
+        float sum = 0f;
+        int included = 0;
+        for (int i = 0; i < event.getPointerCount(); i++) {
+            if (i == excludeIndex) continue;
+            float y = event.getY(i);
+            if (!Float.isFinite(y)) return Float.NaN;
+            sum += y;
+            included++;
+        }
+        float average = included == 0 ? Float.NaN : sum / included;
+        return Float.isFinite(average) ? average : Float.NaN;
     }
     private boolean pointerMotion(MotionEvent event) {
         if (input == null || !event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)) return false;
@@ -415,7 +502,7 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
         return super.dispatchGenericMotionEvent(event);
     }
     private void releaseInput() {
-        primaryPointer = -1; mouseButtons.clear();
+        touchState.reset(); mouseButtons.clear();
         if (input != null) input.releaseAll();
     }
     private boolean alive(long token) { return !destroyed && !isFinishing() && session != null && session.token() == token; }
@@ -458,6 +545,8 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
             }
         }
         session.pause(EthornellSession.PAUSE_DIALOG, true); releaseInput();
+        // 输入请求对话框同样会中断触摸，清理虚拟鼠标手势。
+        if (virtualMouse != null) virtualMouse.reset();
         EthornellHostDialog shown = request == null
                 ? EthornellHostDialog.unavailable(this) : EthornellHostDialog.forRequest(this, request);
         if (request == null) android.util.Log.w("EthornellDialog", "kind5 " + reason);
@@ -491,15 +580,42 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
     }
     private void showMenu() {
         if (session == null || destroyed || dialog != null || inputDialog != null || !uiPending.isEmpty()) return;
+        boolean virtualMouseOn = virtualMouse != null && virtualMouse.isActive();
         showDialog(text(R.string.engine_prompt), "", new String[]{text(R.string.engine_ethornell_game_menu),
-                        text(R.string.engine_ethornell_backlog), text(R.string.engine_exit_game), text(R.string.engine_cancel)},
+                        text(R.string.engine_ethornell_backlog),
+                        text(virtualMouseOn ? R.string.engine_ethornell_virtual_mouse_off
+                                : R.string.engine_ethornell_virtual_mouse_on),
+                        text(R.string.engine_exit_game), text(R.string.engine_cancel)},
                 new Runnable[]{() -> pulse(CanonicalKeys.MOUSE_RIGHT), () -> pulse(CanonicalKeys.SCROLL_UP),
-                        this::showExitConfirmation, () -> {}}, () -> {});
+                        this::toggleVirtualMouse, this::showExitConfirmation, () -> {}}, () -> {});
+    }
+    /** 菜单项：开启/关闭虚拟鼠标层（会话内开关，默认关闭）。 */
+    private void toggleVirtualMouse() {
+        if (virtualMouse == null || input == null) return;
+        boolean on = !virtualMouse.isActive();
+        virtualMouse.setVisibility(on ? View.VISIBLE : View.GONE);
+        virtualMouse.setActive(on);
     }
     private void pulse(int key) {
-        // Dialog window focus may return after dismiss. Never discard the menu click as paused input.
-        Runnable action = () -> { input.send(key, true); input.send(key, false); };
-        if (hasWindowFocus()) action.run(); else pendingFocusAction = action;
+        // A dialog may dismiss before either focus or resume. Keep only this explicit menu action,
+        // never ordinary paused gameplay input, and execute it once after both are ready.
+        menuAction.request(() -> {
+            if (destroyed || input == null || session == null) return;
+            float[] center = EthornellMenuAction.surfaceCenter(validSurface(), surfaceWidth, surfaceHeight);
+            if (center == null) return; // No attached Surface: do not inject a cached/black-border position.
+            // FIFO: clear only FOCUS before DOWN/WHEEL; ACTIVITY/AUDIO/DIALOG remain independent.
+            session.pause(EthornellSession.PAUSE_FOCUS, false);
+            input.position(center[0], center[1]);
+            input.send(key, true); input.send(key, false);
+        }, resumed && !destroyed, hasWindowFocus(), menuSurfaceReady());
+    }
+    private boolean menuSurfaceReady() {
+        return validSurface() && surfaceWidth > 0 && surfaceHeight > 0;
+    }
+    private boolean validSurface() {
+        if (surface == null || attachedGeneration == 0) return false;
+        android.view.Surface current = surface.getHolder().getSurface();
+        return current != null && current.isValid();
     }
     private void showExitConfirmation() {
         // A request is not permission to finish: mode 0 must let the game process WM_CLOSE.
@@ -511,6 +627,8 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
     private void showDialog(String title, String message, String[] labels, Runnable[] actions, Runnable cancel) {
         session.pause(EthornellSession.PAUSE_DIALOG, true);
         releaseInput();
+        // 对话框会抢焦点中断触摸；清理虚拟鼠标进行中的手势，避免残留 pid1。
+        if (virtualMouse != null) virtualMouse.reset();
         Dialog shown = KrDialogStyle.createDialog(this, title, message, null, labels,
                 true, true, (selected, which) -> resolveDialog(selected, actions[which]));
         dialog = shown;
@@ -528,7 +646,7 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
     }
 
     private void dismissDialogs() {
-        pendingFocusAction = null;
+        menuAction.dismiss();
         uiPending.clear(); requests.clear();
         if (inputDialog != null) { EthornellHostDialog old = inputDialog; inputDialog = null; old.dismiss(); }
         if (dialog != null) { Dialog old = dialog; dialog = null; old.setOnCancelListener(null); old.setOnDismissListener(null); old.dismiss(); }

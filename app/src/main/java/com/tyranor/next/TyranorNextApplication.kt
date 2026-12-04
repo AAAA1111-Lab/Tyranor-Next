@@ -1,7 +1,9 @@
 package com.tyranor.next
 
 import android.app.Application
+import android.content.res.Configuration as AndroidConfiguration
 import android.os.Build
+import android.os.Looper
 import android.util.Log
 import android.webkit.WebView
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -9,6 +11,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Configuration
 import bridge.PrimaryStorageRoot
+import com.tyranor.next.core.engine.runtime.RuntimeModuleSettingPathResolver
 import com.tyranor.next.core.game.launch.LaunchOrientationMonitor
 import com.tyranor.next.core.game.save.GameSaveManager
 import com.tyranor.next.core.game.storage.GameLibraryRepository
@@ -16,15 +19,18 @@ import com.tyranor.next.core.process.AppProcess
 import com.tyranor.next.core.game.save.sync.SaveSyncRuntime
 import com.tyranor.next.core.game.playtime.GamePlaytimeRepository
 import com.tyranor.next.core.game.playtime.GamePlaytimeRuntime
+import com.tyranor.next.core.game.playtime.RuntimeModulePlaytimeRefresh
 import com.tyranor.next.core.privacy.AppLockController
-import com.tyranor.next.core.settings.EngineSettingsStore
 import com.tyranor.next.core.settings.AppIconSwitcher
 import com.tyranor.next.core.settings.AppSettingsStore
+import com.tyranor.next.core.game.shortcut.orphanBackgroundCropsAtStartup
+import com.tyranor.next.core.game.shortcut.releaseBackgroundImage
 import com.tyranor.next.theme.BackgroundImageCache
 import com.tyranor.next.core.settings.PrefsRenameMigration
 import com.tyranor.next.core.updater.BackgroundUpdateWorker
 import com.tyranor.next.core.updater.GitHubUpdateChecker
 import com.tyranor.next.core.updater.UpdateNotificationManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +40,7 @@ import kotlinx.coroutines.launch
 class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configuration.Provider {
     private var libraryInitialized = false
     private var mainOrUnknownProcess = false
+    private var updateChannelPrewarmScheduled = false
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override val workManagerConfiguration: Configuration
@@ -57,6 +64,20 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
             runCatching { WebView.setDataDirectorySuffix("home") }
         }
         initializeStartup()
+        if (mainOrUnknownProcess) scheduleUpdateChannelPrewarm()
+    }
+
+    /** 主队列空闲后预建通知渠道；后台更新发送前也会幂等确保渠道已创建。 */
+    private fun scheduleUpdateChannelPrewarm() {
+        if (updateChannelPrewarmScheduled) return
+        updateChannelPrewarmScheduled = true
+        Looper.myQueue().addIdleHandler {
+            background.launch {
+                runCatching { UpdateNotificationManager.createChannel(this@TyranorNextApplication) }
+                    .onFailure { Log.w("TyranorNextApplication", "Could not create update channel", it) }
+            }
+            false // 只派发一次
+        }
     }
 
     /** 主线程调用；引导标记落盘失败不阻断应用启动，快照仍用于本次启动判定。 */
@@ -64,6 +85,15 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
         val mainProcess = AppProcess.isMain(this, unknownIsMainProcess = true)
         mainOrUnknownProcess = mainProcess
         if (mainProcess) {
+            background.launch {
+                try {
+                    RuntimeModuleSettingPathResolver.cleanupOwnedPersistedGrants(this@TyranorNextApplication)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (exception: Exception) {
+                    Log.w("RuntimeModuleSettingPathResolver", "Could not recover persisted document grants", exception)
+                }
+            }
             // 与其余主进程能力同口径安装方向监听（引擎子进程 processName 已知会返回 false；
             // API 26/27 进程列表不可得时仍按主进程安装，避免反向横屏能力静默失效）。
             LaunchOrientationMonitor.install(this)
@@ -79,9 +109,6 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
         // 共享 prefs 文件更名（yukihub_prefs → tyranor_prefs）：所有进程（含引擎子进程）
         // 启动最早时机一次性迁移，必须先于任何 EngineSettingsStore/引擎偏好读取。
         PrefsRenameMigration.migrate(this)
-        // 被删的旧 Winlator 设置实现遗留键清理（一次性，标记位保证只跑一次）。
-        EngineSettingsStore.cleanupLegacyWinlatorKeys(this)
-        UpdateNotificationManager.createChannel(this)
         GitHubUpdateChecker.restoreState(this)
         // 游戏库 Room 迁移检查、首页缓存预热与隐私/应用锁按 mainProcess（unknownIsMainProcess = true）
         // 在启动阶段安装：已确认的引擎子进程返回 false 不安装；API 26/27 无法枚举 PID 时仍按主进程恢复锁。
@@ -94,16 +121,17 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
             AppSettingsStore.initBackgroundImage(this)
             // 启动即预热背景图：解码完成后所有页面同步可用（冷启动首帧可能早于解码完成，
             // 此时背景为空、解码完成后自动出现；只有锁门会等待就绪以对齐首帧）
-            val backgroundUri = AppSettingsStore.getBackgroundImageUri(this)
-            if (backgroundUri.isNotBlank()) {
+            val backgrounds = AppSettingsStore.backgroundImageState.value
+            val orphanCrops = orphanBackgroundCropsAtStartup(this, backgrounds.uris)
+            if (orphanCrops.isNotEmpty()) {
+                background.launch { orphanCrops.forEach { releaseBackgroundImage(applicationContext, it) } }
+            }
+            if (!backgrounds.isEmpty) {
+                val landscape = resources.configuration.orientation == AndroidConfiguration.ORIENTATION_LANDSCAPE
+                val preferred = backgrounds.preferredUri(landscape)
                 background.launch {
-                    try {
-                        BackgroundImageCache.ensureLoaded(applicationContext, backgroundUri)
-                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                        // 取消不是解码失败，必须原样向上传播（取消语义）
-                        throw cancelled
-                    } catch (_: Exception) {
-                        // 解码失败按未就绪处理：进入页面时 ensureLoaded 会再次尝试
+                    (listOf(preferred) + backgrounds.uris).distinct().forEach { uri ->
+                        BackgroundImageCache.ensureLoaded(applicationContext, uri, retryUnavailable = false)
                     }
                 }
             }
@@ -139,8 +167,9 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
         // 应用锁：回前台按解锁延迟档位判定是否上锁（未安装的子进程为空操作）
         AppLockController.onLauncherEntering()
         SaveSyncRuntime.onForeground(this)
-        if (AppProcess.isMain(this)) background.launch {
-            GamePlaytimeRepository.refresh(this@TyranorNextApplication)
+        if (AppProcess.isMain(this)) {
+            background.launch { GamePlaytimeRepository.refresh(this@TyranorNextApplication) }
+            background.launch { RuntimeModulePlaytimeRefresh.refreshRecent(this@TyranorNextApplication) }
         }
     }
 
