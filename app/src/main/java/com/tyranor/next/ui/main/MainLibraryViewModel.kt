@@ -116,14 +116,11 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
                         throw cancelled
                     } catch (throwable: Throwable) {
                         Log.e(TAG, "Publish storage snapshot failed", throwable)
-                        // 在 update 内判归属（与迟到发布分支对称）：若期间有新扫描受理，CAS
-                        // 会因 scanning 更新而重跑，从而读到新的 ownership，不会误清它的状态。
+                        // 归属检查与清理放在同一临界区：避免两步之间受理新扫描后被误清。
                         if (command.finishesScan) {
-                            _uiState.update { state ->
+                            synchronized(scanGate) {
                                 if (activeScanRevision.get() == command.revision) {
-                                    state.copy(scanning = false)
-                                } else {
-                                    state
+                                    _uiState.update { it.copy(scanning = false) }
                                 }
                             }
                         }
