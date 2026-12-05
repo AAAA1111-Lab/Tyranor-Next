@@ -13,7 +13,8 @@
 // 本层把这两道门补成 Steam 桌面形态：
 //   - `require('greenworks')` 及 JoiPlay 同款路径别名返回宿主内置替代模块；
 //   - 游戏脚本求值期 `Utils.isNwjs()` 回答 true；
-//   - `StorageManager.isLocalMode()` 恒为 false（存档仍走宿主 Web 存档，不落盘）。
+//   - `StorageManager.isLocalMode()` 恒为 false（存档仍走宿主 Web 存档，不落盘）；
+//     钉不住时整段模拟 fail-closed 取消，不留下「isLocalMode 可能为 true」的求值期。
 //
 // 为什么 isNwjs 只在「求值期」为 true：**不是**为了存档——存档模式由下一段的
 // `isLocalMode` 访问器单独钉死（否则 `__rpg_v12.js` 的存档身份判定会切到本地文件模式）。
@@ -32,8 +33,19 @@
 // 之后才定义，且 MV/MZ 里都是 `function Utils(){}` 形态（不能用 window 属性拦截），
 // 所以先直接就地尝试一次，再以 8ms 轮询等待它们出现，把握手方法换成访问器。
 // 8ms 远小于垫片 100ms 的 pin，插件求值（几十毫秒之后）稳定看得到 true。
-// require 拦截装不上时**不启用**门控（否则只是把无关插件推进桌面分支）；
-// 60s 未收到 `load` 或触发 `pagehide` 时主动收口，桌面信号不常驻。
+//
+// 门控的前提与收口（任何一条不满足都不广播桌面环境）：
+//   - `require` 拦截必须装上；
+//   - `window.TyranorFs` 必须存在——v2 垫片据此把 `fs` 接到真实现，缺失时只是空桩；
+//   - `StorageManager.isLocalMode` 必须能被钉成 false（不可重定义且不可写时 **fail-closed**：
+//     取消本次模拟并 warn，绝不让 `isLocalMode()` 在求值期返回 true 去切本地存档）；
+//   - 60s 未收到 `load` 或触发 `pagehide` 时主动收口，桌面信号不常驻。
+//
+// 已知边界（设计上不回收）：
+//   - 插件在求值期把 `Utils.isNwjs` **函数或返回值**存到自己的变量里，恢复点无法回收
+//     已交出的那个 `true`；本层只能保证「此后再读 `Utils.isNwjs()`」回到 false。
+//   - 云存档文件接口一律返回失败（没有 Steam 云；伪造「写成功」会让插件跳过自己的
+//     存档回退，重开即丢数据）。
 //
 // 本层不做的事：不注册 `steamworks.js`（Archeia/ceifa 那套 API 与 greenworks 不同
 // 形，伪造只会把「模块缺失」换成更难查的 TypeError）；不接管 `nw.gui`、渲染器或
@@ -119,20 +131,17 @@
         return args.length ? args[args.length - 1] : null;
     }
 
-    // 云存档：内存镜像。首次读取返回 null（等价于「Steam 云端没有该文件」），
-    // 让游戏按「云端无存档」回落到自己的本地/Web 存档，而不是读到一个空串。
-    var cloudFiles = {};
-    function cloudWrite(name, buffer) {
-        var key = String(name);
-        cloudFiles[key] = typeof buffer === "string" ? buffer : String(buffer);
-        callCallback(lastCallbackArg(arguments), true);
-        return true;
+    // 云存档：本层没有实现 Steam 云。**文件接口一律如实返回失败**，而不是先回
+    // 「写成功」再只存在文档内存里——插件可能把这次 ack 当成「已经存好了」而跳过
+    // 自己的存档回退，重开游戏就丢了。失败让插件走它原本的存档路径。
+    function cloudWrite(name, length) {
+        logOnce("cloud fileWrite(" + String(name) + ") -> false");
+        callCallback(lastCallbackArg(arguments), false);
+        return false;
     }
     function cloudRead(name) {
-        var key = String(name);
-        var value = Object.prototype.hasOwnProperty.call(cloudFiles, key) ? cloudFiles[key] : null;
-        callCallback(lastCallbackArg(arguments), value);
-        return value;
+        callCallback(lastCallbackArg(arguments), null);
+        return null;
     }
 
     var api = {
@@ -189,7 +198,7 @@
         activateOverlayToStore: function () {},
         activateGameOverlayToWebPage: function () {},
         // 云存档：默认回答「未启用」——本层没有实现 Steam 云，谎称启用会把游戏引到
-        // 「云端无存档」的清理/覆盖分支；下面几个文件接口只是让直接调用的插件不抛错。
+        // 「云端无存档」的清理/覆盖分支；文件接口则一律返回失败（见上面的说明）。
         isCloudEnabled: falseFn,
         isCloudEnabledForUser: falseFn,
         setCloudEnabledForApp: function () {},
@@ -197,8 +206,8 @@
         fileWriteAsync: cloudWrite,
         fileRead: cloudRead,
         fileReadAsync: cloudRead,
-        fileExists: function (name) { return Object.prototype.hasOwnProperty.call(cloudFiles, String(name)); },
-        fileDelete: function (name) { delete cloudFiles[String(name)]; return true; },
+        fileExists: falseFn,
+        fileDelete: falseFn,
         getCloudQuota: function (success) { callCallback(success, { totalBytes: 0, availableBytes: 0 }); },
         // 创意工坊：统一按「无可订阅内容」返回，避免列表页抛错
         ugcGetItemCount: function () { return 0; },
@@ -325,14 +334,45 @@
         return true;
     }
 
+    // 真文件系统是否就绪：`__nwjs_polyfill_v2.js` 只有在 `window.TyranorFs` 桥存在时
+    // 才把 `fs` 接到真实现，否则保留空桩（写入「成功」但不落盘）。宿主在 loadUrl 之前
+    // 注册该桥，所以本层求值时就能看到它。
+    function hasRealFs() {
+        try {
+            var bridge = window.TyranorFs;
+            return !!bridge && (typeof bridge === "object" || typeof bridge === "function");
+        } catch (e) {
+            return false;
+        }
+    }
+
     var requireWrapped = wrapRequire();
     if (!requireWrapped) {
         warn("require 不可用，greenworks 替身不会生效；本次会话不启用桌面环境模拟");
     }
-    // 没有装上 require 拦截时**不要**广播桌面环境：既拿不到 greenworks 替身，也过不了
-    // Steam 门槛，`isNwjs()` 回答 true 唯一的作用是把无关插件推进桌面分支（v2 的
-    // `TyranorFs` 是真文件系统）。失败时保持垫片既有的 false，只留一条 warn。
-    var gatingEnabled = requireWrapped;
+    // 广播「这是桌面环境」需要两个前提，缺一不可：
+    // 1) require 拦截已装上——否则既拿不到 greenworks 替身，也过不了 Steam 门槛，
+    //    isNwjs 回答 true 唯一的作用是把无关插件推进桌面分支；
+    // 2) `TyranorFs` 桥存在——否则 v2 垫片的 fs 只是空桩，插件以为写成功其实没落盘。
+    var gatingEnabled = requireWrapped && hasRealFs();
+    if (requireWrapped && !gatingEnabled) {
+        warn("TyranorFs 文件桥不可用（v2 垫片的 fs 仍是空桩）；本次会话不启用桌面环境模拟");
+    }
+
+    // Fail-closed：门控一旦无法维持（存档模式钉不住等），立即取消模拟并把 isNwjs
+    // 交还给垫片语义（false）。宁可这次会话拿不到 Steam 门槛，也不要让游戏在
+    // 「isLocalMode 可能为 true」的环境里读写存档。
+    function abortGating(reason) {
+        if (!gatingEnabled) return;
+        gatingEnabled = false;
+        warn(reason + "；本次会话取消桌面环境模拟");
+        try {
+            // 访问器路径：getter 读 gatingEnabled，已经立即变 false；
+            // 兜底（不可重定义）路径：这里补一次 false 赋值。
+            if (!pinned.utils && window.Utils) window.Utils.isNwjs = falseFn;
+        } catch (e) {}
+        try { clearInterval(pinTimer); } catch (e) {}
+    }
 
     // ---------------------------------------------------------------------
     // 3. 求值期的门控：isNwjs=true / isLocalMode=false
@@ -346,7 +386,7 @@
             Object.defineProperty(utils, "isNwjs", {
                 configurable: true,
                 enumerable: true,
-                get: function () { return booted ? falseFn : trueFn; },
+                get: function () { return (booted || !gatingEnabled) ? falseFn : trueFn; },
                 // 垫片每 100ms 会把 isNwjs 重新钉成 false；这里吞掉赋值，
                 // 由 booted 决定本会话的取值（load 之后仍是 false，语义不变）
                 set: function () {}
@@ -358,7 +398,7 @@
             logOnce("Utils.isNwjs 不可重定义，退回「赋值 + 每 tick 重申」");
         }
         try {
-            utils.isNwjs = booted ? falseFn : trueFn;
+            utils.isNwjs = (booted || !gatingEnabled) ? falseFn : trueFn;
         } catch (e2) {
             return;
         }
@@ -373,6 +413,7 @@
         var storage = window.StorageManager;
         if (!storage || (typeof storage !== "function" && typeof storage !== "object")) return;
         if (typeof storage.isLocalMode !== "function") return;
+        var fixed = false;
         try {
             Object.defineProperty(storage, "isLocalMode", {
                 configurable: true,
@@ -382,8 +423,24 @@
                 get: function () { return falseFn; },
                 set: function () {}
             });
+            fixed = true;
         } catch (e) {
-            try { storage.isLocalMode = falseFn; } catch (e2) { return; }
+            // 属性被 game/插件显式定义成不可重定义：退回赋值。
+        }
+        if (!fixed) {
+            try {
+                storage.isLocalMode = falseFn;
+                fixed = true;
+            } catch (e2) {
+                // 连赋值都不允许（不可写）：存档模式钉不住。
+            }
+        }
+        if (!fixed) {
+            // 这里不能只 warn 继续：`isLocalMode` 通常会委托 `Utils.isNwjs()`，
+            // 求值期 isNwjs 为 true 就够让游戏切到本地文件存档了。取消模拟是唯一
+            // 能保住「存档仍走 Web 存档」的选择。
+            abortGating("StorageManager.isLocalMode 无法固定为 false");
+            return;
         }
         pinned.storage = true;
     }
@@ -404,6 +461,7 @@
         }, 8);
         // 极端情况（核心未加载/命名不同/文档永不触发 load）：不要让桌面信号常驻。
         setTimeout(function () {
+            if (!gatingEnabled) return;
             // 60s 还没等到 load 说明求值期窗口无法按预期关闭，这里主动收口：
             // 否则 isNwjs 会一直回答 true，运行期插件照样能走进桌面分支。
             booted = true;

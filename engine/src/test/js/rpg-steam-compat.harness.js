@@ -24,6 +24,9 @@
 //  12 isNwjs 不可重定义：退回「赋值 + 每 tick 重申」，不停在半启用
 //  13 核心先于本层：同步生效，不等轮询
 //  14 就绪标记与告警：require 不可用不置标记；求值期未门控时 load 留 warn
+//  15 没有 TyranorFs 桥：不广播桌面环境（fs 只是空桩）
+//  16 isLocalMode 不可固定：fail-closed 取消模拟，绝不留「可能切本地存档」的求值期
+//  17 已知边界：求值期被捕获的 isNwjs 函数/返回值不可回收（钉住当前行为）
 //
 // 说明：插件侧的夹具按 OrangeGreenworks.js v1.2 的分支结构重写（默认桩 `isSubscribedApp`
 // 恒 false；只有 `Utils.isNwjs()` 为真且 `require('./greenworks')` 拿到模块、`initAPI()`
@@ -132,7 +135,7 @@ const CORE_STUB_MZ = CORE_STUB
     .replace("Utils.RPGMAKER_NAME = 'MV';", "Utils.RPGMAKER_NAME = 'MZ';")
     .replace("Utils.RPGMAKER_VERSION = '1.6.1';", "Utils.RPGMAKER_VERSION = '1.9.0';");
 
-function makeEnv() {
+function makeEnv(options) {
     const intervals = new Map(); // id -> { fn, ms }
     const timeouts = new Map(); // id -> { fn, ms }
     const registered = []; // 曾经注册过的 interval 周期（含已自清的），用来断言「本层确实用了短周期」
@@ -173,6 +176,13 @@ function makeEnv() {
         fullscreenElement: null, webkitFullscreenElement: null,
     };
     sandbox.navigator = { userAgent: 'Mozilla/5.0 (Linux; Android 13) Chrome/124.0.0.0 Mobile', language: 'zh-CN' };
+    // v2 会话的宿主角：`__nwjs_polyfill_v2.js` 只有看到它才把 fs 接到真实现。
+    // 本 harness 不加载 v2 垫片，但门控前提会检查这个能力标记的存在性。
+    if (options && options.realFs === false) {
+        delete sandbox.TyranorFs;
+    } else {
+        sandbox.TyranorFs = { readFile: () => null, writeFile: () => true };
+    }
     sandbox.location = { href: 'http://127.0.0.1:8080/index.html', reload() {} };
     const webStorage = new Map();
     sandbox.localStorage = {
@@ -230,7 +240,7 @@ function makeEnv() {
  */
 function bootSession(options) {
     const opts = options || {};
-    const env = makeEnv();
+    const env = makeEnv(opts);
     env.run(POLYFILL_CODE, '__nwjs_polyfill.js');
     if (opts.steamCompat !== false) {
         env.run("window.__tyranorSteam={appId:'2961460'};", 'session-config');
@@ -338,7 +348,16 @@ console.log('\n==== 3 greenworks 替身模块 ====');
         greenworks.isDLCInstalled(123) === false && greenworks.getDLCCount() === 0);
     check('3 云存档声明为未启用（不把游戏引到云端清理分支）',
         greenworks.isCloudEnabled() === false && greenworks.isCloudEnabledForUser() === false);
-    check('3 云存档文件接口首次读取为 null（按「云端无存档」回落）', greenworks.fileRead('x') === null);
+    // 没有 Steam 云：文件接口必须如实返回失败。伪造「写成功」会让插件跳过自己的
+    // 存档回退，重开游戏就丢数据。
+    check('3 云文件读取为 null（按「云端无存档」回落）',
+        greenworks.fileRead('x') === null && greenworks.fileExists('x') === false);
+    check('3 云文件写入如实返回失败（不 ack 一个没落盘的写入）', (() => {
+        let ack = 'unset';
+        const returned = greenworks.fileWrite('a.sav', 'x', 1, (ok) => { ack = ok; });
+        return returned === false && ack === false;
+    })());
+    check('3 云文件删除同样返回失败', greenworks.fileDelete('a.sav') === false);
     check('3 成就接口回调不抛错', (() => {
         let called = 0;
         greenworks.activateAchievement('ACH', () => { called++; });
@@ -630,4 +649,66 @@ console.log('\n==== 14 就绪标记与告警 ====');
         () => slow.warnings());
 }
 
-console.log('\n' + (failed === 0 ? '全部通过（' + total + ' 项）' : '失败 ' + failed + ' / ' + total + ' 项'));process.exit(failed === 0 ? 0 : 1);
+// ---------------------------------------------------------------------------
+// 15. 没有真 fs 桥（`TyranorFs` 缺失）：不广播桌面环境
+// ---------------------------------------------------------------------------
+console.log('\n==== 15 没有 TyranorFs ====');
+{
+    const env = bootSession({ withPlugin: false, realFs: false });
+    check('15 缺少 TyranorFs 时求值期不广播桌面环境（isNwjs 保持 false）',
+        env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
+    check('15 isLocalMode 仍为 false（不依赖模拟）',
+        env.sandbox.StorageManager.isLocalMode() === false);
+    check('15 留下 TyranorFs 相关的 warn',
+        env.warnings().some((message) => message.indexOf('TyranorFs 文件桥不可用') >= 0),
+        () => env.warnings());
+    check('15 require 替身仍可用（只有门控被取消）',
+        env.sandbox.require('./greenworks').isSubscribedApp(2961460) === true);
+}
+
+// ---------------------------------------------------------------------------
+// 16. 存档模式钉不住（游戏把 isLocalMode 定义成不可重定义且不可写）：fail-closed
+// ---------------------------------------------------------------------------
+console.log('\n==== 16 isLocalMode 不可固定 ====');
+{
+    const env = makeEnv();
+    env.run(POLYFILL_CODE, '__nwjs_polyfill.js');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    env.run(`
+        function Utils() {}
+        Utils.isNwjs = function () { return typeof require === 'function' && typeof process === 'object'; };
+        function StorageManager() {}
+        Object.defineProperty(StorageManager, 'isLocalMode', {
+            configurable: false,
+            writable: false,
+            value: function () { return Utils.isNwjs(); }
+        });
+    `, 'rpg_core.js');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    env.flushIntervals();
+    check('16 钉不住存档模式时取消桌面模拟（isNwjs 回到 false）',
+        env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
+    check('16 此时 isLocalMode 也随之为 false（不会切本地存档）',
+        env.sandbox.StorageManager.isLocalMode() === false);
+    check('16 留下 fail-closed 的 warn',
+        env.warnings().some((message) => message.indexOf('isLocalMode 无法固定为 false') >= 0),
+        () => env.warnings());
+}
+
+// ---------------------------------------------------------------------------
+// 17. 已知边界：求值期被插件捕获的 isNwjs 不可回收（当前行为，钉住以免误以为能收口）
+// ---------------------------------------------------------------------------
+console.log('\n==== 17 捕获式引用不可回收 ====');
+{
+    const env = bootSession({ withPlugin: false });
+    env.run('window.__capturedIsNwjs = Utils.isNwjs; window.__capturedValue = Utils.isNwjs();', 'plugin-capture');
+    env.fire('load');
+    check('17 恢复点之后直接读为 false', env.sandbox.Utils.isNwjs() === false);
+    check('17 求值期捕获的调用结果仍是 true（设计上不可回收）',
+        env.sandbox.__capturedValue === true, () => env.sandbox.__capturedValue);
+    check('17 求值期捕获的函数仍返回 true（同上）',
+        env.sandbox.__capturedIsNwjs() === true, () => env.sandbox.__capturedIsNwjs());
+}
+
+console.log('\n' + (failed === 0 ? '全部通过（' + total + ' 项）' : '失败 ' + failed + ' / ' + total + ' 项'));
+process.exit(failed === 0 ? 0 : 1);

@@ -113,6 +113,12 @@ class RpgSteamCompatTest {
             "就绪标记名必须与 RpgMakerActivity 注册的哨兵 flag 一致",
             asset.contains("window.__tyranorSteamCompatReady"),
         )
+        // 门控前提：v2 垫片只在 TyranorFs 桥存在时把 fs 接到真实现（否则是空桩），
+        // 资产必须自己检查这个能力，不能只依赖宿主的注入条件。
+        assertTrue(
+            "门控必须校验 TyranorFs 桥存在（否则会广播一个只有空桩的桌面环境）",
+            asset.contains("TyranorFs"),
+        )
         assertTrue(
             "会话配置脚本的形态必须与资产预期一致",
             RpgSteamCompat.sessionConfigScript("480")
