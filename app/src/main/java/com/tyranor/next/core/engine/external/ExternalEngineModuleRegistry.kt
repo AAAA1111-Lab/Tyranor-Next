@@ -57,20 +57,6 @@ object ExternalEngineModuleRegistry {
             else -> null
         }
 
-    /**
-     * 引擎页在 auto 下选择行模块用的 Ren'Py 版本：按新代际优先返回已安装的运行时，显式版本原样返回。
-     * 8.5.0 与 8.5.3 共用包名，auto 若固定回落到 8.5.0，会把已安装的 8.5.3 判成未安装；
-     * 没有任何 Ren'Py 运行时安装时回到 auto，由调用方按默认 8.5.0 显示未安装。
-     */
-    fun effectiveRenpyVersion(configured: String, installedModuleIds: Set<String>): String =
-        if (configured != EngineSettingsStore.RENPY_AUTO) {
-            configured
-        } else {
-            RENPY_VERSION_PREFERENCE.firstOrNull { version ->
-                moduleForRenpyVersion(version)?.let { it.id in installedModuleIds } == true
-            } ?: configured
-        }
-
     /** 引擎页 auto 时优先展示的 Ren'Py 代际（新到旧）。 */
     private val RENPY_VERSION_PREFERENCE = listOf(
         EngineSettingsStore.RENPY_86,
@@ -78,6 +64,25 @@ object ExternalEngineModuleRegistry {
         EngineSettingsStore.RENPY_850,
         EngineSettingsStore.RENPY_77,
     )
+
+    /**
+     * 引擎页 Ren'Py 行在 auto 下使用的展示版本：按新代际优先返回已安装的运行时，显式版本原样返回。
+     * 8.5.0 与 8.5.3 共用包名，auto 若固定回落到 8.5.0，会把已安装的 8.5.3 判成未安装；
+     * 没有任何 Ren'Py 运行时安装时回到 auto，由调用方按默认 8.5.0 显示未安装。
+     *
+     * 仅用于引擎页展示：行状态是「任一 Ren'Py 运行时已安装」的引擎级汇总，偏好顺序当前不影响
+     * 可见状态；启动链仍按每个游戏的 script_version 选择模块（见 [resolveRenpyModule]），
+     * 打勾不代表每个 auto 游戏都能启动。
+     * [configuredVersion] 须为 `EngineSettingsStore.getRenpyVersion` 的归一化结果。
+     */
+    fun enginePageRenpyVersion(configuredVersion: String, installedModuleIds: Set<String>): String =
+        if (configuredVersion.trim().lowercase(Locale.ROOT) != EngineSettingsStore.RENPY_AUTO) {
+            configuredVersion
+        } else {
+            RENPY_VERSION_PREFERENCE.firstOrNull { version ->
+                moduleForRenpyVersion(version)?.let { it.id in installedModuleIds } == true
+            } ?: configuredVersion
+        }
 
     /**
      * 按内部别名查找模块。仅用于兼容历史扫描数据与测试；当前启动不走此路径——
