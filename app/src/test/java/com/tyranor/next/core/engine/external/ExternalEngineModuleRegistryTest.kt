@@ -37,6 +37,49 @@ class ExternalEngineModuleRegistryTest {
     }
 
     @Test
+    fun effectiveRenpyVersionUsesInstalledRuntimeOnlyForAuto() {
+        // auto：按新代际优先取已安装的运行时（8.5.0/8.5.3 同包名，避免默认回落到 8.5.0）
+        assertEquals(
+            EngineSettingsStore.RENPY_86,
+            ExternalEngineModuleRegistry.effectiveRenpyVersion(
+                EngineSettingsStore.RENPY_AUTO, setOf("renpy86", "renpy853"),
+            ),
+        )
+        assertEquals(
+            EngineSettingsStore.RENPY_853,
+            ExternalEngineModuleRegistry.effectiveRenpyVersion(
+                EngineSettingsStore.RENPY_AUTO, setOf("renpy853", "renpy85"),
+            ),
+        )
+        assertEquals(
+            EngineSettingsStore.RENPY_850,
+            ExternalEngineModuleRegistry.effectiveRenpyVersion(
+                EngineSettingsStore.RENPY_AUTO, setOf("renpy85"),
+            ),
+        )
+        assertEquals(
+            EngineSettingsStore.RENPY_77,
+            ExternalEngineModuleRegistry.effectiveRenpyVersion(
+                EngineSettingsStore.RENPY_AUTO, setOf("renpy77"),
+            ),
+        )
+        // 一个运行时都没装：回到 auto，由调用方按默认 8.5.0 显示未安装
+        assertEquals(
+            EngineSettingsStore.RENPY_AUTO,
+            ExternalEngineModuleRegistry.effectiveRenpyVersion(
+                EngineSettingsStore.RENPY_AUTO, emptySet(),
+            ),
+        )
+        // 显式版本不受已安装集合影响（配置与安装不一致时仍按配置判定）
+        assertEquals(
+            EngineSettingsStore.RENPY_850,
+            ExternalEngineModuleRegistry.effectiveRenpyVersion(
+                EngineSettingsStore.RENPY_850, setOf("renpy853"),
+            ),
+        )
+    }
+
+    @Test
     fun resolveModulePicksVersionTargetForRenpy() {
         // 全局/生效版本决定 Ren'Py 目标模块（而非「任一版本已装」），与启动/下载一致
         assertSame(RenPy77ExternalEngineModule, ExternalEngineModuleRegistry.resolveModule(EngineType.RENPY, EngineSettingsStore.RENPY_77))
