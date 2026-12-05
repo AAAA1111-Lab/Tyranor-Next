@@ -58,6 +58,28 @@ object ExternalEngineModuleRegistry {
         }
 
     /**
+     * 引擎页在 auto 下选择行模块用的 Ren'Py 版本：按新代际优先返回已安装的运行时，显式版本原样返回。
+     * 8.5.0 与 8.5.3 共用包名，auto 若固定回落到 8.5.0，会把已安装的 8.5.3 判成未安装；
+     * 没有任何 Ren'Py 运行时安装时回到 auto，由调用方按默认 8.5.0 显示未安装。
+     */
+    fun effectiveRenpyVersion(configured: String, installedModuleIds: Set<String>): String =
+        if (configured != EngineSettingsStore.RENPY_AUTO) {
+            configured
+        } else {
+            RENPY_VERSION_PREFERENCE.firstOrNull { version ->
+                moduleForRenpyVersion(version)?.let { it.id in installedModuleIds } == true
+            } ?: configured
+        }
+
+    /** 引擎页 auto 时优先展示的 Ren'Py 代际（新到旧）。 */
+    private val RENPY_VERSION_PREFERENCE = listOf(
+        EngineSettingsStore.RENPY_86,
+        EngineSettingsStore.RENPY_853,
+        EngineSettingsStore.RENPY_850,
+        EngineSettingsStore.RENPY_77,
+    )
+
+    /**
      * 按内部别名查找模块。仅用于兼容历史扫描数据与测试；当前启动不走此路径——
      * Ren'Py 按单游戏版本设置选模块，RPG Maker 直接读 ScanGame.externalModuleAlias，
      * Ruffle 由 [moduleForEngine] 按 EngineType 解析（默认别名只用于历史数据兼容）。
