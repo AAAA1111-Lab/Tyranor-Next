@@ -333,6 +333,7 @@ class GameOverridePartitionsTest {
         // 未来收紧分区时会静默丢失。
         assertEquals(PerGameSettingsStore.F_RPG_EFFEKSEER_MODE, GameOverridePartitions.KEY_RPG_EFFEKSEER_MODE)
         assertEquals(PerGameSettingsStore.F_RPG_AUDIO_STREAMING, GameOverridePartitions.KEY_RPG_AUDIO_STREAMING)
+        assertEquals(EngineSettingsStore.KEY_RPG_STEAM_COMPAT, PerGameSettingsStore.F_RPG_STEAM_COMPAT)
         assertEquals(PerGameSettingsStore.F_RPG_STEAM_COMPAT, GameOverridePartitions.KEY_RPG_STEAM_COMPAT)
         assertTrue(
             "KEY_RPG_EFFEKSEER_MODE 必须显式登记在 TYRANO_KEYS",

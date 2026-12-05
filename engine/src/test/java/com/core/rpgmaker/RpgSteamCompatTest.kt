@@ -105,9 +105,11 @@ class RpgSteamCompatTest {
             asset.contains("window.${RpgSteamCompat.SESSION_GLOBAL}"),
         )
         assertTrue("资产读的键名必须与 sessionConfigScript 写的一致", asset.contains("cfg.appId"))
+        // 必须锚定守卫语句本身：`window.__tyranorSteamCompatReady` 也含同名前缀，
+        // 只用 contains("window.__tyranorSteamCompat") 会被它满足。
         assertTrue(
-            "幂等守卫名必须与首页哨兵/宿主约定一致",
-            asset.contains("window.__tyranorSteamCompat"),
+            "幂等守卫必须真的早退（否则会重复注册 load 监听与 60s 兜底）",
+            asset.contains("if (window.__tyranorSteamCompat) return;"),
         )
         assertTrue(
             "就绪标记名必须与 RpgMakerActivity 注册的哨兵 flag 一致",
@@ -121,11 +123,11 @@ class RpgSteamCompatTest {
             asset.contains("var gatingEnabled = requireWrapped && hasRealFs();"),
         )
         assertTrue(
-            "真 fs 判定必须优先读 v2 垫片的成功标记",
-            asset.contains("__tyranorFsState"),
+            "真 fs 判定必须以 v2 垫片标记的取值为准（锚取值而不是名字，注释里也有该名字）",
+            asset.contains("state.real === true"),
         )
         assertTrue(
-            "钉不住存档模式时必须走 fail-closed（取消模拟）而不是只告警",
+            "钉不住存档模式时必须走 fail-closed（停止维持）而不是只告警",
             asset.contains("abortGating(\"StorageManager.isLocalMode 无法固定为 false\")"),
         )
         assertTrue(

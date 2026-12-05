@@ -37,8 +37,8 @@
 //
 // 门控的前提与收口（任何一条不满足都不广播桌面环境）：
 //   - `require` 拦截必须装上；
-//   - 真 fs 就绪：优先看 v2 垫片写的 `window.__tyranorFsState.real`，没有标记时退回
-//     `window.TyranorFs` 存在性；缺失时 fs 只是空桩；
+//   - 真 fs 就绪：只认 v2 垫片写的 `window.__tyranorFsState.real === true`（它在 fs 接到
+//     `TyranorFs` 桥之后才写）；标记缺失时 fs 只是空桩，不拿桥存在性兜底；
 //   - `StorageManager.isLocalMode` 必须能被**回读确认**为 false（不可重定义、不可写、
 //     或带空 setter 的访问器时 **fail-closed**：不再维持本次模拟并 warn，不让 `isLocalMode()`
 //     在求值期返回 true 去切本地存档）；
@@ -49,6 +49,8 @@
 //     已交出的那个 `true`；本层只能保证「此后再读 `Utils.isNwjs()`」回到 false。
 //   - 两个访问器保留 `configurable: true`：游戏若在求值期后自行 `defineProperty` 覆盖，
 //     本层不会抢回（与既有垫片 pin 的暴露面相同），`isLocalMode` 的钉死也可能被同一手法改写。
+//   - 门控只钉一次：游戏若在 pin 之后**整对象替换** `StorageManager`，新对象不再被钉
+//     （`Utils` 被替换时 abort 仍会写 false，见 `abortGating`）。
 //   - 云存档文件接口一律返回失败（没有 Steam 云；伪造「写成功」会让插件跳过自己的
 //     存档回退，重开即丢数据）。
 //
@@ -69,6 +71,9 @@
     var falseFn = function () { return false; };
     // utils/storage：握手方法已定（访问器已装，或兜底赋值已到终态）
     var pinned = { utils: false, storage: false };
+    // 装访问器的那个对象。abort 时用它区分「当前 Utils 是否被整对象替换」：
+    // 只有替换过（或本来就是兜底赋值路径）才需要写 false，免得打到游戏自己重定义的 setter。
+    var gatedUtils = null;
     // 兜底赋值路径（不可重定义）下「求值期确实门控过」的记录：区分诊断用，不参与取值。
     var assigned = { utils: false };
     // 定时器句柄要早于任何 pin 逻辑声明：fail-closed 可能在「就地尝试」阶段发生，
@@ -346,15 +351,14 @@
         return true;
     }
 
-    // 真文件系统是否就绪。首选 v2 垫片的成功标记 `__tyranorFsState.real`：它在 fs 真正
-    // 接到桥之后才写，比「桥对象存在」精确（v2 段若在装桥中途异常，桥还在但 fs 仍是空桩）。
-    // 没有标记时退回桥存在性判断，并且只认对象——函数形态只可能是游戏自己塞进来的。
+    // 真文件系统是否就绪：**只认** v2 垫片写的成功标记 `__tyranorFsState.real`。
+    // 该标记在 fs 真正接到 `TyranorFs` 桥之后才写（`__nwjs_polyfill_v2.js` 末尾），所以
+    // 缺失或 `real !== true` 都说明 fs 仍是空桩。不能用「桥对象存在」兜底：桥是宿主
+    // 无条件注册的，用它兜底会让「v2 段中途异常」这种降级形态也拿到门控。
     function hasRealFs() {
         try {
             var state = window.__tyranorFsState;
-            if (state && state.real === true) return true;
-            var bridge = window.TyranorFs;
-            return !!bridge && typeof bridge === "object";
+            return !!(state && typeof state === "object" && state.real === true);
         } catch (e) {
             return false;
         }
@@ -370,7 +374,7 @@
     // 2) `TyranorFs` 桥存在——否则 v2 垫片的 fs 只是空桩，插件以为写成功其实没落盘。
     var gatingEnabled = requireWrapped && hasRealFs();
     if (requireWrapped && !gatingEnabled) {
-        warn("TyranorFs 文件桥不可用（v2 垫片的 fs 仍是空桩）；本次会话不启用桌面环境模拟");
+        warn("真 fs 未就绪（__tyranorFsState.real 缺失或非 true）；本次会话不启用桌面环境模拟");
     }
 
     // Fail-closed：门控一旦无法维持（存档模式钉不住等），立即停止维持模拟。
@@ -382,15 +386,18 @@
         gatingEnabled = false;
         warn(reason + "；本次会话不再维持桌面环境模拟");
         try {
-            // 不按 pinned.utils 跳过：该标记只表示「某次安装过访问器」，不记录对象身份。
-            // 游戏若替换了 window.Utils，新对象上的 isNwjs 还没被钉过；旧对象上的访问器
-            // setter 是空实现，这次赋值会被吞掉、不影响它（getter 读 gatingEnabled 仍为 false）。
-            if (window.Utils) {
-                window.Utils.isNwjs = falseFn;
-                // 赋值也可能被非写属性吞掉：此时原生实现仍可能回答 true，
-                // 与关闭开关时的既有竞态相同，补一条 warn 免得把「没维持」看成「已恢复」。
-                if (window.Utils.isNwjs() !== false) {
-                    warn("Utils.isNwjs 不可写，原生实现仍回答 true（与关闭开关时相同）");
+            // 只有「当前对象不是被钉的那个」时才需要写：被钉对象上的访问器 getter 已经随
+            // gatingEnabled 返回 false，再写一次会调用**游戏自己的** setter（若它事后重定义过），
+            // 与「游戏自行覆盖后本层不会抢回」的边界相抵。整对象替换后新对象没被钉过，必须写。
+            var utils = window.Utils;
+            if (utils && utils !== gatedUtils) {
+                var restored = false;
+                // 赋值与回读必须分开 try：属性不可写时严格模式赋值会抛错，共用一个 try 会把
+                // 回读与这条 warn 一起跳过，fail-closed 就退化成静默失败。
+                try { utils.isNwjs = falseFn; } catch (eAssign) {}
+                try { restored = utils.isNwjs() === false; } catch (eRead) { restored = false; }
+                if (!restored) {
+                    warn("Utils.isNwjs 未能置回 false（属性不可写或被游戏接管）；与关闭开关时相同");
                 }
             }
         } catch (e) {}
@@ -510,8 +517,8 @@
                 booted = true;
                 try { pinLocalMode(); pinIsNwjs(); } catch (e) {}
                 try { clearInterval(pinTimer); } catch (e) {}
-                if (!pinned.utils) warn("Utils.isNwjs 未就绪且未收到 load，已关闭桌面环境模拟");
-                if (!pinned.storage) warn("StorageManager 未就绪且未收到 load，存档模式未门控");
+                if (!pinned.utils) warn("Utils.isNwjs 未就绪（load 已过或未到达），已关闭桌面环境模拟");
+                if (!pinned.storage) warn("StorageManager 未就绪（load 已过或未到达），存档模式未门控");
             }, 60000);
         }
     }
@@ -542,7 +549,10 @@
     // 页面销毁（换页/重载/进 bfcache）同样收口：不依赖 load 一定到达。
     window.addEventListener("pagehide", function () {
         booted = true;
-        try { pinIsNwjs(); pinLocalMode(); } catch (e) {}
+        // 顺序与就地尝试/load 保持一致：先存档模式、后 isNwjs（booted 已置，取值不受影响，
+        // 但统一顺序能避免后续改动误把「先广播 true」的路径带进来）。
+        try { pinLocalMode(); } catch (e0) {}
+        try { pinIsNwjs(); } catch (e1) {}
         try { clearInterval(pinTimer); } catch (e) {}
     });
 

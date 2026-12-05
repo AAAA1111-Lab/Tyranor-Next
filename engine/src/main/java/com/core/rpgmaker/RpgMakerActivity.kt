@@ -258,18 +258,6 @@ class RpgMakerActivity : Activity() {
         setupGameUi(saves, bundle)
     }
 
-    /**
-     * 一份兼容层脚本：外链资源键 + 该脚本加载成功后应设置的全局标记。
-     *
-     * [flag] 用于生成首页末尾的完整性哨兵——只校验**实际注入**的脚本，资产缺失时
-     * 不会因为「期望有 v2」而误报致命错误。
-     */
-    private class PolyfillScript(
-        val resourceKey: String,
-        val flag: String,
-        val bytes: ByteArray,
-    )
-
     /** 注入内容与本地服务器构造参数的一次性装配结果（onCreate 编排用）。 */
     private data class InjectionBundle(
         val contentRoot: File,
@@ -404,8 +392,7 @@ class RpgMakerActivity : Activity() {
                 } else {
                     null
                 }
-            val earlyScripts: List<PolyfillScript> =
-                if (steamCompatScript != null) polyfillAssets + steamCompatScript else polyfillAssets
+            val earlyScripts: List<PolyfillScript> = assembleEarlyScripts(polyfillAssets, steamCompatScript)
             // 会话配置必须先于兼容层求值：它只带 App ID（`getAppId()` 的返回值）。
             val steamSessionConfig =
                 if (steamCompatScript != null) RpgSteamCompat.sessionConfigScript(readSteamAppId()) else ""
@@ -1341,8 +1328,8 @@ class RpgMakerActivity : Activity() {
         private const val STEAM_COMPAT_ASSET = "rpgmaker/__steam_compat.js"
 
         /**
-         * 兼容层的外链地址（内部资源，与 [RPG_MAKER_MOD_CORE_PATH] 同一套 `/__tyranor__/` 命名）。
-         * 必须是首页可以带 Cookie 请求的同源路径，且大小写与注册进 internalResources 的键一致。
+         * v1 垫片与 Steam 兼容层的外链键（base/v2 在文件级常量里，见 `NWJS_POLYFILL_RESOURCE_KEY`）。
+         * 两者都在 companion 内使用，命名与大小写写法与文件级保持一致。
          */
         private const val NWJS_POLYFILL_V1_RESOURCE = "__tyranor__/nwjs_polyfill_v1.js"
         private const val STEAM_COMPAT_RESOURCE = "__tyranor__/steam_compat.js"
@@ -1497,11 +1484,36 @@ class RpgMakerActivity : Activity() {
 }
 
 /*
- * NW.js 垫片的外链资源键：宿主 ↔ 兼容层的契约，companion 与文件级纯逻辑共用同一份。
- * 必须是首页可以带 Cookie 请求的同源路径，且大小写与注册进 internalResources 的键一致。
+ * NW.js 垫片的外链资源键（宿主 ↔ 兼容层契约）：base 与 v2 在这里，v1 与 steam 在 companion。
+ * 四个键都必须是首页可以带 Cookie 请求的同源路径；服务器对资源键与请求 URI 都做小写归一，
+ * 但仍沿用同一写法，便于按字面量检索与断言。
  */
-private const val NWJS_POLYFILL_RESOURCE_KEY = "__tyranor__/nwjs_polyfill.js"
-private const val NWJS_POLYFILL_V2_RESOURCE_KEY = "__tyranor__/nwjs_polyfill_v2.js"
+internal const val NWJS_POLYFILL_RESOURCE_KEY = "__tyranor__/nwjs_polyfill.js"
+internal const val NWJS_POLYFILL_V2_RESOURCE_KEY = "__tyranor__/nwjs_polyfill_v2.js"
+
+/**
+ * 一份兼容层脚本：外链资源键 + 该脚本加载成功后应设置的全局标记。
+ *
+ * [flag] 用于生成首页末尾的完整性哨兵——只校验**实际注入**的脚本，资产缺失时
+ * 不会因为「期望有 v2」而误报致命错误。
+ */
+internal class PolyfillScript(
+    val resourceKey: String,
+    val flag: String,
+    val bytes: ByteArray,
+)
+
+/**
+ * 装配 `<head>` 前的脚本序列：Steam 兼容层必须排在**所有** polyfill 之后。
+ *
+ * 顺序不是审美问题：v2 垫片会重写 `window.require`，兼容层只有包在它外层才能拦到
+ * `require('greenworks')`；排到前面会被静默覆盖（JVM 与 JS 测试都发现不了）。
+ * 抽成纯函数就是为了让这条不变量能被直接断言。
+ */
+internal fun assembleEarlyScripts(
+    polyfills: List<PolyfillScript>,
+    steamCompat: PolyfillScript?,
+): List<PolyfillScript> = if (steamCompat == null) polyfills else polyfills + steamCompat
 
 /**
  * 是否注入 Steam 兼容层：开关打开、会话是 v2，且 **base 与 v2 垫片都确实已加入注入列表**。
@@ -1530,6 +1542,10 @@ internal fun shouldInjectSteamCompat(
  *   否则 App ID 变 0、渲染器归属判断退化，全程无异常、日志也看不出差别；
  * - 脚本按 [scripts] 顺序写成外链 `<script src>`，最后由**实际注入**的标记生成哨兵，
  *   资产缺失时不会因为「期望有 v2」而误报致命错误。
+ *
+ * 参数与空契约：[sessionConfig] 是会话版本配置，[effekseerStub] 是 MZ 的 Effekseer 闸门脚本，
+ * [steamSessionConfig] 是 Steam 会话配置（开关关闭时为空串）；[scripts] 为空时返回空串，
+ * 由调用方决定是否退回「只有配置」的形态（v0 会话不该得到任何片段）。
  */
 internal fun buildRpgEarlyHtml(
     sessionConfig: String,
@@ -1543,5 +1559,5 @@ internal fun buildRpgEarlyHtml(
         "<script src='${internalResourceUrl(resourceKey)}'></script>"
     }
     return sessionConfig + effekseerStub + steamSessionConfig + tags +
-        "<script>if(!($sentinel)){console.error('[tyranor] compat layer incomplete');}</script>"
+        "<script>if(!($sentinel)){console.error('[tyranor] nw.js compat layer incomplete');}</script>"
 }

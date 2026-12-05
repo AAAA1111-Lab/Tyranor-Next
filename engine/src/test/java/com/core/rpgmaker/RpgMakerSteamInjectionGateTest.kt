@@ -14,9 +14,10 @@ import org.junit.Test
  */
 class RpgMakerSteamInjectionGateTest {
 
-    private val basePolyfill = "__tyranor__/nwjs_polyfill.js"
+    // 用宿主导出的 internal 常量锚定，改名时测试会编译失败而不是继续用同串通过。
+    private val basePolyfill = NWJS_POLYFILL_RESOURCE_KEY
     private val v1Polyfill = "__tyranor__/nwjs_polyfill_v1.js"
-    private val v2Polyfill = "__tyranor__/nwjs_polyfill_v2.js"
+    private val v2Polyfill = NWJS_POLYFILL_V2_RESOURCE_KEY
 
     @Test
     fun injectsForV2SessionWhenTheV2ShimIsActuallyPresent() {
@@ -82,6 +83,13 @@ class RpgMakerSteamInjectionGateTest {
                 steamEnabled = true,
                 v2Session = true,
                 polyfillResourceKeys = listOf(basePolyfill, "$v2Polyfill.map"),
+            ),
+        )
+        assertFalse(
+            shouldInjectSteamCompat(
+                steamEnabled = true,
+                v2Session = true,
+                polyfillResourceKeys = listOf("$basePolyfill.map", v1Polyfill, v2Polyfill),
             ),
         )
     }

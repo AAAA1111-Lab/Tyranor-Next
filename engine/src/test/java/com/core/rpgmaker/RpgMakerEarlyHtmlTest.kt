@@ -1,5 +1,6 @@
 package com.core.rpgmaker
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,8 +48,16 @@ class RpgMakerEarlyHtmlTest {
         val order = scripts.map { html.indexOf("/__tyranor__/${it.first.substringAfterLast('/')}") }
         assertTrue("四个外链都要出现", order.all { it >= 0 })
         assertTrue("外链必须按注册顺序排列", order == order.sorted())
-        val lastTag = html.substring(html.lastIndexOf("<script src="))
+        val lastTagAt = html.lastIndexOf("<script src=")
+        assertTrue("必须至少写出一个外链", lastTagAt >= 0)
+        val lastTag = html.substring(lastTagAt)
         assertTrue("最后一个外链必须是 Steam 兼容层", lastTag.contains("/__tyranor__/steam_compat.js'"))
+        // 同一外链被写两次也能让上面的顺序断言通过；按出现次数钉住。
+        assertEquals(
+            "每个脚本只能出现一次外链",
+            scripts.size,
+            Regex("/__tyranor__/[a-z0-9_]+\\.js").findAll(html).count(),
+        )
     }
 
     /** 哨兵由实际注入的脚本标记拼成：漏一个标记，缺脚本就变成静默降级。 */
@@ -64,7 +73,7 @@ class RpgMakerEarlyHtmlTest {
                     "&&window.__tyranorNwPolyfillV2&&window.__tyranorSteamCompatReady))",
             ),
         )
-        assertTrue(html.contains("console.error('[tyranor] compat layer incomplete')"))
+        assertTrue(html.contains("console.error('[tyranor] nw.js compat layer incomplete')"))
     }
 
     /** 键已含 `__tyranor__/` 前缀，不得再拼一层（历史 bug：404）。 */
@@ -79,6 +88,18 @@ class RpgMakerEarlyHtmlTest {
     @Test
     fun noScriptsMeansNoFragmentAtAll() {
         assertTrue(buildRpgEarlyHtml(sessionConfig, "", steamConfig, emptyList()).isEmpty())
+    }
+
+    /** MZ 的 Effekseer 闸门必须早于所有外链脚本（它要在 effekseer.min.js 之前生效）。 */
+    @Test
+    fun effekseerStubStaysBeforeEveryExternalScript() {
+        val stub = "<script>window.__tyranorRpgEpub={effekseer:'off'};</script>"
+        val html = buildRpgEarlyHtml(sessionConfig, stub, steamConfig, scripts)
+        val stubAt = html.indexOf("__tyranorRpgEpub")
+        val firstSrc = html.indexOf("<script src=")
+        assertTrue("Effekseer 闸门必须存在", stubAt >= 0)
+        assertTrue("外链脚本必须存在", firstSrc >= 0)
+        assertTrue("Effekseer 闸门必须先于所有外链", stubAt < firstSrc)
     }
 
     /** 开关关闭时不会出现 Steam 段（脚本列表里没有它，配置也不该被拼进去）。 */
