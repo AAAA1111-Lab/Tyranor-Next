@@ -92,6 +92,11 @@ class RpgMakerActivity : Activity() {
     private var rpgMakerModEnabled = false
     private var rpgMakerModGameId = ""
     private var rpgMakerVersion: String? = null
+    /**
+     * Steam 客户端兼容（可选会话）：打开后在 Boot 阶段注入 greenworks 替身，
+     * 见 `assets/rpgmaker/__steam_compat.js` 与 [LaunchContract.RPG_STEAM_COMPAT]。
+     */
+    private var steamCompatSession = false
     private var startupOverlay: EngineStartupOverlay? = null
     private var initialMainFramePending = true
     private var startupNavigationGeneration = 0L
@@ -170,6 +175,7 @@ class RpgMakerActivity : Activity() {
         intent.getStringExtra(LaunchContract.RPG_MAKER_MOD_GAME_ID),
         intent.getStringExtra(LaunchContract.RPG_MAKER_VERSION),
         intent.getBooleanExtra(LaunchContract.RPG_LEGACY_RENDERER, false).toString(),
+        intent.getBooleanExtra(LaunchContract.RPG_STEAM_COMPAT, false).toString(),
     ).joinToString("\u0000")
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -236,7 +242,8 @@ class RpgMakerActivity : Activity() {
             ?.takeIf(String::isNotBlank)
             ?: resolvedGameDir
         rpgMakerVersion = intent.getStringExtra(LaunchContract.RPG_MAKER_VERSION)?.takeIf(String::isNotBlank)
-        Log.i(TAG, "entry mode=${if (gameUsesAsar) "asar" else "dir"} type=${webGameType.intentValue} rpgMakerVersion=$rpgMakerVersion asar=$asarPath contentRoot=${contentRoot.absolutePath}")
+        steamCompatSession = intent.getBooleanExtra(LaunchContract.RPG_STEAM_COMPAT, false)
+        Log.i(TAG, "entry mode=${if (gameUsesAsar) "asar" else "dir"} type=${webGameType.intentValue} rpgMakerVersion=$rpgMakerVersion steamCompat=$steamCompatSession asar=$asarPath contentRoot=${contentRoot.absolutePath}")
         val saves = resolveSaveDirectory(intent, gameRoot)
         saveDirectory = saves
         if (!ensureWritableSaveDirectory(saves)) {
@@ -250,18 +257,6 @@ class RpgMakerActivity : Activity() {
         if (localServer == null) return
         setupGameUi(saves, bundle)
     }
-
-    /**
-     * 一份兼容层脚本：外链资源键 + 该脚本加载成功后应设置的全局标记。
-     *
-     * [flag] 用于生成首页末尾的完整性哨兵——只校验**实际注入**的脚本，资产缺失时
-     * 不会因为「期望有 v2」而误报致命错误。
-     */
-    private class PolyfillScript(
-        val resourceKey: String,
-        val flag: String,
-        val bytes: ByteArray,
-    )
 
     /** 注入内容与本地服务器构造参数的一次性装配结果（onCreate 编排用）。 */
     private data class InjectionBundle(
@@ -346,7 +341,7 @@ class RpgMakerActivity : Activity() {
             }
             val modHtml = if (rpgMakerModEnabled) buildRpgMakerModHtml() else ""
             // v1/v2 会话注入 NWJS 兼容层（v0 走 TyranoActivity，不经过本宿主）。
-            // 兼容层改为**外链脚本**（`/__tyranor__/…`），首页只留三个 <script src>：
+            // 兼容层改为**外链脚本**（`/__tyranor__/…`），首页只留少量 <script src>（base/v1/v2，可选第四段）：
             // 过去把 41 KB + 4.6 KB（+230 KB）拼成一段内联脚本塞进 </head>，每次启动
             // 都要把 276 KB 脚本重新解析一遍，也让首页响应体大一倍多。
             // base 是地基（require/process/fs 桩/全局装配）：缺了就整组放弃并记错误日志，
@@ -358,13 +353,13 @@ class RpgMakerActivity : Activity() {
                     emptyList()
                 } else {
                     buildList {
-                        add(PolyfillScript(NWJS_POLYFILL_RESOURCE, "window.__tyranorNwPolyfill", base))
+                        add(PolyfillScript(NWJS_POLYFILL_RESOURCE_KEY, "window.__tyranorNwPolyfill", base))
                         loadAssetOrNull(NWJS_POLYFILL_V1_EXTRA_ASSET)?.let {
-                            add(PolyfillScript(NWJS_POLYFILL_V1_RESOURCE, "window.__tyranorNwPolyfillV1", it))
+                            add(PolyfillScript(NWJS_POLYFILL_V1_RESOURCE_KEY, "window.__tyranorNwPolyfillV1", it))
                         }
                         if (isRpgMvV2 || isRpgMzV2) {
                             loadAssetOrNull(NWJS_POLYFILL_V2_EXTRA_ASSET)?.let {
-                                add(PolyfillScript(NWJS_POLYFILL_V2_RESOURCE, "window.__tyranorNwPolyfillV2", it))
+                                add(PolyfillScript(NWJS_POLYFILL_V2_RESOURCE_KEY, "window.__tyranorNwPolyfillV2", it))
                             }
                         }
                     }
@@ -375,7 +370,32 @@ class RpgMakerActivity : Activity() {
             // 顺序即执行顺序（经典脚本同步执行）；末尾哨兵把「脚本没加载/404/半套」从
             // 静默降级变成一条可检索的错误日志。哨兵由**实际注入的资产**生成，资产缺失时
             // 不会因为「期望有 v2」而每次都误报致命错误。
-            val sentinel = polyfillAssets.joinToString("&&") { it.flag }
+            // Steam 兼容层排在 polyfill 之后：require 拦截必须包在 v2 的 makeRequire 外层，
+            // 且求值期门控要早于游戏核心脚本。**只对 v2 会话注入**：v1 没有真 fs 桥，
+            // 把 isNwjs 补成 true 会让 v1 插件在求值期走进桌面 fs 分支却拿到空桩。
+            // 同理要求 v2 垫片**确实已注入**——真 fs 桥由它接管，资产缺失时只装 base+v1
+            // 却广播桌面环境，等于把 v1 的坑原样搬进 v2 的降级形态。
+            // base 缺失时整组已放弃，这里不再单独追加（只有替身而没有 require 是半套配置）。
+            val steamCompatScript: PolyfillScript? =
+                if (shouldInjectSteamCompat(
+                        steamEnabled = steamCompatSession,
+                        v2Session = v2Session,
+                        polyfillResourceKeys = polyfillAssets.map { it.resourceKey },
+                    )
+                ) {
+                    loadAssetOrNull(STEAM_COMPAT_ASSET)?.let {
+                        PolyfillScript(STEAM_COMPAT_RESOURCE_KEY, "window.__tyranorSteamCompatReady", it)
+                    } ?: run {
+                        Log.e(TAG, "steam compat asset missing: $STEAM_COMPAT_ASSET")
+                        null
+                    }
+                } else {
+                    null
+                }
+            val earlyScripts: List<PolyfillScript> = assembleEarlyScripts(polyfillAssets, steamCompatScript)
+            // 会话配置必须先于兼容层求值：它只带 App ID（`getAppId()` 的返回值）。
+            val steamSessionConfig =
+                if (steamCompatScript != null) RpgSteamCompat.sessionConfigScript(readSteamAppId()) else ""
             // 会话版本要传给注入脚本：`__rpg_v12.js` 据此决定「v1 用我们的实现、v2 把
             // 渲染器交还游戏 core」——否则一处补丁会盖掉游戏自己的 textureGC 策略。
             // MZ 额外带 effekseer / audioStreaming 两个字段：Effekseer 桩在 earlyHtml 里
@@ -400,18 +420,19 @@ class RpgMakerActivity : Activity() {
             val effekseerStub = if (webGameType == WebGameType.RPG_MZ) RpgEffekseerGate.effekseerStubScript() else ""
             // 会话配置与会话强相关：即使兼容层资产缺失也要下发，否则 v2 的渲染器
             // 「交还游戏 core」会静默退化成我们的实现，且原因只能从日志间接推断。
-            val earlyHtml = if (polyfillAssets.isEmpty()) {
+            val earlyHtml = if (earlyScripts.isEmpty()) {
                 if (v12Session) sessionConfig + effekseerStub else ""
             } else {
-                sessionConfig + effekseerStub + polyfillAssets.joinToString(separator = "") { script ->
-                    // 键本身已含 `__tyranor__/` 前缀（它同时是 internalResources 的查找键），
-                    // 这里只补前导 '/'，否则会拼成 `/__tyranor__/__tyranor__/...` 而 404
-                    "<script src='${internalResourceUrl(script.resourceKey)}'></script>"
-                } + "<script>if(!($sentinel)){console.error('[tyranor] nw.js compat layer incomplete');}</script>"
+                buildRpgEarlyHtml(
+                    sessionConfig = sessionConfig,
+                    effekseerStub = effekseerStub,
+                    steamSessionConfig = steamSessionConfig,
+                    scripts = earlyScripts.map { it.resourceKey to it.flag },
+                )
             }
             val internalResources = modResources + v1Overlay +
-                polyfillAssets.associate { it.resourceKey to it.bytes }
-            Log.i(TAG, "asset loaded $hookAsset bytes=${lateHook.size} earlyHtml=${earlyHtml.length} polyfill=${polyfillAssets.map { it.resourceKey }} scriptAppends=${scriptAppends.keys} v1Overlay=${v1Overlay.keys} rpgMakerVersion=$rpgMakerVersion v12Session=$v12Session useCoreScriptOverlay=$useCoreScriptOverlay")
+                earlyScripts.associate { it.resourceKey to it.bytes }
+            Log.i(TAG, "asset loaded $hookAsset bytes=${lateHook.size} earlyHtml=${earlyHtml.length} polyfill=${polyfillAssets.map { it.resourceKey }} steamCompat=${steamCompatScript?.resourceKey} scriptAppends=${scriptAppends.keys} v1Overlay=${v1Overlay.keys} rpgMakerVersion=$rpgMakerVersion v12Session=$v12Session useCoreScriptOverlay=$useCoreScriptOverlay")
             val legacyRenderer = intent.getBooleanExtra(LaunchContract.RPG_LEGACY_RENDERER, false)
             InjectionBundle(contentRoot, lateHook, scriptAppends, internalResources, earlyHtml, modHtml, legacyRenderer)
         } catch (error: Throwable) {
@@ -553,6 +574,15 @@ class RpgMakerActivity : Activity() {
     /** 音频流式解码：缺省开（与 EngineSettingsStore.RPG_AUDIO_STREAMING_DEFAULT 一致）。 */
     private fun audioStreamingForSession(): Boolean =
         intent.getBooleanExtra(LaunchContract.RPG_AUDIO_STREAMING, true)
+
+    /**
+     * 游戏根 `steam_appid.txt` 里的 App ID（Steam 兼容层的 `getAppId()` 返回值）。
+     *
+     * 只在该开关打开时读取，默认会话不多做一次磁盘探测；读不到或格式异常由
+     * [RpgSteamCompat.readAppIdFromDir] 返回 null，兼容层退化为 0——开场检查只依赖
+     * `isSubscribedApp()`，缺 App ID 不影响能否启动。
+     */
+    private fun readSteamAppId(): String? = RpgSteamCompat.readAppIdFromDir(gameDir?.let(::File))
 
     /**
      * 取 WebView 的 UA 用来判定 Chromium 主版本。
@@ -1294,14 +1324,9 @@ class RpgMakerActivity : Activity() {
         private const val NWJS_POLYFILL_ASSET = "rpgmaker/__nwjs_polyfill.js"
         private const val NWJS_POLYFILL_V1_EXTRA_ASSET = "rpgmaker/__nwjs_polyfill_v1.js"
         private const val NWJS_POLYFILL_V2_EXTRA_ASSET = "rpgmaker/__nwjs_polyfill_v2.js"
+        // Steam 客户端兼容层：仅设置开关打开时注入，排在 polyfill 之后（见 __steam_compat.js）
+        private const val STEAM_COMPAT_ASSET = "rpgmaker/__steam_compat.js"
 
-        /**
-         * 兼容层的外链地址（内部资源，与 [RPG_MAKER_MOD_CORE_PATH] 同一套 `/__tyranor__/` 命名）。
-         * 必须是首页可以带 Cookie 请求的同源路径，且大小写与注册进 internalResources 的键一致。
-         */
-        private const val NWJS_POLYFILL_RESOURCE = "__tyranor__/nwjs_polyfill.js"
-        private const val NWJS_POLYFILL_V1_RESOURCE = "__tyranor__/nwjs_polyfill_v1.js"
-        private const val NWJS_POLYFILL_V2_RESOURCE = "__tyranor__/nwjs_polyfill_v2.js"
 
         /** v2 会话的尽力物化入口（见 `__nwjs_polyfill_v2.js` 的 `__tyranorLocalStorageFlushAll`）。 */
         private const val FLUSH_LOCAL_STORAGE_JS =
@@ -1450,4 +1475,85 @@ class RpgMakerActivity : Activity() {
             return base.createConfigurationContext(config)
         }
     }
+}
+
+/*
+ * NW.js 垫片与 Steam 兼容层的外链资源键（宿主 ↔ 兼容层契约）：四个键都在文件级 `internal`，供 JVM 测试直接引用。
+ * 四个键都必须是首页可以带 Cookie 请求的同源路径；服务器对资源键与请求 URI 都做小写归一，
+ * 但仍沿用同一写法，便于按字面量检索与断言。
+ */
+internal const val NWJS_POLYFILL_RESOURCE_KEY = "__tyranor__/nwjs_polyfill.js"
+internal const val NWJS_POLYFILL_V1_RESOURCE_KEY = "__tyranor__/nwjs_polyfill_v1.js"
+internal const val NWJS_POLYFILL_V2_RESOURCE_KEY = "__tyranor__/nwjs_polyfill_v2.js"
+internal const val STEAM_COMPAT_RESOURCE_KEY = "__tyranor__/steam_compat.js"
+
+/**
+ * 一份兼容层脚本：外链资源键 + 该脚本加载成功后应设置的全局标记。
+ *
+ * [flag] 用于生成首页末尾的完整性哨兵——只校验**实际注入**的脚本，资产缺失时
+ * 不会因为「期望有 v2」而误报致命错误。
+ */
+internal class PolyfillScript(
+    val resourceKey: String,
+    val flag: String,
+    val bytes: ByteArray,
+)
+
+/**
+ * 装配 `<head>` 前的脚本序列：Steam 兼容层必须排在**所有** polyfill 之后。
+ *
+ * 顺序不是审美问题：v2 垫片会重写 `window.require`，兼容层只有包在它外层才能拦到
+ * `require('greenworks')`；排到前面会被静默覆盖（JVM 与 JS 测试都发现不了）。
+ * 抽成纯函数就是为了让这条不变量能被直接断言。
+ */
+internal fun assembleEarlyScripts(
+    polyfills: List<PolyfillScript>,
+    steamCompat: PolyfillScript?,
+): List<PolyfillScript> = if (steamCompat == null) polyfills else polyfills + steamCompat
+
+/**
+ * 是否注入 Steam 兼容层：开关打开、会话是 v2，且 **base 与 v2 垫片都确实已加入注入列表**。
+ *
+ * 后两条是能力前提，不是形式条件：`TyranorFs` 只在 v2 会话注册，而把 `require('fs')`
+ * 接到真桥的是 `__nwjs_polyfill_v2.js`。资产缺失（打包回归）时只装 base+v1 却广播
+ * 「这是桌面环境」，会让插件在求值期走桌面分支却拿到空 fs 桩——正是 v1 被排除的原因。
+ * 纯函数放在 Activity 之外，JVM 测试不必触碰 Android 类型（本模块
+ * `unitTests.returnDefaultValues = true` 会把任何静态调用静默变成默认值）。
+ */
+internal fun shouldInjectSteamCompat(
+    steamEnabled: Boolean,
+    v2Session: Boolean,
+    polyfillResourceKeys: Collection<String>,
+): Boolean =
+    steamEnabled &&
+        v2Session &&
+        NWJS_POLYFILL_RESOURCE_KEY in polyfillResourceKeys &&
+        NWJS_POLYFILL_V2_RESOURCE_KEY in polyfillResourceKeys
+
+/**
+ * 拼接 `</head>` 之前的兼容层片段：会话配置 → 可选会话配置 → 外链脚本 → 完整性哨兵。
+ *
+ * 抽成纯函数只为一件事：**顺序即执行顺序**，而顺序错了是静默失败。
+ * - 会话配置（`window.__tyranorRpg` / `window.__tyranorSteam`）必须早于读取它的脚本，
+ *   否则 App ID 变 0、渲染器归属判断退化，全程无异常、日志也看不出差别；
+ * - 脚本按 [scripts] 顺序写成外链 `<script src>`，最后由**实际注入**的标记生成哨兵，
+ *   资产缺失时不会因为「期望有 v2」而误报致命错误。
+ *
+ * 参数与空契约：[sessionConfig] 是会话版本配置，[effekseerStub] 是 MZ 的 Effekseer 闸门脚本，
+ * [steamSessionConfig] 是 Steam 会话配置（开关关闭时为空串）；[scripts] 为空时返回空串，
+ * 由调用方决定是否退回「只有配置」的形态（v0 会话不该得到任何片段）。
+ */
+internal fun buildRpgEarlyHtml(
+    sessionConfig: String,
+    effekseerStub: String,
+    steamSessionConfig: String,
+    scripts: List<Pair<String, String>>,
+): String {
+    if (scripts.isEmpty()) return ""
+    val sentinel = scripts.joinToString("&&") { it.second }
+    val tags = scripts.joinToString(separator = "") { (resourceKey, _) ->
+        "<script src='${internalResourceUrl(resourceKey)}'></script>"
+    }
+    return sessionConfig + effekseerStub + steamSessionConfig + tags +
+        "<script>if(!($sentinel)){console.error('[tyranor] nw.js compat layer incomplete');}</script>"
 }
