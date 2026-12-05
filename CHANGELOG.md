@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 修复引擎页 Ren'Py 安装状态：8.5.0 与 8.5.3 共用包名，版本为 `auto` 时按已安装的运行时显示（8.6 / 8.5.3 / 8.5.0 / 7.7.1 任一），不再把已安装的 8.5.3 判成未安装；显式版本仍按该版本严格判定。
+
 - 接入 SoftPAL（sena-rs）内置运行时：新增 `SOFTPAL` 引擎识别（`data/archive.dat`、根 `archive.dat`/`Script.src`、`data.pac`/`csv.pac` + 根 `koikake.exe`/`PAL.dll`、`File/Text/Mem/Point.dat` 至少三类）、`sena_*` 全局与单游戏设置（编码、语言、整数倍缩放、调试日志），以及游戏目录 `save/` 的文件存档管理。运行库固定 sena-rs `5ea58b0` 并附 `0001-audio-master-mute` 本地补丁；beta-release 新增 `tools/sena/verify_provenance.py` 校验字节、哈希、API 26、16 KB 页对齐、系统库依赖与必需导出。宿主在 `onPause`/`onResume` 通过本地补丁新增的 `sena_host_set_audio_paused` 静音与恢复主混音；真实 Koikake 样本已通过标题→ADV、暂停/恢复与退出冒烟，多机型与存档槽位往返未验收。
 
 - 修复 SoftPAL 设置入口：全局设置因引擎卡片未启用而不可达，单游戏设置页在 debug 包触发 `VerifyError`（巨型 Composable lambda 捕获超过 JVM 参数上限）；四项设置现已在全局与单游戏页完成设备截图验收。
