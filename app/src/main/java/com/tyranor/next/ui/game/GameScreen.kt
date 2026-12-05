@@ -312,8 +312,8 @@ fun GameScreen(
     }
 
     // 扫描游戏库：每次按扫描目录全量重建，删除/改名/移动后的旧缓存条目会被清理。
+    // 忙碌时由 ViewModel 登记待补扫并在扫描/刮削结束后自动补发，页面不再自行轮询。
     fun scanLibrary() {
-        if (libraryState.scanning || scrapeTaskState.running) return
         onScanLibrary()
     }
 
@@ -328,7 +328,7 @@ fun GameScreen(
                                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                         )
                     }
-                    // 保存根目录后立即全量扫描
+                    // 保存根目录后立即全量扫描（忙时由 ViewModel 的待补扫兜底）
                     GameLibraryFacade.saveRoot(context, u)
                 }
                 scanLibrary()
@@ -445,7 +445,7 @@ private fun GameLibraryContent(
     // 「添加游戏」分支流程：null=关闭；CHOICE=分支弹窗，PC/ANDROID=对应二级添加弹窗
     var addGameStep by rememberSaveable { mutableStateOf<AddGameStep?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    // 动效：扫描 / 刮削在忙时再点被拒绝 → 图标抖一下（只改绘制图层）
+    // 动效：扫描 / 刮削在忙时再点 → 图标抖一下并登记补扫（只改绘制图层）
     var scanRejects by remember { mutableIntStateOf(0) }
     var coverRejects by remember { mutableIntStateOf(0) }
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
@@ -617,7 +617,7 @@ private fun GameLibraryContent(
                         onCoachAnchorChanged(CoachAnchor.GAME_SCAN, it)
                     },
                 ) {
-                    // 扫描进行中：扫描图标缓缓呼吸；忙时再点被拒绝 → 抖一下
+                    // 扫描进行中：扫描图标缓缓呼吸；忙时再点 → 抖一下并登记补扫
                     Box(
                         Modifier
                             .shakeOnTrigger(scanRejects, amplitude = 4.dp)
@@ -748,6 +748,8 @@ private fun GameLibraryContent(
     when (addGameStep) {
         AddGameStep.CHOICE -> AddGameDialog(
             onDismiss = { addGameStep = null },
+            // 扫描添加直接走目录选择（SAF），无需二级弹窗：先关本弹窗再启动选择器
+            onAddFolder = { addGameStep = null; dirPickerLaunch() },
             onAddPc = { addGameStep = AddGameStep.PC },
             onAddAndroid = { addGameStep = AddGameStep.ANDROID },
         )
