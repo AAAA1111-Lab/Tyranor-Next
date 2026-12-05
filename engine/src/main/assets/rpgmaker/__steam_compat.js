@@ -382,7 +382,10 @@
         gatingEnabled = false;
         warn(reason + "；本次会话不再维持桌面环境模拟");
         try {
-            if (!pinned.utils && window.Utils) {
+            // 不按 pinned.utils 跳过：该标记只表示「某次安装过访问器」，不记录对象身份。
+            // 游戏若替换了 window.Utils，新对象上的 isNwjs 还没被钉过；旧对象上的访问器
+            // setter 是空实现，这次赋值会被吞掉、不影响它（getter 读 gatingEnabled 仍为 false）。
+            if (window.Utils) {
                 window.Utils.isNwjs = falseFn;
                 // 赋值也可能被非写属性吞掉：此时原生实现仍可能回答 true，
                 // 与关闭开关时的既有竞态相同，补一条 warn 免得把「没维持」看成「已恢复」。

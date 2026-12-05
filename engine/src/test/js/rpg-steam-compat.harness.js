@@ -804,6 +804,43 @@ console.log('\n==== 16c isLocalMode 是空 setter 访问器 ====');
 }
 
 // ---------------------------------------------------------------------------
+// 16d 游戏替换了 window.Utils：abort 仍要处理新对象（pinned.utils 不记录对象身份）
+// ---------------------------------------------------------------------------
+console.log('\n==== 16d 替换 Utils 后 fail-closed ====');
+{
+    // 这个用例故意不加载 base 垫片：垫片自己的 100ms pin 会把替换后的 Utils.isNwjs
+    // 重新钉成 false，从而掩盖本层是否真的处理了新对象。这里只给一个最小 require，
+    // 让 wrapRequire 成功、门控成立，其余行为都在本层内。
+    const env = makeEnv();
+    env.run("window.require = function (name) { return {}; };", 'stub-require');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    env.run(`
+        function Utils() {}
+        Utils.isNwjs = function () { return true; };
+    `, 'rpg_core.js');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    // load 时 StorageManager 还没出现：本层在当前 Utils 上装访问器（pinned.utils = true）
+    env.fire('load');
+    // 游戏随后整对象替换
+    env.run("window.Utils = { isNwjs: function () { return true; } };", 'plugin-replaces-utils');
+    // 之后存档模式才出现且钉不住 → abortGating 必须处理**当前**对象
+    env.run(`
+        window.StorageManager = function StorageManager() {};
+        Object.defineProperty(window.StorageManager, 'isLocalMode', {
+            configurable: false,
+            writable: false,
+            value: function () { return true; }
+        });
+    `, 'rpg_managers.js');
+    env.flushIntervals();
+    check('16d 替换后的 Utils 也被置为 false',
+        env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
+    check('16d 仍留下 fail-closed 的 warn',
+        env.warnings().some((message) => message.indexOf('isLocalMode 无法固定为 false') >= 0),
+        () => env.warnings());
+}
+
+// ---------------------------------------------------------------------------
 // 17. 已知边界：求值期被插件捕获的 isNwjs 不可回收（当前行为，钉住以免误以为能收口）
 // ---------------------------------------------------------------------------
 console.log('\n==== 17 捕获式引用不可回收 ====');
