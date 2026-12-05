@@ -100,8 +100,9 @@
     };
 
     // Steam 客户端语言名（greenworks 的 getCurrentUILanguage / getCurrentGameLanguage 返回值）。
-    // 真机拿不到 Steam 客户端，退而用宿主 WebView 的 UI 语言：固定回 english 会让按
-    // getGameLanguage() 切资源/字体的作品在中文、日文设备上落到英文分支。
+    // 真机拿不到 Steam 客户端，退而用 WebView 的 `navigator.language`（通常等于系统/应用
+    // 语言，不是 Steam 客户端语言）：固定回 english 会让按 getGameLanguage() 切资源/字体的
+    // 作品在中文、日文设备上落到英文分支。
     var LANGUAGE_BY_PREFIX = {
         en: "english", ja: "japanese", ko: "koreana", zh: "schinese",
         fr: "french", de: "german", es: "spanish", ru: "russian",
