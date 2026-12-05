@@ -25,6 +25,9 @@
 </p>
 
 多种个性化设置（部分展示）
+
+在「应用设置 → 外观 → 背景图片」中设置自定义背景图，切换外观主题时会沿用这张图。
+
 <p align="center">
   <img src="screenshots/index4.png" alt="Tyranor Next" width="900" />
 </p>
