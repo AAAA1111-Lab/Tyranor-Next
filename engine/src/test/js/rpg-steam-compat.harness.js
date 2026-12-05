@@ -10,7 +10,7 @@
 // 「垫片 → 会话配置 + 兼容层 → 核心 → 插件 → load」的顺序求值（第 13 节另测核心在前）。
 //
 // 覆盖：
-//   1 前置：开关关闭（不注入本层）时，Steam 门槛仍为 false —— 复现待修行为
+//   1 前置：开关关闭（不注入本层）时，Steam 门槛仍为 false —— 关闭态基线（与既有垫片一致）
 //   2 求值期：Utils.isNwjs() 为 true、StorageManager.isLocalMode() 恒为 false、轮询周期
 //   3 替身模块：getAppId/语言/成就/DLC/云存档，未建模 API 的 typeof 与 in 一致且回调不丢
 //   4 require 别名：JoiPlay 四别名 + 相对写法命中；`./lib/greenworks-win64` 与 resolve 语义
@@ -28,10 +28,13 @@
 //  15 没有真 fs：不广播桌面环境（fs 只是空桩）；只认 `__tyranorFsState.real`、伪造的
 //     函数形态桥与「桥在但无标记」都不算数
 //  15b 标记写了非 true：即便桥对象还在也不广播
-//  16 isLocalMode 不可固定（不可写 / 不可重定义 / 空 setter 访问器）：fail-closed 停止维持，
+//  15c `__tyranorFsState` 的 getter 抛错：不门控、不抛错、留 warn
+//  16 isLocalMode 不可固定（不可重定义且不可写 / 空 setter 访问器）：fail-closed 停止维持，
 //     且不留 8ms 轮询（16b 后续 tick 才失败、16c 空 setter、16d 整对象替换、
-//     16e 赋值不可改写、16f getter 抛错、16g 同对象重定义不得调用游戏 setter、
-//     16h 兜底赋值被吞时留「无法收口」warn 且不静默早退、16k 替换后又换回原对象按身份跳过写入）
+//     16e 赋值不可改写、16f getter 抛错、16g 同对象重定义不得调用游戏 setter（本层 abort
+//     不写被钉对象）、16h 兜底赋值被吞时留「无法收口」warn 且不静默早退、
+//     16i frozen 替换后收口失败（轮询到 60s 才清）、16j 兜底赋值成功路径不得误报、
+//     16k 替换后又换回原对象按身份跳过写入）
 //  17 已知边界：求值期被捕获的 isNwjs 函数/返回值不可回收（钉住当前行为）
 //  18 语言映射（zh 简繁 / ja / ko / 空 language 回退 / 无 navigator.language）
 //  19 MZ 会话：插件成功路径、恢复点、无真 fs（MZ corescript 未入库，桩与 MV 同形，
@@ -295,7 +298,7 @@ function bootSession(options) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. 前置：开关关闭时不注入本层，Steam 门槛仍是 false（复现待修行为）
+// 1. 前置：开关关闭时不注入本层，Steam 门槛仍是 false（关闭态基线：与既有垫片一致）
 // ---------------------------------------------------------------------------
 console.log('\n==== 1 前置：开关关闭（不注入兼容层）====');
 {
@@ -825,7 +828,7 @@ console.log('\n==== 15b 标记否决 ====');
 
 // 16. 存档模式钉不住（游戏把 isLocalMode 定义成不可重定义且不可写）：fail-closed
 //     注意：16/16b/16c 的 isNwjs 断言会被垫片的 100ms pin 兜底（它是 false），
-//     本层 abort 写入的隔离验证在 16d/16e；这三条真正覆盖的是 warn 与定时器收口。
+//     本层 abort 写入的隔离验证在 16d/16e/16g/16k；这三条真正覆盖的是 warn 与定时器收口。
 // ---------------------------------------------------------------------------
 console.log('\n==== 16 isLocalMode 不可固定 ====');
 {
@@ -1131,7 +1134,8 @@ console.log('\n==== 16h 兜底赋值被吞 ====');
         env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
     // pagehide 与 60s 兜底走同一条收口路径：先在这里触发，才能在兜底清定时器之前
     // 观察「短周期轮询确实被 pagehide 清掉」，否则这条断言会被兜底顺带满足。
-    // 顺序上不碰后面的 60s 断言：兜底定时器仍在，且「无法收口」的计数不变。
+    // pagehide 先清掉定时器，因此下面那条 60s「清轮询」在本夹具内不再有检测力；
+    // 60s 路径自身的 clearInterval 由第 10 节与 16f/16i 覆盖。
     env.fire('pagehide');
     check('16h pagehide 后「无法收口」仍只报一次',
         env.warnings().filter((m) => m.indexOf('无法收口') >= 0).length === 1,
@@ -1256,8 +1260,10 @@ console.log('\n==== 16k 替换后又换回原对象 ====');
         env.sandbox.__oldSetterHits === 0, () => env.sandbox.__oldSetterHits);
     check('16k 已知边界：值停在 true（本层不抢回被钉对象）',
         env.sandbox.Utils.isNwjs() === true, () => env.sandbox.Utils.isNwjs());
-    check('16k 已知边界：只留 abort 主 warn，没有「未能置回 false」',
-        env.warnings().filter((m) => m.indexOf('isLocalMode 无法固定为 false') >= 0).length === 1 &&
+    check('16k 前提：abort 主 warn 恰好一次',
+        env.warnings().filter((m) => m.indexOf('isLocalMode 无法固定为 false') >= 0).length === 1,
+        () => env.warnings());
+    check('16k 不产生「未能置回 false」',
         !env.warnings().some((m) => m.indexOf('未能置回 false') >= 0),
         () => env.warnings());
 }
@@ -1298,7 +1304,7 @@ console.log('\n==== 18 语言映射 ====');
 }
 
 // ---------------------------------------------------------------------------
-// 19. MZ 形态：同一份资产在 MZ 会话的插件成功路径 / 无真 fs / fail-closed
+// 19. MZ 形态：同一份资产在 MZ 会话的插件成功路径 / 无真 fs
 // （MZ corescript 未入库，这里用同形桩；不代表真实 MZ 核心行为）
 // ---------------------------------------------------------------------------
 console.log('\n==== 19 MZ 会话 ====');

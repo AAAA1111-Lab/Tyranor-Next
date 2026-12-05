@@ -86,7 +86,7 @@
 | PSP                  | `.pbp`、`.cso`、`.iso`、`.chd`                                         | 外置 PPSSPP 模拟器                 |
 | Nintendo Switch      | `.nsp`、`.xci`、`.nca`、`.nro`                                         | 外置 Eden 模拟器                   |
 
-RPG Maker MV/MZ 的 TynMV-0.2 与 TynMZ-0.2 会话可按引擎全局或单游戏打开「Steam 客户端兼容」（默认关闭）：它让依赖 Steamworks（greenworks）的作品可通过开场所有权检查，存档仍按本应用的方式保存；关闭时行为与原先一致；仅在 v2 会话且运行环境满足门控前提时生效（`require` 拦截、真 fs 就绪、存档模式可钉），前提不满足时行为与关闭一致。该功能尚未在真机与商业样本上验收。
+RPG Maker MV/MZ 的 TynMV-0.2 与 TynMZ-0.2 会话可按引擎全局或单游戏打开「Steam 客户端兼容」（默认关闭）：它让依赖 Steamworks（greenworks）的作品可通过开场所有权检查，存档仍按本应用的方式保存；关闭时行为与原先一致；仅在 v2 会话且运行环境满足门控前提时生效（`require` 拦截、真 fs 就绪、存档模式可钉）；前提不满足时只是不广播桌面模拟——若 `require` 拦截已装上，greenworks 替身仍可解析（这一点与关闭态不同）。该功能尚未在真机与商业样本上验收。
 
 ### 平台与文件要求
 

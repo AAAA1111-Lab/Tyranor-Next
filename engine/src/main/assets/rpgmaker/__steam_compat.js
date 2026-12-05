@@ -50,7 +50,7 @@
 //   - 两个访问器保留 `configurable: true`：游戏若在求值期后自行 `defineProperty` 覆盖，
 //     本层不会抢回（与既有垫片 pin 的暴露面相同），`isLocalMode` 的钉死也可能被同一手法改写。
 //   - 门控只钉一次：游戏若在 pin 之后**整对象替换** `StorageManager`，新对象不再被钉
-//     （`Utils` 被替换时 abort 仍会写 false，见 `abortGating`）。
+//     （`Utils` 被替换时 abort 只对未被本层钉过、或已被整对象替换的当前 `Utils` 写 false；换回被钉对象时跳过，避免触发游戏 setter，见 `abortGating`）。
 //   - 云存档文件接口一律返回失败（没有 Steam 云；伪造「写成功」会让插件跳过自己的
 //     存档回退，重开即丢数据）。
 //
