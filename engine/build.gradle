@@ -84,6 +84,7 @@ dependencies {
  *   覆盖 Effekseer 闸门、`_stretchHeight`、存档桥、超宽纹理降采样与就绪探针。
  * - `rpg-steam-compat.harness.js`：可选的 Steam 客户端兼容层（`__steam_compat.js`），
  *   覆盖 greenworks 替身、require 别名、Boot 阶段 `isNwjs`/`isLocalMode` 门控与 load 恢复点。
+ * - `tyrano-centering.harness.js`：Tyrano 居中规则、相机兼容范围及延时布局。
  */
 def skipJsHarness = providers.gradleProperty('skipJsHarness').isPresent()
 
@@ -131,9 +132,15 @@ registerNodeHarness(
     'rpg-steam-compat.harness.js',
     'Runs the RPG Maker Steam client compatibility JS harness (requires Node.js).'
 )
+registerNodeHarness(
+    'jsTyranoCenteringHarness',
+    'tyrano-centering.harness.js',
+    'Runs the Tyrano centering JS harness (requires Node.js).'
+)
 
 tasks.named('check') {
-    dependsOn 'jsHarness', 'jsSaveIdentityHarness', 'jsMzRuntimeHarness', 'jsSteamCompatHarness'
+    dependsOn 'jsHarness', 'jsSaveIdentityHarness', 'jsMzRuntimeHarness', 'jsSteamCompatHarness',
+        'jsTyranoCenteringHarness'
 }
 
 // Each filter family owns its registration and assets; no optional filter IDs in shared code.
