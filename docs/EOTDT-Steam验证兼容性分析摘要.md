@@ -79,7 +79,8 @@ win32/win64 的 `.node`，且 v2 的 `require` 没有 `.node` 解析）；Androi
 1. 用 Winlator 等外置 Windows 环境运行 Steam 版（真 Steam 客户端完成校验）；
 2. 用 Steam Link / Remote Play 串流已购副本；
 3. 使用开发者提供的非 Steam / 移动版构建；
-4. 若只是研究兼容性，保留当前行为（提示后退回标题）即可。
+4. 若只是研究兼容性，保留当前行为（提示后退回标题）即可。（历史口径：现在也可以
+   显式打开 `rpg_steam_compat` 走可选兼容路径，默认关闭。）
 
 ## 5. 本次未做
 

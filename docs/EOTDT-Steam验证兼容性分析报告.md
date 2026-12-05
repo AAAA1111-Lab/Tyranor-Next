@@ -395,7 +395,7 @@ greenworks-win64.node   1,420,800 B
   `isSubscribedApp` 返回 false；
 - `require` 返回真值但 `initAPI` 抛错 → 不在 catch 内，IIFE 中断，
   `OrangeGreenworks` 全局可能未赋值；本作在 v2 走不到这一步，因为 `require`
-  会先失败。
+  会先失败。（历史口径：打开 `rpg_steam_compat` 后 `require` 已被替身接走，本段前提不再成立，见文首实施状态。）
 
 ---
 
@@ -411,10 +411,12 @@ sessionConfig
 + <script src="/__tyranor__/nwjs_polyfill.js"></script>
 + <script src="/__tyranor__/nwjs_polyfill_v1.js"></script>
 + <script src="/__tyranor__/nwjs_polyfill_v2.js"></script>
++ <script src="/__tyranor__/steam_compat.js"></script>   ← 仅 rpg_steam_compat 打开时
 + 哨兵脚本
 ```
 
-（`RpgMakerActivity.kt:348-371`、`:403-410`；`ARCHITECTURE.md:124`。）
+（历史口径：开关打开时会多一个兼容层外链，顺序即上面的末尾；见文首实施状态与
+`ARCHITECTURE.md` 对应段落。）
 
 base 脚本在 `</head>` 前同步执行，v1/v2 依次执行；随后浏览器才解析 `<body>` 里的
 `rpg_core.js`、…、`plugins.js`、`main.js`。
@@ -620,7 +622,8 @@ try {
 
 要过校验，必须再加一个**假 greenworks**（让 `require('./greenworks')` 返回一个
 `isSubscribedApp() => true` 的对象）——那就是 JoiPlay 的路线，属于绕过正版校验，
-见 §9。
+见 §9。（历史口径：后续以默认关闭的 `rpg_steam_compat` 提供了这条路线；本段描述的是
+当时的实现选择。）
 
 ### 5.7 排除的其他解释
 
@@ -948,8 +951,10 @@ true，改变 MV 的存档路径与 `DataManager.isThisGameFile` 语义（见 §
 4. **性质**：这是 Steam 所有权校验，不是 TynMV 的加载/兼容 bug；TynMV 的行为是
    如实的“无 Steam”反馈。
 5. **建议**：不要在引擎里伪造 Steam 所有权；用 Winlator + 真 Steam、Steam Link、
-   官方非 Steam/移动版等合法路径。
-6. **本次改动**：没有修改引擎代码；报告与复现脚本只存在于工作区。
+   官方非 Steam/移动版等合法路径。（历史口径：该建议已被默认关闭的 `rpg_steam_compat`
+   取代，见文首实施状态。）
+6. **本次改动**：没有修改引擎代码；报告与复现脚本只存在于工作区。（历史口径：后续
+   新增了可选的 `__steam_compat.js` 兼容层与开关，默认关闭。）
 
 ---
 
