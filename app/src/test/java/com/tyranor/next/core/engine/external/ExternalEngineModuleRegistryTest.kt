@@ -125,6 +125,34 @@ class ExternalEngineModuleRegistryTest {
     }
 
     @Test
+    fun renpyEnginePageStatusTracksGenerationCoverage() {
+        fun status(configured: String, vararg installed: String) =
+            ExternalEngineModuleRegistry.renpyEnginePageStatus(configured, installed.toSet())
+
+        // auto：8.5.x（二选一）+ 7.7.1 + 8.6 三格齐全才是已安装
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Installed, status(EngineSettingsStore.RENPY_AUTO, "renpy853", "renpy77", "renpy86"))
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Installed, status(EngineSettingsStore.RENPY_AUTO, "renpy85", "renpy77", "renpy86"))
+        // 装了但不全
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Partial, status(EngineSettingsStore.RENPY_AUTO, "renpy853"))
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Partial, status(EngineSettingsStore.RENPY_AUTO, "renpy85"))
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Partial, status(EngineSettingsStore.RENPY_AUTO, "renpy77"))
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Partial, status(EngineSettingsStore.RENPY_AUTO, "renpy86"))
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Partial, status(EngineSettingsStore.RENPY_AUTO, "renpy853", "renpy86"))
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Partial, status(EngineSettingsStore.RENPY_AUTO, "renpy853", "renpy77"))
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Partial, status(EngineSettingsStore.RENPY_AUTO, "renpy77", "renpy86"))
+        // 一个都没装
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Uninstalled, status(EngineSettingsStore.RENPY_AUTO))
+        // 非 auto 的配置值同样按 auto 归组处理
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Partial, status(" AUTO ", "renpy853"))
+
+        // 显式版本仍按该版本严格二态，不受其它已装代际影响
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Installed, status(EngineSettingsStore.RENPY_853, "renpy853"))
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Uninstalled, status(EngineSettingsStore.RENPY_850, "renpy853", "renpy77", "renpy86"))
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Uninstalled, status(EngineSettingsStore.RENPY_86, "renpy853", "renpy77"))
+        assertEquals(ExternalEngineModuleRegistry.RenpyEnginePageStatus.Installed, status(EngineSettingsStore.RENPY_77, "renpy77"))
+    }
+
+    @Test
     fun resolveModulePicksVersionTargetForRenpy() {
         // 全局/生效版本决定 Ren'Py 目标模块（而非「任一版本已装」），与启动/下载一致
         assertSame(RenPy77ExternalEngineModule, ExternalEngineModuleRegistry.resolveModule(EngineType.RENPY, EngineSettingsStore.RENPY_77))

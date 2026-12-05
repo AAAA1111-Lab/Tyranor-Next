@@ -70,9 +70,9 @@ object ExternalEngineModuleRegistry {
      * 8.5.0 与 8.5.3 共用包名，auto 若固定回落到 8.5.0，会把已安装的 8.5.3 判成未安装；
      * 没有任何 Ren'Py 运行时安装时回到 auto，由调用方按默认 8.5.0 显示未安装。
      *
-     * 仅用于引擎页展示：行状态是「任一 Ren'Py 运行时已安装」的引擎级汇总，偏好顺序当前不影响
-     * 可见状态；启动链仍按每个游戏的 script_version 选择模块（见 [resolveRenpyModule]），
-     * 打勾不代表每个 auto 游戏都能启动。
+     * 只决定行的代表模块（弹窗入口与更新提示用）；行上打勾/问号/红叉由
+     * [renpyEnginePageStatus] 按代际齐全度判定。启动链仍按每个游戏的 script_version 选择模块
+     * （见 [resolveRenpyModule]），行状态不代表每个 auto 游戏都能启动。
      * [configuredVersion] 须为 `EngineSettingsStore.getRenpyVersion` 的归一化结果。
      */
     fun enginePageRenpyVersion(configuredVersion: String, installedModuleIds: Set<String>): String =
@@ -83,6 +83,46 @@ object ExternalEngineModuleRegistry {
                 moduleForRenpyVersion(version)?.let { it.id in installedModuleIds } == true
             } ?: configuredVersion
         }
+
+    /** 引擎页 Ren'Py 行的安装状态：代际齐全 / 部分安装 / 一个都没装。 */
+    enum class RenpyEnginePageStatus { Installed, Partial, Uninstalled }
+
+    /**
+     * Ren'Py 代际分组：8.5.0 与 8.5.3 共用包名，设备上只能装其中一个，计为一格；
+     * 7.7.1 与 8.6 各计一格。三格齐全才算引擎页 Ren'Py 行「全部就绪」。
+     */
+    private val RENPY_GENERATION_GROUPS = listOf(
+        listOf(EngineSettingsStore.RENPY_850, EngineSettingsStore.RENPY_853),
+        listOf(EngineSettingsStore.RENPY_77),
+        listOf(EngineSettingsStore.RENPY_86),
+    )
+
+    /**
+     * 引擎页 Ren'Py 行的安装状态。显式版本按该版本严格判定（装了即 Installed，否则 Uninstalled）；
+     * `auto` 按代际分组统计：三组都装了 Installed，一组都没有 Uninstalled，其余 Partial。
+     *
+     * 行状态是引擎级汇总，与启动链无关：启动仍按每个游戏的 script_version 选模块（见 [resolveRenpyModule]），
+     * Partial 只表示缺少部分代际运行时，不代表已装代际的游戏不能启动。
+     * [configuredVersion] 须为 `EngineSettingsStore.getRenpyVersion` 的归一化结果。
+     */
+    fun renpyEnginePageStatus(configuredVersion: String, installedModuleIds: Set<String>): RenpyEnginePageStatus {
+        if (configuredVersion.trim().lowercase(Locale.ROOT) != EngineSettingsStore.RENPY_AUTO) {
+            val module = moduleForRenpyVersion(configuredVersion) ?: RenPyExternalEngineModule
+            return if (module.id in installedModuleIds) {
+                RenpyEnginePageStatus.Installed
+            } else {
+                RenpyEnginePageStatus.Uninstalled
+            }
+        }
+        val installedGroups = RENPY_GENERATION_GROUPS.count { group ->
+            group.any { version -> moduleForRenpyVersion(version)?.id?.let { it in installedModuleIds } == true }
+        }
+        return when (installedGroups) {
+            0 -> RenpyEnginePageStatus.Uninstalled
+            RENPY_GENERATION_GROUPS.size -> RenpyEnginePageStatus.Installed
+            else -> RenpyEnginePageStatus.Partial
+        }
+    }
 
     /**
      * 按内部别名查找模块。仅用于兼容历史扫描数据与测试；当前启动不走此路径——
