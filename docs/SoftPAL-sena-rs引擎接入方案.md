@@ -82,13 +82,14 @@ Manifest（放在 `engine/src/main/AndroidManifest.xml`，字段对齐 FVP `FvpA
 
 宿主 `com/core/sena/SenaActivity.java`：
 
-- `onCreate`：解析 `PATH` → `NativeSena.initAndroidContext` → `create(null, w, h, 1.0, root, nls, lang)`；失败时按 App 语言显示宿主 Toast 并关闭 Activity。
+- `onCreate` 挂载 `EngineStartupOverlay`，沿用启动契约提供的主题色、游戏名、封面和应用图标。完成首次绘制后在宿主主线程初始化 JNI 和游戏会话。同步原生初始化期间，已显示的加载界面保留当前画面。
+- 首张有效 RGBA 位图进入 `onDraw` 后，宿主将就绪信号交给公共加载界面。前台有焦点且无原生消息框时累计 120 秒仍未绘制首帧，或初始化失败时，加载界面转入错误提示。失败时结束游玩时长计时，玩家可按两次返回退出。
 - 呈现：`SenaFrameView`（适配缩放或整数倍缩放，固定双线性采样），`Bitmap.Config.ARGB_8888` + `copyPixelsFromBuffer`；**首帧前不画**（`generation==0`），首帧后以 `frame_width/height` 建 Bitmap 与 letterbox。仅在帧 generation 变化时拷贝；窗口变化由 View 重新计算缩放；逻辑帧尺寸变化时用 resize 同步引擎的触摸坐标系。
 - 循环：`Choreographer` → `step(dt)`；`dt` 夹 0–250 ms，默认按 60 fps 节流（累积 dt），避免 120 Hz 双倍 CPU。
 - 消息框状态机：
   - 回调内复制 title/message（指针只在下一次 step 前有效），按 `request_id` 去重；
   - 用 `KrDialogStyle` 展示单按钮消息。按确认或返回，以及遇到未知 kind、Activity 停止或销毁时，提交一次 `submit(id, 0)`；
-  - 确认后 `submit(id, 0)` → 继续 `step` → 收到 2 → 关循环并 `finish()`；
+  - 确认后 `submit(id, 0)` → 继续 `step` → 收到 2 → 停止帧循环。加载界面仍可见时转入失败态，退场完成后的错误沿用原退出流程。
   - `onDestroy` 顺序：停 Choreographer → 收尾消息框 → 注销回调 → `destroy(handle)` → 清除宿主登记。主动关闭的宿主随后结束专用进程。
 - 触摸：用 `SenaFrameView` 的 `toFrame()` 反变换；从留黑区域开始的触摸被忽略。追踪中的触点移出后抬起时，在最后有效坐标发送取消。仅追踪一个触点，右键和键盘取决于对应可选导出。
 - 生命周期：`onPause` 停泵、释放输入并静音；`onResume` 恢复帧泵和主混音。前台时长沿用 App 的生命周期检查点，暂停时同步落盘。
@@ -137,7 +138,7 @@ target_compile_features(sena_bridge PRIVATE cxx_std_17)
 | `LAUNCH_MODE_SOFTPAL` | `internal.softpal` |
 
 - `EngineLauncher.buildIntent`（`EngineLauncher.kt:1320-1458`）新增 `EngineType.SOFTPAL -> buildSenaIntent(...)`；`buildSenaIntent` 与 `buildFvpIntent` 同构，复用运行库 ensure 与 `needsAllFilesAccess`。
-- App 在启动前拒绝与已有 SoftPAL 会话冲突的其他游戏（`SenaAlreadyRunning`）和不可用的存档目录（`SenaSaveLocationUnavailable`），并显示对应三语文案。宿主处理竞态下送达的重复 Intent，并用 Toast 提示初始化失败。
+- App 在启动前拒绝与已有 SoftPAL 会话冲突的其他游戏（`SenaAlreadyRunning`）和不可用的存档目录（`SenaSaveLocationUnavailable`），并显示对应三语文案。宿主处理竞态下送达的重复 Intent，并在共用加载界面显示初始化失败。
 - 实现沿用项目 minSdk 26，API 26 真机冒烟待验（见 §10）。
 
 ### 3.6 设置
@@ -305,4 +306,5 @@ ANDROID_NDK_HOME=$HOME/Library/Android/sdk/ndk/28.0.13004108 \
 - 全屏修复（2026-12-05）：宿主增加 `WindowInsetsControllerCompat` + legacy `FLAG_FULLSCREEN`/`IMMERSIVE_STICKY` 与短边挖孔配置；真机 `screencap` 实时画面确认状态栏/导航栏隐藏（`UiAutomation.takeScreenshot` 仍带系统栏，属采集差异）。
 - 同步门禁复核（Q5）：`SaveSyncRuntime` 从 Manifest 识别 `:sena`，以 `ROOT_URI` 登记活动会话；宿主身份或记录缺失时按忙碌处理。SoftPAL 沿用通用 WebDAV 同步路径和忙碌门禁，尚无 SoftPAL 存档同步的设备端到端记录。
 - 审查修复复验（2026-12-05，TB375FC / API 36）：在隔离包中使用 Koikake 副本运行五项 Sena 设备用例，全部通过。宿主用例确认黑边抬手发送 `CANCEL`、重复 Intent 保留原会话、首次返回后保持运行、二次返回后清理登记并写入新的闭合时长检查点。后台静音及恢复日志通过，已人工核对标题进入 ADV 和两处设置页的四项选项。未传 opt-in 时，设置用例按前置条件跳过。
+- 统一加载界面复验（2026-12-05，TB375FC / API 36）：使用隔离包及 Koikake 副本运行六项 Sena 设备用例，全部通过。实机截图确认启动频谱、游戏名和本地化失败页。设备用例验证游戏首帧到揭层的顺序、失败时结算游玩时长及双返回退出。关闭系统动画后复跑正常启动，首帧仍能解除遮罩。
 - 未覆盖项目见 §10。
