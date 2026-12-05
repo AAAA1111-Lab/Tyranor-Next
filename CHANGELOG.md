@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- RPG Maker MV/MZ 新增可选的「Steam 客户端兼容」（`rpg_steam_compat`，全局 + 单游戏覆盖，默认关闭，仅 TynMV-0.2 / TynMZ-0.2 会话生效）。打开后该会话在游戏脚本求值阶段模拟 Steam 桌面环境：`require('greenworks')` 及同款别名返回内置替身（`isSubscribedApp()` 恒真、`getAppId()` 取 `steam_appid.txt`），`Utils.isNwjs()` 暂为 true，使依赖 Steamworks 所有权检查的作品可通过开场检查；`window.load` 后 `isNwjs` 立即恢复 false，`StorageManager.isLocalMode()` 在门控生效期间为 false，存档仍走 Web 存档。门控有前提：`require` 拦截、真 fs 的 `__tyranorFsState.real === true`、`isLocalMode` 可回读确认。`require` 不可用时与关闭一致；真 fs 不满足时不启用门控；`isLocalMode` 钉不住时 fail-closed 停止维持（`require` 替身仍可解析）。三种情况都留 warn。非 v2 会话、开关关闭或 `require` 不可用时行为与既有垫片一致。真机与商业样本尚未验收。
+- RPG Maker MV/MZ 新增可选的「Steam 客户端兼容」（`rpg_steam_compat`，全局 + 单游戏覆盖，默认关闭，仅 TynMV-0.2 / TynMZ-0.2 会话生效）。打开后该会话在游戏脚本求值阶段模拟 Steam 桌面环境：`require('greenworks')` 及同款别名返回内置替身（`isSubscribedApp()` 恒真、`getAppId()` 取 `steam_appid.txt`），`Utils.isNwjs()` 暂为 true，使依赖 Steamworks 所有权检查的作品可通过开场检查；`window.load` 后 `isNwjs` 立即恢复 false，`StorageManager.isLocalMode()` 在门控生效期间为 false，存档仍走 Web 存档。门控有前提：`require` 拦截、真 fs 的 `__tyranorFsState.real === true`、`isLocalMode` 可回读确认。真 fs 不满足时不启用门控；`isLocalMode` 钉不住时 fail-closed 停止维持（`require` 替身仍可解析）。两种情况都留 warn。非 v2 会话、开关关闭或 `require` 不可用时行为与既有垫片一致。真机与商业样本尚未验收。
 
 - 「添加游戏」弹窗新增「添加文件夹」快捷入口：扫描入库与手动添加（指定 exe / 安卓应用）按场景区分，已有游戏时也能直接添加扫描目录；添加目录或手动扫描在忙时，会在当前任务结束后自动补扫（最多重试 3 次）。
 

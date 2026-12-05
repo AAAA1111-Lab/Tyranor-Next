@@ -618,7 +618,7 @@ try {
    存档路径、`DataManager.isThisGameFile` 的语义都会变；
 3. `SPEC.md:330` 记录的“按游戏隔离存档、只比 `globalId`”的现有行为会被打破；
 4. `OrangeGreenworks.js` 仍然会在 `require('./greenworks')` 失败后回到 false；
-5. 所以“只翻 isNwjs”既不能过校验，还会引入存档回归。
+5. 所以“只翻 isNwjs”既不能过校验，还会引入存档回归。（历史口径：现行实现先用独立门控把存档模式钉成 false、钉不住即 fail-closed，故 1-3 条不再成立，见文首实施状态。）
 
 要过校验，必须再加一个**假 greenworks**（让 `require('./greenworks')` 返回一个
 `isSubscribedApp() => true` 的对象）——那就是 JoiPlay 的路线，属于绕过正版校验，
@@ -953,7 +953,7 @@ true，改变 MV 的存档路径与 `DataManager.isThisGameFile` 语义（见 §
 5. **建议**：不要在引擎里伪造 Steam 所有权；用 Winlator + 真 Steam、Steam Link、
    官方非 Steam/移动版等合法路径。（历史口径：该建议已被默认关闭的 `rpg_steam_compat`
    取代，见文首实施状态。）
-6. **本次改动**：没有修改引擎代码；报告与复现脚本只存在于工作区。（历史口径：后续
+6. **本次改动**：没有修改引擎代码；报告与复现脚本只存在于工作区。（历史口径：后续新增了默认关闭的 `rpg_steam_compat` 与兼容层。）（历史口径：后续
    新增了可选的 `__steam_compat.js` 兼容层与开关，默认关闭。）
 
 ---
