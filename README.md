@@ -2,12 +2,18 @@
   <img src="screenshots/index1.png" alt="Tyranor Next" width="900" />
 </p>
 
-基于 **Tyranor 模拟器逆向重写** 的多引擎视觉小说（Galgame）模拟器，面向 Android 平台。具体功能与兼容边界见 [SPEC.md](SPEC.md)。
+<p align="center">
+  Tyranor Next - 具体功能与兼容边界见 <a href="SPEC.md">SPEC.md</a>。
+</p>
 
-iOS版本计划中...  鸿蒙设备可使用卓易通安装
-主打轻便、简单、快捷，不引入其他冗余功能的简约设计思路
+<p align="center">
+  <img src="https://img.shields.io/badge/QQ%E7%BE%A4-364439133-1EBAFC" alt="QQ群">
+  <a href="https://t.me/tyranornext"><img src="https://img.shields.io/badge/%E9%A3%9E%E6%9C%BA%E9%A2%91%E9%81%93-@tyranornext-26A5E4?logo=telegram&logoColor=white" alt="飞机频道"></a>
+  <a href="https://github.com/SIRENA-Core/Tyranor-Next/releases"><img src="https://img.shields.io/github/v/release/SIRENA-Core/Tyranor-Next?color=blue" alt="release"></a>
+  <a href="https://github.com/SIRENA-Core/Tyranor-Next/blob/main/LICENSE"><img src="https://img.shields.io/github/license/SIRENA-Core/Tyranor-Next?color=blue" alt="license"></a>
+</p>
 
-企鹅群：364439133   感谢 [@安音](https://www.pixiv.net/users/8182248) 为本项目绘画的logo娘！
+感谢 [@安音](https://www.pixiv.net/users/8182248) 为本项目绘画的logo娘！
 
 默认主题界面（浅色）
 <p align="center">
