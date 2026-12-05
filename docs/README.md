@@ -74,6 +74,8 @@
 - [RPG Maker MZ 运行时移植实施方案（TynMZ-0.2）](RPGMaker-MZ-移植实施方案.md)
 - [RPG Maker MZ 移植评估（TynMV-0.2 → MZ 可行性）](RPGMaker-MZ-移植评估.md)
 - [RPG Maker MZ 移植方案审阅意见（评估 + 实施两文档的代码核对）](RPGMaker-MZ-移植方案审阅意见.md)
+- [RPG Maker 作品的 Steam 所有权校验兼容性分析（EOTDT 样本，含「Steam 客户端兼容」开关的实施状态）](EOTDT-Steam验证兼容性分析报告.md)
+- [同上摘要](EOTDT-Steam验证兼容性分析摘要.md)
 - [XP3 拆封包功能方案（解包 / 封包独立工具页）](XP3拆封包功能方案.md)
 - [Native Plugin Release Hardening Plan](native-plugin-release-hardening-plan.md)
 
