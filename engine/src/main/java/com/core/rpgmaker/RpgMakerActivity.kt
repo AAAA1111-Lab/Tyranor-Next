@@ -1496,18 +1496,6 @@ class RpgMakerActivity : Activity() {
     }
 }
 
-/**
- * 拼接 `</head>` 之前的兼容层片段：会话配置 → 可选会话配置 → 外链脚本 → 完整性哨兵。
- *
- * 抽成纯函数只为一件事：**顺序即执行顺序**，而顺序错了是静默失败。
- * - 会话配置（`window.__tyranorRpg` / `window.__tyranorSteam`）必须早于读取它的脚本，
- *   否则 App ID 变 0、渲染器归属判断退化，全程无异常、日志也看不出差别；
- * - 脚本按 [scripts] 顺序写成外链 `<script src>`，最后由**实际注入**的标记生成哨兵，
- *   资产缺失时不会因为「期望有 v2」而误报致命错误。
- *
- * 键本身已含 `__tyranor__/` 前缀（它同时是 internalResources 的查找键），
- * 这里只补前导 '/'，否则会拼成 `/__tyranor__/__tyranor__/...` 而 404。
- */
 /*
  * NW.js 垫片的外链资源键：宿主 ↔ 兼容层的契约，companion 与文件级纯逻辑共用同一份。
  * 必须是首页可以带 Cookie 请求的同源路径，且大小写与注册进 internalResources 的键一致。
@@ -1534,6 +1522,15 @@ internal fun shouldInjectSteamCompat(
         NWJS_POLYFILL_RESOURCE_KEY in polyfillResourceKeys &&
         NWJS_POLYFILL_V2_RESOURCE_KEY in polyfillResourceKeys
 
+/**
+ * 拼接 `</head>` 之前的兼容层片段：会话配置 → 可选会话配置 → 外链脚本 → 完整性哨兵。
+ *
+ * 抽成纯函数只为一件事：**顺序即执行顺序**，而顺序错了是静默失败。
+ * - 会话配置（`window.__tyranorRpg` / `window.__tyranorSteam`）必须早于读取它的脚本，
+ *   否则 App ID 变 0、渲染器归属判断退化，全程无异常、日志也看不出差别；
+ * - 脚本按 [scripts] 顺序写成外链 `<script src>`，最后由**实际注入**的标记生成哨兵，
+ *   资产缺失时不会因为「期望有 v2」而误报致命错误。
+ */
 internal fun buildRpgEarlyHtml(
     sessionConfig: String,
     effekseerStub: String,

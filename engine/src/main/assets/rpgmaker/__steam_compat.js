@@ -40,7 +40,7 @@
 //   - 真 fs 就绪：优先看 v2 垫片写的 `window.__tyranorFsState.real`，没有标记时退回
 //     `window.TyranorFs` 存在性；缺失时 fs 只是空桩；
 //   - `StorageManager.isLocalMode` 必须能被**回读确认**为 false（不可重定义、不可写、
-//     或带空 setter 的访问器时 **fail-closed**：取消本次模拟并 warn，不让 `isLocalMode()`
+//     或带空 setter 的访问器时 **fail-closed**：不再维持本次模拟并 warn，不让 `isLocalMode()`
 //     在求值期返回 true 去切本地存档）；
 //   - 60s 未收到 `load` 或触发 `pagehide` 时主动收口，桌面信号不常驻。
 //
@@ -372,16 +372,23 @@
         warn("TyranorFs 文件桥不可用（v2 垫片的 fs 仍是空桩）；本次会话不启用桌面环境模拟");
     }
 
-    // Fail-closed：门控一旦无法维持（存档模式钉不住等），立即取消模拟。
+    // Fail-closed：门控一旦无法维持（存档模式钉不住等），立即停止维持模拟。
     // 三条路径分别处理：访问器路径由 getter 读 gatingEnabled 立即返回 false；
     // 兜底赋值路径在这里补一次 false 赋值；两条都不可用（不可重定义且不可写）时
     // 只能保持核心原生实现——这与关闭开关时的既有竞态相同，靠这条 warn 暴露。
     function abortGating(reason) {
         if (!gatingEnabled) return;
         gatingEnabled = false;
-        warn(reason + "；本次会话取消桌面环境模拟");
+        warn(reason + "；本次会话不再维持桌面环境模拟");
         try {
-            if (!pinned.utils && window.Utils) window.Utils.isNwjs = falseFn;
+            if (!pinned.utils && window.Utils) {
+                window.Utils.isNwjs = falseFn;
+                // 赋值也可能被非写属性吞掉：此时原生实现仍可能回答 true，
+                // 与关闭开关时的既有竞态相同，补一条 warn 免得把「没维持」看成「已恢复」。
+                if (window.Utils.isNwjs() !== false) {
+                    warn("Utils.isNwjs 不可写，原生实现仍回答 true（与关闭开关时相同）");
+                }
+            }
         } catch (e) {}
         try { clearInterval(pinTimer); } catch (e) {}
     }
@@ -465,7 +472,7 @@
         try { effective = storage.isLocalMode() === false; } catch (e3) { effective = false; }
         if (!pinnable || !effective) {
             // 这里不能只 warn 继续：`isLocalMode` 通常会委托 `Utils.isNwjs()`，
-            // 求值期 isNwjs 为 true 就够让游戏切到本地文件存档了。取消模拟是唯一
+            // 求值期 isNwjs 为 true 就够让游戏切到本地文件存档了。停止维持模拟是唯一
             // 能保住「存档仍走 Web 存档」的选择。
             abortGating("StorageManager.isLocalMode 无法固定为 false");
             return;
@@ -500,6 +507,7 @@
                 try { pinLocalMode(); pinIsNwjs(); } catch (e) {}
                 try { clearInterval(pinTimer); } catch (e) {}
                 if (!pinned.utils) warn("Utils.isNwjs 未就绪且未收到 load，已关闭桌面环境模拟");
+                if (!pinned.storage) warn("StorageManager 未就绪且未收到 load，存档模式未门控");
             }, 60000);
         }
     }
