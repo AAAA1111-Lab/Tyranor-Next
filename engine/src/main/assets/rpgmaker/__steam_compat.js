@@ -32,6 +32,8 @@
 // 之后才定义，且 MV/MZ 里都是 `function Utils(){}` 形态（不能用 window 属性拦截），
 // 所以先直接就地尝试一次，再以 8ms 轮询等待它们出现，把握手方法换成访问器。
 // 8ms 远小于垫片 100ms 的 pin，插件求值（几十毫秒之后）稳定看得到 true。
+// require 拦截装不上时**不启用**门控（否则只是把无关插件推进桌面分支）；
+// 60s 未收到 `load` 或触发 `pagehide` 时主动收口，桌面信号不常驻。
 //
 // 本层不做的事：不注册 `steamworks.js`（Archeia/ceifa 那套 API 与 greenworks 不同
 // 形，伪造只会把「模块缺失」换成更难查的 TypeError）；不接管 `nw.gui`、渲染器或
@@ -325,14 +327,18 @@
 
     var requireWrapped = wrapRequire();
     if (!requireWrapped) {
-        warn("require 不可用，greenworks 替身不会生效");
+        warn("require 不可用，greenworks 替身不会生效；本次会话不启用桌面环境模拟");
     }
+    // 没有装上 require 拦截时**不要**广播桌面环境：既拿不到 greenworks 替身，也过不了
+    // Steam 门槛，`isNwjs()` 回答 true 唯一的作用是把无关插件推进桌面分支（v2 的
+    // `TyranorFs` 是真文件系统）。失败时保持垫片既有的 false，只留一条 warn。
+    var gatingEnabled = requireWrapped;
 
     // ---------------------------------------------------------------------
     // 3. 求值期的门控：isNwjs=true / isLocalMode=false
     // ---------------------------------------------------------------------
     function pinIsNwjs() {
-        if (pinned.utils) return;
+        if (!gatingEnabled || pinned.utils) return;
         var utils = window.Utils;
         if (!utils || (typeof utils !== "function" && typeof utils !== "object")) return;
         if (typeof utils.isNwjs !== "function") return;
@@ -363,7 +369,7 @@
     }
 
     function pinLocalMode() {
-        if (pinned.storage) return;
+        if (!gatingEnabled || pinned.storage) return;
         var storage = window.StorageManager;
         if (!storage || (typeof storage !== "function" && typeof storage !== "object")) return;
         if (typeof storage.isLocalMode !== "function") return;
@@ -383,21 +389,29 @@
     }
 
     // 先就地试一次：核心脚本在 `</head>` 时它们已经存在，不必白等一个轮询周期。
-    pinIsNwjs();
-    pinLocalMode();
+    var pinTimer = 0;
+    if (gatingEnabled) {
+        // 先就地试一次：核心脚本在 `</head>` 时它们已经存在，不必白等一个轮询周期。
+        pinIsNwjs();
+        pinLocalMode();
 
-    var pinTimer = setInterval(function () {
-        try {
-            pinIsNwjs();
-            pinLocalMode();
-            if (pinned.utils && pinned.storage) clearInterval(pinTimer);
-        } catch (e) {}
-    }, 8);
-    // 极端情况（核心未加载/命名不同）：不要让轮询常驻整个会话
-    setTimeout(function () {
-        try { clearInterval(pinTimer); } catch (e) {}
-        if (!pinned.utils) warn("Utils.isNwjs 未就绪，Steam 兼容只保留 require 替身");
-    }, 60000);
+        pinTimer = setInterval(function () {
+            try {
+                pinIsNwjs();
+                pinLocalMode();
+                if (pinned.utils && pinned.storage) clearInterval(pinTimer);
+            } catch (e) {}
+        }, 8);
+        // 极端情况（核心未加载/命名不同/文档永不触发 load）：不要让桌面信号常驻。
+        setTimeout(function () {
+            // 60s 还没等到 load 说明求值期窗口无法按预期关闭，这里主动收口：
+            // 否则 isNwjs 会一直回答 true，运行期插件照样能走进桌面分支。
+            booted = true;
+            try { pinIsNwjs(); pinLocalMode(); } catch (e) {}
+            try { clearInterval(pinTimer); } catch (e) {}
+            if (!pinned.utils) warn("Utils.isNwjs 未就绪且未收到 load，已关闭桌面环境模拟");
+        }, 60000);
+    }
 
     // ---------------------------------------------------------------------
     // 4. 恢复点：window load（插件已全部求值、Scene_Boot 尚未 run）
@@ -406,7 +420,7 @@
         var pinnedBeforeLoad = pinned.utils;
         booted = true;
         try { pinIsNwjs(); pinLocalMode(); } catch (e) {}
-        if (!pinnedBeforeLoad) {
+        if (gatingEnabled && !pinnedBeforeLoad) {
             // 求值期没能把握手方法门控住：多半是核心/插件装载顺序与预期不同，
             // 这一条 warn 是「开关看起来打开了但门槛没生效」的唯一线索。
             warn("load 前未能门控 Utils.isNwjs（插件可能早于核心装载）：本次会话的门槛可能未生效，请检查注入顺序");
@@ -415,7 +429,10 @@
         try { if (window.Utils && window.Utils.isNwjs) isNwjs = String(window.Utils.isNwjs()); } catch (e) {}
         logOnce("boot window closed (Utils.isNwjs() -> " + isNwjs + ")");
     });
+    // 页面销毁（换页/重载/进 bfcache）同样收口：不依赖 load 一定到达。
     window.addEventListener("pagehide", function () {
+        booted = true;
+        try { pinIsNwjs(); pinLocalMode(); } catch (e) {}
         try { clearInterval(pinTimer); } catch (e) {}
     });
 

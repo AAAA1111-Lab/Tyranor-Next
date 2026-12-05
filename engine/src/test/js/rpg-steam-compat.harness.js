@@ -443,7 +443,7 @@ console.log('\n==== 7 幂等 ====');
 }
 
 // ---------------------------------------------------------------------------
-// 8. 没有可拦截的 require
+// 8. 没有可拦截的 require：不广播桌面环境
 // ---------------------------------------------------------------------------
 console.log('\n==== 8 没有 require 的环境 ====');
 {
@@ -459,8 +459,15 @@ console.log('\n==== 8 没有 require 的环境 ====');
         () => (threw ? String(threw.message || threw) : null));
     env.run(CORE_STUB, 'rpg_core.js');
     env.flushIntervals();
-    check('8 没有 require 时仍能把握手方法门控住', env.sandbox.Utils.isNwjs() === true &&
-        env.sandbox.StorageManager.isLocalMode() === false);
+    // 拦截装不上时既拿不到替身也过不了门槛，此时再广播「这是桌面环境」只会把无关插件
+    // 推进桌面分支；正确形态是保持垫片的 false，并留一条 warn。
+    check('8 没有 require 时不启用求值期门控（isNwjs 保持 false）',
+        env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
+    check('8 没有 require 时不置就绪标记（哨兵报半套）',
+        env.sandbox.__tyranorSteamCompatReady === undefined);
+    check('8 留下可诊断的 warn',
+        env.warnings().some((message) => message.indexOf('不启用桌面环境模拟') >= 0),
+        () => env.warnings());
 }
 
 // ---------------------------------------------------------------------------
@@ -508,19 +515,34 @@ console.log('\n==== 10 兜底与清理 ====');
 {
     // 核心永远不出现（脚本 404/改名）：60s 兜底必须停掉轮询，否则会常驻整个会话。
     const stuck = makeEnv();
+    stuck.run(POLYFILL_CODE, '__nwjs_polyfill.js');
     stuck.run(STEAM_COMPAT_CODE, '__steam_compat.js');
     check('10 核心缺失时轮询仍在等（兜底之前）', stuck.liveIntervals() > 0);
     check('10 兜底定时器不抛错', noThrow(() => stuck.flushTimeouts()) === true);
-    check('10 兜底之后不再轮询', stuck.liveIntervals() === 0, () => stuck.liveIntervals());
+    check('10 兜底之后本层不再轮询（垫片自己的 100ms pin 不归本层管）',
+        !stuck.liveDelays().some((ms) => ms <= 20), () => stuck.liveDelays());
+
+    // 核心正常、但页面永不触发 load：兜底必须主动关闭求值期窗口，
+    // 否则 60s 之后 isNwjs 仍回答 true，运行期插件照样能走进桌面分支。
+    const noLoad = bootSession({ withPlugin: false });
+    check('10 未收到 load 时求值期仍为 true（兜底之前）',
+        noLoad.sandbox.Utils.isNwjs() === true, () => noLoad.sandbox.Utils.isNwjs());
+    noLoad.flushTimeouts();
+    check('10 60s 兜底后 isNwjs 回到 false（不依赖 load）',
+        noLoad.sandbox.Utils.isNwjs() === false, () => noLoad.sandbox.Utils.isNwjs());
+    check('10 60s 兜底后 isLocalMode 仍为 false',
+        noLoad.sandbox.StorageManager.isLocalMode() === false);
 
     // 正常会话：页面卸载（换页/重载）时必须清掉**本层**的短周期定时器
-    // （垫片自己的 100ms pin 由它自己管，不在本层职责内）。
+    // （垫片自己的 100ms pin 由它自己管，不在本层职责内），并关闭求值期窗口。
     const leaving = bootSession({ withPlugin: false, flush: false });
     check('10 pagehide 之前本层短周期定时器仍在',
         leaving.liveDelays().some((ms) => ms <= 20), () => leaving.liveDelays());
     leaving.fire('pagehide');
     check('10 pagehide 后本层的短周期定时器被清',
         !leaving.liveDelays().some((ms) => ms <= 20), () => leaving.liveDelays());
+    check('10 pagehide 后 isNwjs 回到 false（信号不常驻）',
+        leaving.sandbox.Utils.isNwjs() === false, () => leaving.sandbox.Utils.isNwjs());
 }
 
 // ---------------------------------------------------------------------------

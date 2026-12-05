@@ -385,9 +385,16 @@ class RpgMakerActivity : Activity() {
             // Steam 兼容层排在 polyfill 之后：require 拦截必须包在 v2 的 makeRequire 外层，
             // 且求值期门控要早于游戏核心脚本。**只对 v2 会话注入**：v1 没有真 fs 桥，
             // 把 isNwjs 补成 true 会让 v1 插件在求值期走进桌面 fs 分支却拿到空桩。
+            // 同理要求 v2 垫片**确实已注入**——真 fs 桥由它接管，资产缺失时只装 base+v1
+            // 却广播桌面环境，等于把 v1 的坑原样搬进 v2 的降级形态。
             // base 缺失时整组已放弃，这里不再单独追加（只有替身而没有 require 是半套配置）。
             val steamCompatScript: PolyfillScript? =
-                if (polyfillAssets.isNotEmpty() && steamCompatSession && v2Session) {
+                if (shouldInjectSteamCompat(
+                        steamEnabled = steamCompatSession,
+                        v2Session = v2Session,
+                        polyfillResourceKeys = polyfillAssets.map { it.resourceKey },
+                    )
+                ) {
                     loadAssetOrNull(STEAM_COMPAT_ASSET)?.let {
                         PolyfillScript(STEAM_COMPAT_RESOURCE, "window.__tyranorSteamCompatReady", it)
                     } ?: run {
@@ -1341,6 +1348,20 @@ class RpgMakerActivity : Activity() {
         private const val NWJS_POLYFILL_V1_RESOURCE = "__tyranor__/nwjs_polyfill_v1.js"
         private const val NWJS_POLYFILL_V2_RESOURCE = "__tyranor__/nwjs_polyfill_v2.js"
         private const val STEAM_COMPAT_RESOURCE = "__tyranor__/steam_compat.js"
+
+        /**
+         * 是否注入 Steam 兼容层：开关打开、会话是 v2，且 **v2 垫片确实已加入注入列表**。
+         *
+         * 最后一条是能力前提，不是形式条件：`TyranorFs` 只在 v2 会话注册，而把 `require('fs')`
+         * 接到真桥的是 `__nwjs_polyfill_v2.js`。该资产缺失（打包回归）时只装 base+v1 却广播
+         * 「这是桌面环境」，会让插件在求值期走桌面分支却拿到空 fs 桩——正是 v1 被排除的原因。
+         * 抽成纯函数是为了让这条不变量可被 JVM 直接断言，而不必起 Activity。
+         */
+        internal fun shouldInjectSteamCompat(
+            steamEnabled: Boolean,
+            v2Session: Boolean,
+            polyfillResourceKeys: Collection<String>,
+        ): Boolean = steamEnabled && v2Session && NWJS_POLYFILL_V2_RESOURCE in polyfillResourceKeys
 
         /** v2 会话的尽力物化入口（见 `__nwjs_polyfill_v2.js` 的 `__tyranorLocalStorageFlushAll`）。 */
         private const val FLUSH_LOCAL_STORAGE_JS =

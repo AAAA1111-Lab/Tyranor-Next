@@ -188,6 +188,11 @@ class RpgMakerHtmlInjectionTest {
             buildInjectedHtml("<html><HEAD></HEAD><body>x</body></html>", "window.__e=1;".toByteArray(), "", beforeBody = false),
             StandardCharsets.UTF_8,
         )
-        assertTrue("大写标记也要命中", result.indexOf("window.__e=1;") < result.indexOf("</HEAD>"))
+        val scriptAt = result.indexOf("window.__e=1;")
+        val headAt = result.indexOf("</HEAD>")
+        // 分开断言：只写 `scriptAt < headAt` 时，脚本没注入（-1）也会通过。
+        assertTrue("脚本必须被注入", scriptAt >= 0)
+        assertTrue("大写标记必须保留", headAt >= 0)
+        assertTrue("脚本必须在大写标记之前", scriptAt < headAt)
     }
 }
