@@ -279,6 +279,35 @@ object PerGameSettingsStore {
         return runCatching { GameOverridePartitions.assemble(row) }.getOrDefault(JSONObject())
     }
 
+    /*
+     * 快照取值：`load` 每次都会 `runBlocking` 走一次 Room + 分区 JSON 重组，逐字段调用会
+     * 把同一行的读取重复几十次。调用方可用一次 `load` 得到快照，再逐字段经下面这组纯函数取值：
+     * 语义与对应的 `getStr`/`getBool`/`getGraphicsOverride`/`getWinlatorMode`/`loadOnsOverride`
+     * 逐字段一致（同样的「缺键 = 跟随全局」判定），只是不再重复读库。写入路径与公开读取 API 不变。
+     *
+     * 快照只供读取：下面几个函数不会修改传入的 JSON，调用方也不得回写它（写路径一律走 `set*`）。
+     */
+
+    /** 从 [load] 快照取字符串覆盖；null=未覆盖（跟随全局）。等价 [getStr]，不重复读库。 */
+    fun strFrom(snapshot: JSONObject, key: String): String? = overrideStr(snapshot, key)
+
+    /** 从 [load] 快照取布尔覆盖；null=未覆盖（跟随全局）。等价 [getBool]，不重复读库。 */
+    fun boolFrom(snapshot: JSONObject, key: String): Boolean? = overrideBool(snapshot, key)
+
+    /** 从 [load] 快照取图形设置覆盖。等价 [getGraphicsOverride]，不重复读库。 */
+    fun graphicsOverrideFrom(snapshot: JSONObject, family: GraphicsFamily): GraphicsOverride =
+        GraphicsSettingsCodec.readOverride(snapshot, family)
+
+    /** 从 [load] 快照推断单游戏运行模式。等价 [getWinlatorMode]，不重复读库。 */
+    fun winlatorModeFrom(snapshot: JSONObject): String = inferWinlatorMode(snapshot)
+
+    /**
+     * 从 [load] 快照取 ONS 覆盖子对象（缺失=null）。等价 [loadOnsOverride]，不重复读库。
+     * 返回的是快照内部的子对象：调用方只能读取，要修改请先自行复制（写入走 [setOnsOverride]）。
+     */
+    fun onsOverrideFrom(snapshot: JSONObject): JSONObject? =
+        if (snapshot.has(ONS_KEY)) snapshot.optJSONObject(ONS_KEY) else null
+
     fun toGodotOverride(blob: JSONObject?): GodotSettings =
         GodotSettings.fromJson(blob?.optJSONObject(GameOverridePartitions.KEY_GODOT_SETTINGS))
 
@@ -339,7 +368,7 @@ object PerGameSettingsStore {
     )
 
     fun getGraphicsOverride(context: Context, gameId: String, family: GraphicsFamily): GraphicsOverride =
-        GraphicsSettingsCodec.readOverride(load(context, gameId), family)
+        graphicsOverrideFrom(load(context, gameId), family)
 
     /** Keeps the version marker even for full inheritance, and preserves every unrelated/legacy key. */
     fun setGraphicsOverride(context: Context, gameId: String, family: GraphicsFamily, value: GraphicsOverride) {
@@ -347,16 +376,10 @@ object PerGameSettingsStore {
     }
 
     /** 字符串字段覆盖值；null=未覆盖（跟随全局），""=覆盖为空串（如内置字体）。JSON null 与缺键同义。 */
-    fun getStr(context: Context, gameId: String, key: String): String? {
-        val j = load(context, gameId)
-        return overrideStr(j, key)
-    }
+    fun getStr(context: Context, gameId: String, key: String): String? = strFrom(load(context, gameId), key)
 
     /** 布尔字段覆盖值；null=未覆盖（跟随全局）。JSON null 与缺键同义。 */
-    fun getBool(context: Context, gameId: String, key: String): Boolean? {
-        val j = load(context, gameId)
-        return overrideBool(j, key)
-    }
+    fun getBool(context: Context, gameId: String, key: String): Boolean? = boolFrom(load(context, gameId), key)
 
     /** 设置字符串覆盖；value=null 表示移除该覆盖（跟随全局）。 */
     fun setStr(context: Context, gameId: String, key: String, value: String?) {
@@ -369,10 +392,8 @@ object PerGameSettingsStore {
     }
 
     /** 读取 ONS 覆盖子对象（缺失字段=跟随全局）。 */
-    fun loadOnsOverride(context: Context, gameId: String): JSONObject? {
-        val j = load(context, gameId)
-        return if (j.has(ONS_KEY)) j.optJSONObject(ONS_KEY) else null
-    }
+    fun loadOnsOverride(context: Context, gameId: String): JSONObject? =
+        onsOverrideFrom(load(context, gameId))
 
     /** ONS 覆盖 JSON → 类型化模型（缺失字段=跟随全局，供 [EffectiveEngineSettings.mergeOns] 使用）。 */
     fun toOnsOverride(json: JSONObject?): OnsOverride? {

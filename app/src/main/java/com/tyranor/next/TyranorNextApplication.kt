@@ -21,11 +21,14 @@ import com.tyranor.next.core.game.playtime.GamePlaytimeRepository
 import com.tyranor.next.core.game.playtime.GamePlaytimeRuntime
 import com.tyranor.next.core.game.playtime.RuntimeModulePlaytimeRefresh
 import com.tyranor.next.core.privacy.AppLockController
+import com.tyranor.next.core.privacy.prewarmDeviceCredentialAvailability
 import com.tyranor.next.core.settings.AppIconSwitcher
 import com.tyranor.next.core.settings.AppSettingsStore
+import com.tyranor.next.core.settings.EngineSettingsStore
 import com.tyranor.next.core.game.shortcut.orphanBackgroundCropsAtStartup
 import com.tyranor.next.core.game.shortcut.releaseBackgroundImage
 import com.tyranor.next.theme.BackgroundImageCache
+import com.tyranor.next.ui.common.trimSharedVectorRasterCache
 import com.tyranor.next.core.settings.PrefsRenameMigration
 import com.tyranor.next.core.updater.BackgroundUpdateWorker
 import com.tyranor.next.core.updater.GitHubUpdateChecker
@@ -104,7 +107,7 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
             background.launch { AppSettingsStore.initHomePageEnabled(this@TyranorNextApplication) }
             AppSettingsStore.initDefaultThemeParticles(this)
             // 启动器图标别名与设置对齐（升级、清除数据或上次切换失败时兜底）；幂等，无变化不写。
-            AppIconSwitcher.apply(this, AppSettingsStore.isClassicIconEnabled(this))
+            AppIconSwitcher.apply(this, AppSettingsStore.initClassicIcon(this))
         }
         // 共享 prefs 文件更名（yukihub_prefs → tyranor_prefs）：所有进程（含引擎子进程）
         // 启动最早时机一次性迁移，必须先于任何 EngineSettingsStore/引擎偏好读取。
@@ -136,6 +139,20 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
                 }
             }
             AppLockController.install(this)
+            background.launch {
+                // 引擎设置页首次组合才读 onsyuri：提前触发该文件的异步加载，首帧不再等磁盘 + XML 解析。
+                try {
+                    EngineSettingsStore.prewarmLazyPreferences(this@TyranorNextApplication)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    Log.w("EngineSettingsStore", "Could not prewarm ons preferences", e)
+                }
+            }
+            background.launch {
+                // 隐私设置页首帧同步做一次凭据可用性只读判定：后台先打热系统服务路径。
+                prewarmDeviceCredentialAvailability(this@TyranorNextApplication)
+            }
             // 上次删除游戏/目录或重扫丢弃条目时未完成的副本回收在这里续做；引擎侧不保存这些路径。
             background.launch {
                 try {
@@ -190,6 +207,7 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         BackgroundImageCache.onTrimMemory(level)
+        trimSharedVectorRasterCache(level)
     }
 
 }
