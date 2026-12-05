@@ -1,0 +1,77 @@
+package com.core.rpgmaker
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * `</head>` 前兼容层片段的拼装顺序（[buildRpgEarlyHtml]）。
+ *
+ * 这里守护的是**静默失败**：顺序错了不会有任何异常，只会让会话配置读不到
+ * （`getAppId()` 变 0）、渲染器归属判断退化，或者哨兵漏检某个脚本。
+ * 资产本身的契约（脚本内容、标记名）由 `RpgMakerMzAssetsTest` / `RpgSteamCompatTest` 覆盖。
+ */
+class RpgMakerEarlyHtmlTest {
+
+    private val sessionConfig = "<script>window.__tyranorRpg={engine:'MV',version:'v2'};</script>"
+    private val steamConfig = "<script>window.__tyranorSteam={appId:'2961460'};</script>"
+    private val scripts = listOf(
+        "__tyranor__/nwjs_polyfill.js" to "window.__tyranorNwPolyfill",
+        "__tyranor__/nwjs_polyfill_v1.js" to "window.__tyranorNwPolyfillV1",
+        "__tyranor__/nwjs_polyfill_v2.js" to "window.__tyranorNwPolyfillV2",
+        "__tyranor__/steam_compat.js" to "window.__tyranorSteamCompatReady",
+    )
+
+    @Test
+    fun sessionConfigsPrecedeTheScriptsThatReadThem() {
+        val html = buildRpgEarlyHtml(sessionConfig, "", steamConfig, scripts)
+        assertTrue("会话版本配置必须先于外链脚本", html.indexOf("__tyranorRpg") < html.indexOf("<script src="))
+        assertTrue(
+            "Steam 会话配置必须先于兼容层脚本（否则 getAppId() 恒 0）",
+            html.indexOf("__tyranorSteam={appId") < html.indexOf("/__tyranor__/steam_compat.js"),
+        )
+    }
+
+    /** 顺序即执行顺序：base 必须最先，Steam 兼容层排在最后（require 拦截要包在 v2 外层）。 */
+    @Test
+    fun scriptsKeepTheirRegistrationOrder() {
+        val html = buildRpgEarlyHtml(sessionConfig, "", steamConfig, scripts)
+        val order = scripts.map { html.indexOf("/__tyranor__/${it.first.substringAfterLast('/')}") }
+        assertTrue("四个外链都要出现", order.all { it >= 0 })
+        assertTrue("外链必须按注册顺序排列", order == order.sorted())
+        val lastTag = html.substring(html.lastIndexOf("<script src="))
+        assertTrue("最后一个外链必须是 Steam 兼容层", lastTag.contains("/__tyranor__/steam_compat.js'"))
+    }
+
+    /** 哨兵由实际注入的脚本标记拼成：漏一个标记，缺脚本就变成静默降级。 */
+    @Test
+    fun sentinelCoversEveryInjectedScript() {
+        val html = buildRpgEarlyHtml(sessionConfig, "", steamConfig, scripts)
+        assertTrue(html.contains("window.__tyranorNwPolyfill&&window.__tyranorNwPolyfillV1"))
+        assertTrue("哨兵必须包含 Steam 兼容层标记", html.contains("window.__tyranorSteamCompatReady"))
+        assertTrue(html.contains("console.error('[tyranor] compat layer incomplete')"))
+    }
+
+    /** 键已含 `__tyranor__/` 前缀，不得再拼一层（历史 bug：404）。 */
+    @Test
+    fun resourceUrlIsNotDoublePrefixed() {
+        val html = buildRpgEarlyHtml(sessionConfig, "", steamConfig, scripts)
+        assertFalse(html.contains("/__tyranor__/__tyranor__/"))
+        assertTrue(html.contains("src='/__tyranor__/steam_compat.js'"))
+    }
+
+    /** 没有兼容层资产（base 缺失或 v0 会话）时整段为空，不留下孤立的会话配置脚本。 */
+    @Test
+    fun noScriptsMeansNoFragmentAtAll() {
+        assertTrue(buildRpgEarlyHtml(sessionConfig, "", steamConfig, emptyList()).isEmpty())
+    }
+
+    /** 开关关闭时不会出现 Steam 段（脚本列表里没有它，配置也不该被拼进去）。 */
+    @Test
+    fun steamBlocksAreAbsentWhenTheScriptIsNotInjected() {
+        val html = buildRpgEarlyHtml(sessionConfig, "", "", scripts.dropLast(1))
+        assertFalse(html.contains("steam_compat.js"))
+        assertFalse(html.contains("__tyranorSteam"))
+        assertTrue(html.contains("window.__tyranorNwPolyfillV2"))
+    }
+}

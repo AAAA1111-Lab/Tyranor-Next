@@ -972,6 +972,8 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
     // MZ（TynMZ-0.2）专有：只在 MZ 版本选中 v2 时可操作（见下方 RPG Maker 卡片的可见性判定）
     var rpgEffekseerMode by remember { mutableStateOf(EngineSettingsStore.getRpgEffekseerMode(ctx)) }
     var rpgAudioStreaming by remember { mutableStateOf(EngineSettingsStore.isRpgAudioStreaming(ctx)) }
+    // MV/MZ 通用：Steam 客户端兼容（默认关，宿主只对 v1/v2 会话注入兼容层）
+    var rpgSteamCompat by remember { mutableStateOf(EngineSettingsStore.isRpgSteamCompat(ctx)) }
     var rpg by remember { mutableStateOf(EngineSettingsStore.loadRpgMaker(ctx)) }
     var renpyVersion by remember { mutableStateOf(EngineSettingsStore.getRenpyVersion(ctx)) }
     var renpy by remember { mutableStateOf(EngineSettingsStore.loadRenPy(ctx)) }
@@ -1113,6 +1115,7 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
                 EngineSettingsStore.setRpgMzEngineVersion(ctx, rpgMzVersion)
                 EngineSettingsStore.setRpgEffekseerMode(ctx, rpgEffekseerMode)
                 EngineSettingsStore.setRpgAudioStreaming(ctx, rpgAudioStreaming)
+                EngineSettingsStore.setRpgSteamCompat(ctx, rpgSteamCompat)
                 EngineSettingsStore.saveRpgMaker(ctx, rpg)
             }
 
@@ -1181,7 +1184,7 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
                 krSwCompress, krOglCompress, krMem, krTexsize, krAccurate, krFps, isSdl3, krIs134,
                 krVCursorScale, krMenuOpa, krPatchOverlayMode,
                 ons, artKernel, artVersion, artPatch, artResolution, artSideCut, artSurfaceCache,
-                artFontCache, artPowerSaving, tyExternal, tyScoped, rpgMakerMod, rpgLegacyRenderer, rpgSaveInterop, rpgMvVersion, rpgMzVersion,
+                artFontCache, artPowerSaving, tyExternal, tyScoped, rpgMakerMod, rpgLegacyRenderer, rpgSaveInterop, rpgSteamCompat, rpgMvVersion, rpgMzVersion,
                 rpgEffekseerMode, rpgAudioStreaming, rpg, renpyVersion, renpy, renpy86, siglusLanguage, fbNls,
                 fvpNls, fvpSystemFont, fvpTextHidpi, fvpFont,
                 xs35Scoped, xs35Renderer, xs35IntegerScale, xs35MuteUnfocus,
@@ -1228,6 +1231,7 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
                 onRpgMakerMod = { rpgMakerMod = it },
                 onRpgLegacyRenderer = { rpgLegacyRenderer = it },
                 onRpgSaveInterop = { rpgSaveInterop = it },
+                onRpgSteamCompat = { rpgSteamCompat = it },
                 onRpgMvVersion = { rpgMvVersion = it },
                 onRpgMzVersion = { rpgMzVersion = it },
                 onRpgEffekseerMode = { rpgEffekseerMode = it },
@@ -1291,7 +1295,7 @@ private fun LazyListPlaceholder(
     artResolution: String, artSideCut: String, artSurfaceCache: String, artFontCache: String,
     artPowerSaving: String,
     tyExternal: Boolean, tyScoped: Boolean, rpgMakerMod: Boolean,
-    rpgLegacyRenderer: Boolean, rpgSaveInterop: Boolean, rpgMvVersion: String, rpgMzVersion: String,
+    rpgLegacyRenderer: Boolean, rpgSaveInterop: Boolean, rpgSteamCompat: Boolean, rpgMvVersion: String, rpgMzVersion: String,
     rpgEffekseerMode: String, rpgAudioStreaming: Boolean,
     rpg: EngineSettingsStore.RpgMaker,
     renpyVersion: String, renpy: EngineSettingsStore.RenPy, renpy86: EngineSettingsStore.RenPy86, siglusLanguage: String,
@@ -1321,7 +1325,7 @@ private fun LazyListPlaceholder(
     onArtSurfaceCache: (String) -> Unit, onArtFontCache: (String) -> Unit,
     onArtPowerSaving: (String) -> Unit,
     onTyExternal: (Boolean) -> Unit, onTyScoped: (Boolean) -> Unit, onRpgMakerMod: (Boolean) -> Unit,
-    onRpgLegacyRenderer: (Boolean) -> Unit, onRpgSaveInterop: (Boolean) -> Unit, onRpgMvVersion: (String) -> Unit, onRpgMzVersion: (String) -> Unit,
+    onRpgLegacyRenderer: (Boolean) -> Unit, onRpgSaveInterop: (Boolean) -> Unit, onRpgSteamCompat: (Boolean) -> Unit, onRpgMvVersion: (String) -> Unit, onRpgMzVersion: (String) -> Unit,
     onRpgEffekseerMode: (String) -> Unit, onRpgAudioStreaming: (Boolean) -> Unit,
     onRpg: (EngineSettingsStore.RpgMaker) -> Unit,
     onRenpyVersion: (String) -> Unit,
@@ -1542,6 +1546,14 @@ private fun LazyListPlaceholder(
                 SwitchPreference(title = stringResource(R.string.engine_settings_game_modifier), checked = rpgMakerMod, onCheckedChange = onRpgMakerMod)
                 SwitchPreference(title = stringResource(R.string.engine_settings_legacy_renderer), checked = rpgLegacyRenderer, onCheckedChange = onRpgLegacyRenderer)
                 SwitchPreference(title = stringResource(R.string.engine_settings_save_interop), checked = rpgSaveInterop, onCheckedChange = onRpgSaveInterop)
+                // MV/MZ 通用：只有 v2 会话（TynMV-0.2 / TynMZ-0.2）注入兼容层，其余会话不生效。
+                // 始终显示：全局值对「单游戏覆盖选了 v2」的作品仍然生效，隐藏会让这个值无处可改。
+                SwitchPreference(
+                    title = stringResource(R.string.engine_settings_rpg_steam_compat),
+                    summary = stringResource(R.string.engine_settings_rpg_steam_compat_summary),
+                    checked = rpgSteamCompat,
+                    onCheckedChange = onRpgSteamCompat,
+                )
                 DropdownRow(stringResource(R.string.engine_settings_engine_version_mv), rpgMvVersionOptions(), rpgMvVersion, onRpgMvVersion)
                 DropdownRow(stringResource(R.string.engine_settings_engine_version_mz), rpgMzVersionOptions(), rpgMzVersion, onRpgMzVersion)
                 // TynMZ-0.2 专有：两项都只影响 MZ v2 会话，MV 的三条链路不读它们。

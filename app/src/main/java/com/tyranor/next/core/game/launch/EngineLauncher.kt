@@ -2342,6 +2342,8 @@ object EngineLauncher {
             if (useRpgMakerRuntime) {
                 rpgMakerVersion?.let { putExtra(LaunchContract.RPG_MAKER_VERSION, it) }
                 putExtra(LaunchContract.RPG_LEGACY_RENDERER, rpgLegacyRenderer)
+                // MV v2 与 MZ v2：Steam 客户端兼容（v1 无真 fs 桥、v0 走 TyranoActivity，均不注入）
+                putExtra(LaunchContract.RPG_STEAM_COMPAT, settings.rpgSteamCompat)
                 // MZ 专有：Effekseer 闸门与音频流式解码。MV 会话不下发，宿主按缺省值与
                 // 引擎类型门控（见 RpgMakerActivity 的 RPG_EFFEKSEER_MODE 读取）。
                 if (game.engine == EngineType.RPG_MZ) {

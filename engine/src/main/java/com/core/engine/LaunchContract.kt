@@ -159,6 +159,15 @@ object LaunchContract {
     /** MZ 专有：音频流式解码开关（缺省 true）。 */
     const val RPG_AUDIO_STREAMING = "rpgAudioStreaming"
 
+    /**
+     * MV `v2` 与 MZ `v2` 会话专有：Steam 客户端兼容开关（缺省 false）。
+     *
+     * 打开后宿主在游戏脚本求值阶段注入 greenworks 替身并让 `Utils.isNwjs()` 暂时回答
+     * true，让依赖 Steam 所有权的作品通过开场检查；`StorageManager.isLocalMode()` 仍
+     * 固定为 false。v1 会话没有真 fs 桥，不注入（见 `assets/rpgmaker/__steam_compat.js`）。
+     */
+    const val RPG_STEAM_COMPAT = "rpgSteamCompat"
+
     // ---------- Siglus ----------
 
     /** 游戏语言：引擎 GET_LANGUAGE 返回值（auto 时不传，保持引擎默认 JP）。 */

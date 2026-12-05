@@ -210,6 +210,9 @@ object EngineSettingsStore {
     // MV 的三条链路不读这两项（见 docs/RPGMaker-MZ-移植实施方案.md 阶段 C/D）。
     const val KEY_RPG_EFFEKSEER_MODE = "rpg_effekseer_mode"
     const val KEY_RPG_AUDIO_STREAMING = "rpg_audio_streaming"
+    // MV/MZ 的 v2 会话通用：Steam 客户端兼容。默认关，打开后只影响该会话的游戏脚本
+    // 加载阶段，见 engine assets rpgmaker/__steam_compat.js。
+    const val KEY_RPG_STEAM_COMPAT = "rpg_steam_compat"
 
     // RPG Maker RGSS 外置模块（settings extra 的 rpg 节，键名与 RPGM 插件 MKXPConfigurationParser 一致）
     const val KEY_RPG_USE_RUBY18 = "rpg_use_ruby18"
@@ -364,6 +367,15 @@ object EngineSettingsStore {
     /** MZ 音频流式解码默认开：长 BGM 不走整段 decodeAudioData（慢机上会 20s+ 才出声）。 */
     const val RPG_AUDIO_STREAMING_DEFAULT = true
     // 与 PerGameSettingsStore.F_RPG_* 同名，分属不同 prefs 文件（yukihub_prefs vs tyranor_game_overrides）
+
+    /**
+     * Steam 客户端兼容默认关（MV/MZ 的 v1/v2 会话）。
+     *
+     * 打开后宿主会在该会话的 Boot 阶段模拟 Steam 桌面环境（greenworks 替身 +
+     * `Utils.isNwjs()` 暂为 true），属于会改变游戏可见行为的兼容开关，故不做默认值。
+     */
+    const val RPG_STEAM_COMPAT_DEFAULT = false
+
     // Ren'Py 版本取值常量
     const val RENPY_AUTO = "auto"
     const val RENPY_85 = "8.5"
@@ -1237,6 +1249,11 @@ object EngineSettingsStore {
         prefs(c).getBoolean(KEY_RPG_AUDIO_STREAMING, RPG_AUDIO_STREAMING_DEFAULT)
     fun setRpgAudioStreaming(c: Context, b: Boolean) =
         prefs(c).edit().putBoolean(KEY_RPG_AUDIO_STREAMING, b).apply()
+
+    fun isRpgSteamCompat(c: Context): Boolean =
+        prefs(c).getBoolean(KEY_RPG_STEAM_COMPAT, RPG_STEAM_COMPAT_DEFAULT)
+    fun setRpgSteamCompat(c: Context, b: Boolean) =
+        prefs(c).edit().putBoolean(KEY_RPG_STEAM_COMPAT, b).apply()
 
     private fun normalizeRpgMv(v: String?): String = when (v?.trim()?.lowercase()) {
         RPG_MV_V1 -> RPG_MV_V1

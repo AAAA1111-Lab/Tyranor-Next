@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- RPG Maker MV/MZ 新增可选的「Steam 客户端兼容」（`rpg_steam_compat`，全局 + 单游戏覆盖，默认关闭，仅 TynMV-0.2 / TynMZ-0.2 会话生效）。打开后该会话在游戏脚本求值阶段模拟 Steam 桌面环境：`require('greenworks')` 及同款别名返回内置替身（`isSubscribedApp()` 恒真、`getAppId()` 取 `steam_appid.txt`），`Utils.isNwjs()` 暂为 true，使依赖 Steamworks 所有权检查的作品可通过开场检查；`window.load` 后 `isNwjs` 立即恢复 false，`StorageManager.isLocalMode()` 全程为 false，存档仍走 Web 存档。非 v2 会话、开关关闭或 `require` 不可用时行为与既有垫片一致。真机与商业样本尚未验收。
+
 - Ethornell / BGI 运行库升级至上游 `f789215`，合入新版 BGI 脚本、`CompressedBG_MT` 解码、渲染与 VM 调度改进。游戏根目录的 `config.toml` 可指定系统和剧情文本编码。BP API 探测缓存使用存档目录内的引擎保留文件。Android 宿主继续使用 ABI v1。
 
 - 统一书架的翻页方式。只有两本时，侧边游戏盒也以标准书脊角度陈列，右侧游戏盒经书脊正对后转出封面。

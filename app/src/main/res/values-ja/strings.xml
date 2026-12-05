@@ -551,6 +551,8 @@
     <string name="engine_settings_rpg_effekseer_mode_on">強制オン</string>
     <string name="engine_settings_rpg_effekseer_mode_off">強制オフ</string>
     <string name="engine_settings_rpg_audio_streaming">音声ストリーミングデコード（TynMZ のみ）</string>
+    <string name="engine_settings_rpg_steam_compat">Steam クライアント互換（TynMV-0.2 / TynMZ-0.2 セッションのみ有効）</string>
+    <string name="engine_settings_rpg_steam_compat_summary">Steamworks（greenworks）に依存する作品へ Steam 実行環境を模擬し、起動時の所有権チェックを通します。ゲームスクリプトの読み込み時のみ有効で、セーブは本アプリの方式のままです。</string>
 
     <string name="cover_source_local">ローカルカバー</string>
     <string name="cover_source_custom">カスタムカバー</string>

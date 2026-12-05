@@ -78,6 +78,8 @@ object PerGameSettingsStore {
     // MZ（TynMZ-0.2）专有；只对 MZ 会话显示与消费
     const val F_RPG_EFFEKSEER_MODE = "rpg_effekseer_mode"
     const val F_RPG_AUDIO_STREAMING = "rpg_audio_streaming"
+    // MV/MZ（v1/v2）通用：Steam 客户端兼容（与 EngineSettingsStore.KEY_RPG_STEAM_COMPAT 字面量锚定）
+    const val F_RPG_STEAM_COMPAT = "rpg_steam_compat"
 
     // 输入重映射（虚拟按键 + 手柄映射）单游戏覆盖键（与 engine InputConfigStore 字面量锚定）
     const val F_INPUT_PAD_ENABLED = "input_pad_enabled"

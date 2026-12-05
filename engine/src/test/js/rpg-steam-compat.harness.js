@@ -1,0 +1,611 @@
+// RPG Maker MV/MZ「Steam 客户端兼容」层的回归 harness。
+//
+// 被测资产：`engine/src/main/assets/rpgmaker/__steam_compat.js`
+// 依赖的真实资产：`engine/src/main/assets/rpgmaker/__nwjs_polyfill.js`（提供 require / process，
+// 以及每 100ms 把 Utils.isNwjs 钉回 false 的 pin——正是本层要与之共存的既有语义）。
+//
+// 一个容易搞错的时序（本文件按真实顺序复现）：会话配置（`window.__tyranorSteam`）与本层
+// 都在 `</head>` 注入、**早于**游戏核心；而 `Utils` / `StorageManager` 由核心脚本定义，
+// 所以本层先在原地试一次，再靠轮询把握手方法换成访问器。harness 因此按
+// 「垫片 → 会话配置 + 兼容层 → 核心 → 插件 → load」的顺序求值（第 13 节另测核心在前）。
+//
+// 覆盖：
+//   1 前置：开关关闭（不注入本层）时，Steam 门槛仍为 false —— 复现待修行为
+//   2 求值期：Utils.isNwjs() 为 true、StorageManager.isLocalMode() 恒为 false、轮询周期
+//   3 替身模块：getAppId/语言/成就/DLC/云存档，未建模 API 的 typeof 与 in 一致且回调不丢
+//   4 require 别名：JoiPlay 四别名 + 相对写法命中；`./lib/greenworks-win64` 与 resolve 语义
+//   5 与垫片争用：非严格/严格模式再赋值都不改变本会话语义
+//   6 load 之后：isNwjs 回到 false，存档分支仍是 Web 存档，替身仍可用
+//   7 幂等：重复求值不叠包装
+//   8 没有可拦截的 require 时只告警，不抛错
+//   9 时序：pin 之前 / pin 之后求值插件都不产生新的崩溃路径
+//  10 兜底与清理：60s 放弃轮询、pagehide 清定时器
+//  11 MZ 形态：同样的门控与恢复点
+//  12 isNwjs 不可重定义：退回「赋值 + 每 tick 重申」，不停在半启用
+//  13 核心先于本层：同步生效，不等轮询
+//  14 就绪标记与告警：require 不可用不置标记；求值期未门控时 load 留 warn
+//
+// 说明：插件侧的夹具按 OrangeGreenworks.js v1.2 的分支结构重写（默认桩 `isSubscribedApp`
+// 恒 false；只有 `Utils.isNwjs()` 为真且 `require('./greenworks')` 拿到模块、`initAPI()`
+// 返回真时，才把默认桩替换成读 greenworks 的实现；末尾仍把 `Hudell.OrangeGreenworks`
+// 赋给全局）。商业插件原文不入库，因此这里断言的是「宿主提供的环境能否让那条分支走到
+// true」，不代表该插件在真机上的完整兼容性（真机与商业样本未验证）。
+//
+// 运行：node rpg-steam-compat.harness.js（或 ./gradlew :engine:jsSteamCompatHarness）
+'use strict';
+
+const nodeRequire = require;
+const fs = nodeRequire('fs');
+const path = nodeRequire('path');
+const vm = nodeRequire('vm');
+
+const ASSETS = path.resolve(__dirname, '..', '..', 'main', 'assets');
+const POLYFILL = path.join(ASSETS, 'rpgmaker', '__nwjs_polyfill.js');
+const STEAM_COMPAT = path.join(ASSETS, 'rpgmaker', '__steam_compat.js');
+
+const POLYFILL_CODE = fs.readFileSync(POLYFILL, 'utf8');
+const STEAM_COMPAT_CODE = fs.readFileSync(STEAM_COMPAT, 'utf8');
+
+let failed = 0;
+let total = 0;
+function check(name, cond, detail) {
+    total++;
+    if (cond && typeof cond.then === 'function') {
+        failed++;
+        console.log('  FAIL  ' + name + '  -> 断言值是 Promise（恒真）；请 await 后传布尔值');
+        return;
+    }
+    if (cond) {
+        console.log('  ok    ' + name);
+        return;
+    }
+    failed++;
+    let extra = '';
+    if (typeof detail === 'function') {
+        try { extra = '  -> ' + JSON.stringify(detail()); } catch (e) { extra = '  -> <求值抛出 ' + e.message + '>'; }
+    }
+    console.log('  FAIL  ' + name + extra);
+}
+
+/** 执行一段会抛错的探针：返回 true 或错误文本（供「不得抛错」类断言复用）。 */
+function noThrow(fn) {
+    try {
+        fn();
+        return true;
+    } catch (e) {
+        return String((e && e.message) || e);
+    }
+}
+
+// MV 1.6.1 核心的最小形态：`Utils` / `StorageManager` 是**函数对象**（不是 `var X = {}`），
+// 这正是「不能用 window 属性拦截」的原因，也是本 harness 要守住的前提。
+const CORE_STUB = `
+function Utils() { throw new Error('This is a static class'); }
+Utils.RPGMAKER_NAME = 'MV';
+Utils.RPGMAKER_VERSION = '1.6.1';
+Utils.isMobileDevice = function () { return true; };
+Utils.isNwjs = function () { return typeof require === 'function' && typeof process === 'object'; };
+function StorageManager() { throw new Error('This is a static class'); }
+StorageManager.isLocalMode = function () { return Utils.isNwjs(); };
+StorageManager.saveToLocalFile = function () { window.__localSaves = (window.__localSaves || 0) + 1; };
+StorageManager.saveToWebStorage = function (id, json) {
+    window.__webSaves = window.__webSaves || {};
+    window.__webSaves[id] = json;
+    return true;
+};
+function DataManager() { throw new Error('This is a static class'); }
+DataManager.saveBranch = function () { return StorageManager.isLocalMode() ? 'local' : 'web'; };
+`;
+
+// 按 OrangeGreenworks.js v1.2 的分支结构重写的夹具：
+// 只有 `Utils.isNwjs()` 为真、且 `require('./greenworks')` 拿到模块并 initAPI 成功，
+// `isSubscribedApp` 才会从「默认桩 false」被替换掉。
+const PLUGIN_STUB = `
+var Hudell = { OrangeGreenworks: {} };
+(function ($) {
+    $.isSubscribedApp = function (appId) { return false; };
+    $.isSteamRunning = function () { return false; };
+    if (Utils.isNwjs()) {
+        $.initialized = false;
+        try {
+            $.greenworks = require('./greenworks');
+        } catch (e) {
+            $.greenworks = false;
+            $.loadError = String((e && e.message) || e);
+        }
+        if ($.greenworks) {
+            $.initialized = $.greenworks.initAPI();
+            if (!$.initialized) return;
+            $.steamId = $.greenworks.getSteamId();
+            $.isSteamRunning = function () { return $.greenworks.isSteamRunning(); };
+            $.isSubscribedApp = function (appId) { return $.greenworks.isSubscribedApp(appId); };
+            $.getGameLanguage = function () { return $.greenworks.getCurrentGameLanguage(); };
+        }
+    }
+})(Hudell.OrangeGreenworks);
+window.OrangeGreenworks = Hudell.OrangeGreenworks;
+`;
+
+// MZ 的核心形态：`Utils` / `StorageManager` 同样是函数对象，`isLocalMode` 同样委托
+// `isNwjs`（MV 与 MZ 在这一点上没有差别，MZ 只是文件名与版本号不同）。
+const CORE_STUB_MZ = CORE_STUB
+    .replace("Utils.RPGMAKER_NAME = 'MV';", "Utils.RPGMAKER_NAME = 'MZ';")
+    .replace("Utils.RPGMAKER_VERSION = '1.6.1';", "Utils.RPGMAKER_VERSION = '1.9.0';");
+
+function makeEnv() {
+    const intervals = new Map(); // id -> { fn, ms }
+    const timeouts = new Map(); // id -> { fn, ms }
+    const registered = []; // 曾经注册过的 interval 周期（含已自清的），用来断言「本层确实用了短周期」
+    const listeners = {};
+    let nextId = 1;
+
+    const warnings = [];
+    const sandbox = {
+        console: {
+            log() {}, error() {}, info() {}, debug() {},
+            warn: (message) => { warnings.push(String(message)); },
+        },
+        // 记录延迟而不是丢掉：本层靠「轮询周期远小于垫片的 100ms pin」成立，
+        // 周期被改大在行为上等价于开关失灵，必须能被断言发现。
+        setInterval: (fn, ms) => {
+            const id = nextId++;
+            registered.push(ms);
+            intervals.set(id, { fn, ms });
+            return id;
+        },
+        clearInterval: (id) => { intervals.delete(id); },
+        setTimeout: (fn, ms) => { const id = nextId++; timeouts.set(id, { fn, ms }); return id; },
+        clearTimeout: (id) => { timeouts.delete(id); },
+        addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
+        removeEventListener: () => {},
+        dispatchEvent: () => true,
+    };
+    const element = () => ({
+        style: {}, parentNode: { style: {} },
+        appendChild() {}, removeChild() {}, setAttribute() {},
+        addEventListener() {}, removeEventListener() {},
+        getContext: () => null,
+    });
+    sandbox.document = {
+        body: element(), head: element(), documentElement: { style: {}, clientHeight: 720, clientWidth: 1280 },
+        createElement: element, getElementById: () => null,
+        addEventListener: sandbox.addEventListener, removeEventListener: sandbox.removeEventListener,
+        fullscreenElement: null, webkitFullscreenElement: null,
+    };
+    sandbox.navigator = { userAgent: 'Mozilla/5.0 (Linux; Android 13) Chrome/124.0.0.0 Mobile', language: 'zh-CN' };
+    sandbox.location = { href: 'http://127.0.0.1:8080/index.html', reload() {} };
+    const webStorage = new Map();
+    sandbox.localStorage = {
+        getItem: (k) => (webStorage.has(String(k)) ? webStorage.get(String(k)) : null),
+        setItem: (k, v) => { webStorage.set(String(k), String(v)); },
+        removeItem: (k) => { webStorage.delete(String(k)); },
+    };
+    sandbox.window = sandbox;
+    sandbox.self = sandbox;
+    sandbox.global = sandbox;
+    sandbox.globalThis = sandbox;
+    sandbox.window.open = () => null;
+
+    const context = vm.createContext(sandbox);
+    const run = (code, filename) => vm.runInContext(code, context, { filename });
+
+    return {
+        sandbox,
+        run,
+        // 推进所有仍在运行的 interval 一次：垫片的 100ms pin 与本层的 8ms pin 都会跑到
+        flushIntervals() {
+            for (const [id, rec] of [...intervals.entries()]) {
+                if (!intervals.has(id)) continue;
+                try { rec.fn(); } catch (e) { throw new Error('interval 抛出：' + ((e && e.message) || e)); }
+            }
+        },
+        // 兜底定时器（60s 放弃轮询）与 pagehide 清理不能只靠读代码：这里把它们触发一次
+        flushTimeouts() {
+            const pending = [...timeouts.values()];
+            timeouts.clear();
+            for (const rec of pending) {
+                try { rec.fn(); } catch (e) { throw new Error('timeout 抛出：' + ((e && e.message) || e)); }
+            }
+        },
+        liveIntervals: () => intervals.size,
+        liveDelays: () => [...intervals.values()].map((rec) => rec.ms),
+        registeredDelays: () => registered.slice(),
+        warnings: () => warnings.slice(),
+        fire(type) {
+            for (const fn of (listeners[type] || [])) {
+                try { fn(); } catch (e) { throw new Error(type + ' 监听抛出：' + ((e && e.message) || e)); }
+            }
+        },
+        hasListener: (type) => (listeners[type] || []).length > 0,
+    };
+}
+
+/**
+ * 真实顺序：垫片（`</head>`）→ 会话配置（`window.__tyranorSteam`，`</head>`，开关打开才有）
+ * → 兼容层脚本（`</head>`）→ 游戏核心（body）→ 插件（`PluginManager` 动态插入）。
+ *
+ * 注意本 harness 只加载 base 垫片，不加载 `_v1`/`_v2`：v2 的 `require` 对路径型缺失会抛
+ * `MODULE_NOT_FOUND`（见 `v2-fs-bridge.harness.js`），本文件关心的是「本层把 greenworks
+ * 请求接走之后」的行为，所以用 base 的 `require`（未命中返回 `{}`）即可。
+ */
+function bootSession(options) {
+    const opts = options || {};
+    const env = makeEnv();
+    env.run(POLYFILL_CODE, '__nwjs_polyfill.js');
+    if (opts.steamCompat !== false) {
+        env.run("window.__tyranorSteam={appId:'2961460'};", 'session-config');
+        env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    }
+    env.run(opts.core === 'mz' ? CORE_STUB_MZ : CORE_STUB, opts.core === 'mz' ? 'rmmz_core.js' : 'rpg_core.js');
+    if (opts.flush !== false) env.flushIntervals();
+    if (opts.withPlugin !== false) env.run(PLUGIN_STUB, 'js/plugins/OrangeGreenworks.js');
+    return env;
+}
+
+// ---------------------------------------------------------------------------
+// 1. 前置：开关关闭时不注入本层，Steam 门槛仍是 false（复现待修行为）
+// ---------------------------------------------------------------------------
+console.log('\n==== 1 前置：开关关闭（不注入兼容层）====');
+{
+    const env = bootSession({ steamCompat: false });
+    check('1 未注入本层时垫片把 Utils.isNwjs 钉为 false', env.sandbox.Utils.isNwjs() === false,
+        () => env.sandbox.Utils.isNwjs());
+    check('1 未注入本层时 isLocalMode 也为 false（Web 存档）',
+        env.sandbox.StorageManager.isLocalMode() === false);
+    const og = env.sandbox.OrangeGreenworks;
+    check('1 前置：插件保留默认桩，isSubscribedApp 返回 false',
+        og.isSubscribedApp(2961460) === false, () => og.isSubscribedApp(2961460));
+    check('1 前置：插件没有拿到 greenworks（$.greenworks 未赋值）',
+        og.greenworks === undefined, () => og.greenworks);
+    check('1 存档分支为 Web 存档', env.sandbox.DataManager.saveBranch() === 'web');
+    check('1 本层未注入时不存在标记', env.sandbox.__tyranorSteamCompat === undefined);
+}
+
+// ---------------------------------------------------------------------------
+// 2. 打开开关：Boot 阶段 isNwjs=true、isLocalMode 恒 false
+// ---------------------------------------------------------------------------
+console.log('\n==== 2 Boot 阶段的门控 ====');
+const boot = bootSession({ withPlugin: false });
+check('2 Boot 阶段 Utils.isNwjs() 为 true', boot.sandbox.Utils.isNwjs() === true,
+    () => boot.sandbox.Utils.isNwjs());
+check('2 Boot 阶段 Utils.isNwjs 仍是函数（核心/插件按函数调用）',
+    typeof boot.sandbox.Utils.isNwjs === 'function');
+check('2 Boot 阶段 StorageManager.isLocalMode() 仍为 false（不切换到文件存档）',
+    boot.sandbox.StorageManager.isLocalMode() === false,
+    () => boot.sandbox.StorageManager.isLocalMode());
+check('2 存档分支仍为 Web 存档', boot.sandbox.DataManager.saveBranch() === 'web');
+check('2 已注册 load 监听（恢复点）', boot.hasListener('load'));
+// 整层的成立条件就是这条：本层轮询必须显著快于垫片 100ms 的 pin，否则插件求值时
+// isNwjs 已被钉回 false，开关在行为上等于失灵（且没有任何异常）。
+// 用「注册过的周期」而不是活着的定时器：pin 完成后本层会自清，活着的只剩垫片的。
+check('2 本层轮询周期显著快于垫片的 100ms pin',
+    boot.registeredDelays().some((ms) => typeof ms === 'number' && ms <= 20),
+    () => boot.registeredDelays());
+check('2 垫片的 100ms pin 仍在（本层没有把它替换掉）',
+    boot.registeredDelays().some((ms) => ms >= 100), () => boot.registeredDelays());
+
+// ---------------------------------------------------------------------------
+// 3. 替身模块的接口面
+// ---------------------------------------------------------------------------
+console.log('\n==== 3 greenworks 替身模块 ====');
+{
+    const env = bootSession({ withPlugin: true });
+    const og = env.sandbox.OrangeGreenworks;
+    const greenworks = og.greenworks;
+    check('3 插件分支进入成功路径（Load 前 isNwjs 为 true）', og.initialized === true,
+        () => ({ initialized: og.initialized, loadError: og.loadError }));
+    check('3 initAPI() 返回 true', greenworks && greenworks.initAPI() === true);
+    check('3 getSteamId().screenName 可用于日志/展示',
+        !!(greenworks && greenworks.getSteamId() && typeof greenworks.getSteamId().screenName === 'string'),
+        () => (greenworks && greenworks.getSteamId()));
+    check('3 getAppId() 取会话配置里的 App ID', greenworks.getAppId() === 2961460,
+        () => greenworks.getAppId());
+    check('3 isSteamRunning() 为 true', greenworks.isSteamRunning() === true);
+    check('3 isSubscribedApp(2961460) 为 true（本作的门槛）',
+        greenworks.isSubscribedApp(2961460) === true);
+    check('3 isSubscribedApp 对其他 App ID 同样放行（与 JoiPlay 替身同语义）',
+        greenworks.isSubscribedApp(480) === true);
+    check('3 插件侧 isSubscribedApp 已被替换成「恒真」实现',
+        og.isSubscribedApp(2961460) === true);
+    check('3 未建模 API 退化成不抛错的桩', typeof greenworks.ugcGetItems === 'function' &&
+        Array.isArray(greenworks.ugcGetItems()));
+    check('3 完全未知的 API 也是函数且调用返回 null（不 TypeError）',
+        typeof greenworks.someFutureApi === 'function' && greenworks.someFutureApi(1, 2) === null);
+    // `get` 给桩、`has` 也必须一致，否则「先探测再调用」的插件会走进「不支持」分支。
+    check('3 存在性探测与取值一致（in 与 typeof 不矛盾）',
+        ('someFutureApi' in greenworks) === true,
+        () => ['someFutureApi' in greenworks, typeof greenworks.someFutureApi]);
+    check('3 未建模 API 的末位回调会被调用一次（不卡死 boot）', (() => {
+        let got = 'unset';
+        greenworks.someCallbackApi(1, 2, (value) => { got = value; });
+        return got === null;
+    })());
+    check('3 不是 thenable（避免 await / Promise.resolve 卡住）', typeof greenworks.then === 'undefined');
+    check('3 then 在 in 探测里同样不可见', ('then' in greenworks) === false);
+    check('3 FriendFlags 枚举存在（插件直接读 .Immediate）',
+        typeof greenworks.FriendFlags.Immediate === 'number');
+    // 语言按宿主 UI 语言（navigator.language = zh-CN）回报，而不是固定 english：
+    // 按 getGameLanguage() 切资源/字体的作品在中文机上才不会被带到英文分支。
+    check('3 语言取宿主 UI 语言（zh-CN → schinese）',
+        greenworks.getCurrentGameLanguage() === 'schinese' &&
+        greenworks.getCurrentUILanguage() === 'schinese',
+        () => [greenworks.getCurrentUILanguage(), greenworks.getCurrentGameLanguage()]);
+    check('3 插件的 getGameLanguage 走替身（不是固定值）',
+        typeof og.getGameLanguage === 'function' && og.getGameLanguage() === 'schinese');
+    // DLC 按「没有附带 DLC 资源」处理：所有权门槛是 isSubscribedApp，谎称安装会让作品
+    // 去读并不存在的 DLC 文件（v2 的 fs 是真的）。
+    check('3 DLC 不谎称已安装（避免读不存在的 DLC 资源）',
+        greenworks.isDLCInstalled(123) === false && greenworks.getDLCCount() === 0);
+    check('3 云存档声明为未启用（不把游戏引到云端清理分支）',
+        greenworks.isCloudEnabled() === false && greenworks.isCloudEnabledForUser() === false);
+    check('3 云存档文件接口首次读取为 null（按「云端无存档」回落）', greenworks.fileRead('x') === null);
+    check('3 成就接口回调不抛错', (() => {
+        let called = 0;
+        greenworks.activateAchievement('ACH', () => { called++; });
+        greenworks.getAchievement('ACH', () => { called++; });
+        return called === 2;
+    })());
+}
+
+// ---------------------------------------------------------------------------
+// 4. require 别名
+// ---------------------------------------------------------------------------
+console.log('\n==== 4 require 别名 ====');
+{
+    const env = bootSession({ withPlugin: false });
+    const greenworks = env.sandbox.require('greenworks');
+    const aliases = [
+        'greenworks', './greenworks', '../greenworks', 'greenworks.js', './greenworks.js',
+        './greenworks/greenworks', 'js/libs/greenworks', './js/libs/greenworks',
+        './lib/greenworks', 'lib/greenworks', 'greenworks\\greenworks.js',
+    ];
+    const missed = aliases.filter((name) => env.sandbox.require(name) !== greenworks);
+    check('4 JoiPlay 四别名与常见相对写法全部命中同一模块', missed.length === 0, () => missed);
+    check('4 原生绑定名不被替换（./lib/greenworks-win64 仍走原实现）',
+        env.sandbox.require('./lib/greenworks-win64') !== greenworks,
+        () => Object.keys(env.sandbox.require('./lib/greenworks-win64')));
+    check('4 无关模块不受影响（比 unshift 只多一层包装）',
+        env.sandbox.require('nw.gui') !== greenworks && typeof env.sandbox.require('fs') === 'object');
+    check('4 原 require 上的扩展属性被保留', typeof env.sandbox.require.resolve === 'function');
+    // 用 require.resolve 做能力探测的插件不能拿到 MODULE_NOT_FOUND（与调用侧相反）。
+    check('4 require.resolve 对 greenworks 返回请求名且不抛错',
+        env.sandbox.require.resolve('./greenworks') === './greenworks',
+        () => noThrow(() => env.sandbox.require.resolve('./greenworks')));
+}
+
+// ---------------------------------------------------------------------------
+// 5. 与垫片/插件的再赋值争用
+// ---------------------------------------------------------------------------
+console.log('\n==== 5 与垫片争用 ====');
+{
+    const env = bootSession({ withPlugin: false });
+    // 垫片 pinIsNwjs 每 100ms 会做一次这样的赋值；插件也可能自行改写。
+    env.run('Utils.isNwjs = function () { return false; };', 'pin-overwrite');
+    env.run('StorageManager.isLocalMode = function () { return true; };', 'pin-overwrite-local-mode');
+    check('5 再赋值后 Boot 阶段仍回答 true（会话语义由 host 会话决定）',
+        env.sandbox.Utils.isNwjs() === true, () => env.sandbox.Utils.isNwjs());
+    check('5 再赋值后 isLocalMode 仍为 false（存档模式不被插件改写）',
+        env.sandbox.StorageManager.isLocalMode() === false,
+        () => env.sandbox.StorageManager.isLocalMode());
+    env.flushIntervals();
+    check('5 垫片 tick 之后语义不变', env.sandbox.Utils.isNwjs() === true &&
+        env.sandbox.StorageManager.isLocalMode() === false);
+    // 真实垫片是 "use strict"（__nwjs_polyfill.js 首行），它在严格模式下对 Utils.isNwjs
+    // 赋值；访问器的空 setter 是唯一挡板——删掉它，这里会抛 TypeError 并中断插件初始化。
+    // 非严格模式测不出这一点，所以专列一条。
+    check('5 严格模式下再赋值不抛错（空 setter 是唯一挡板）',
+        noThrow(() => env.run('(function () { "use strict"; Utils.isNwjs = function () { return false; }; })()', 'strict-overwrite')) === true,
+        () => noThrow(() => env.run('(function () { "use strict"; Utils.isNwjs = function () { return false; }; })()', 'strict-overwrite')));
+    check('5 严格模式改写后语义不变', env.sandbox.Utils.isNwjs() === true &&
+        env.sandbox.StorageManager.isLocalMode() === false);
+    check('5 严格模式改写 isLocalMode 不抛错且仍为 false',
+        noThrow(() => env.run('(function () { "use strict"; StorageManager.isLocalMode = function () { return true; }; })()', 'strict-local')) === true &&
+        env.sandbox.StorageManager.isLocalMode() === false);
+}
+
+// ---------------------------------------------------------------------------
+// 6. load 之后：回到 false，替身仍在
+// ---------------------------------------------------------------------------
+console.log('\n==== 6 load 之后 ====');
+{
+    const env = bootSession({ withPlugin: true });
+    const greenworks = env.sandbox.OrangeGreenworks.greenworks;
+    env.fire('load');
+    check('6 load 后 Utils.isNwjs() 回到 false', env.sandbox.Utils.isNwjs() === false,
+        () => env.sandbox.Utils.isNwjs());
+    check('6 load 后 isLocalMode() 仍为 false', env.sandbox.StorageManager.isLocalMode() === false);
+    check('6 load 后存档仍是 Web 存档', env.sandbox.DataManager.saveBranch() === 'web');
+    check('6 load 后 loadFromLocalFile 分支没有被走到',
+        env.sandbox.__localSaves === undefined, () => env.sandbox.__localSaves);
+    check('6 load 后替身仍可 require（运行期再调用 isSubscribedApp 不受影响）',
+        env.sandbox.require('./greenworks') === greenworks &&
+        env.sandbox.require('./greenworks').isSubscribedApp(2961460) === true);
+    check('6 load 后再触发一次垫片 tick 也不会恢复 true', (() => {
+        env.run('Utils.isNwjs = function () { return true; };', 'late-overwrite');
+        env.flushIntervals();
+        return env.sandbox.Utils.isNwjs() === false;
+    })());
+}
+
+// ---------------------------------------------------------------------------
+// 7. 幂等
+// ---------------------------------------------------------------------------
+console.log('\n==== 7 幂等 ====');
+{
+    const env = bootSession({ withPlugin: false });
+    const first = env.sandbox.require;
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    check('7 重复求值不叠加 require 包装（函数引用不变）', env.sandbox.require === first,
+        () => env.sandbox.require === first);
+    check('7 重复求值后行为不变', env.sandbox.require('greenworks').isSubscribedApp(1) === true);
+    check('7 重复求值后 Boot 语义不变', env.sandbox.Utils.isNwjs() === true &&
+        env.sandbox.StorageManager.isLocalMode() === false);
+}
+
+// ---------------------------------------------------------------------------
+// 8. 没有可拦截的 require
+// ---------------------------------------------------------------------------
+console.log('\n==== 8 没有 require 的环境 ====');
+{
+    const env = makeEnv();
+    let threw = null;
+    try {
+        env.run("window.__tyranorSteam={appId:''};", 'session-config');
+        env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    } catch (e) {
+        threw = e;
+    }
+    check('8 求值不抛错（拦截本身不能成为新的失败点）', threw === null,
+        () => (threw ? String(threw.message || threw) : null));
+    env.run(CORE_STUB, 'rpg_core.js');
+    env.flushIntervals();
+    check('8 没有 require 时仍能把握手方法门控住', env.sandbox.Utils.isNwjs() === true &&
+        env.sandbox.StorageManager.isLocalMode() === false);
+}
+
+// ---------------------------------------------------------------------------
+// 9. 时序：pin 之前 / pin 之后求值插件
+// ---------------------------------------------------------------------------
+console.log('\n==== 9 时序（pin 前后求值插件）====');
+{
+    // 9a 核心求值完、本层轮询还没跑：`Utils.isNwjs` 是核心原生实现
+    // （require/process 都在 → true），插件直接走成功路径，不抛错。
+    const early = bootSession({ withPlugin: false, flush: false });
+    let threw = null;
+    try {
+        early.run(PLUGIN_STUB, 'js/plugins/OrangeGreenworks.js');
+    } catch (e) {
+        threw = e;
+    }
+    check('9a 插件在轮询之前求值不抛错', threw === null,
+        () => (threw ? String(threw.message || threw) : null));
+    check('9a 原生 isNwjs 为 true 时插件同样能拿到替身',
+        early.sandbox.OrangeGreenworks.isSubscribedApp(2961460) === true);
+
+    // 9b 最坏时序：垫片 pin 先一步把 isNwjs 钉成 false，本层轮询还没轮到。
+    // 此时插件保持默认桩（门槛 false）——与未开启开关时完全一致，不会「半启用」。
+    const late = bootSession({ withPlugin: false, flush: false });
+    late.run('Utils.isNwjs = function () { return false; };', 'pin-before-compat-tick');
+    let lateThrew = null;
+    try {
+        late.run(PLUGIN_STUB, 'js/plugins/OrangeGreenworks.js');
+    } catch (e) {
+        lateThrew = e;
+    }
+    check('9b pin 先到时插件求值不抛错', lateThrew === null,
+        () => (lateThrew ? String(lateThrew.message || lateThrew) : null));
+    check('9b 此门槛保持 false（与未开启开关时一致，不出现「半启用」状态）',
+        late.sandbox.OrangeGreenworks.isSubscribedApp(2961460) === false);
+    late.flushIntervals();
+    check('9b 后续轮询生效后 isNwjs 为 true（本会话仍按开启处理）',
+        late.sandbox.Utils.isNwjs() === true);
+}
+
+// ---------------------------------------------------------------------------
+// 10. 兜底与清理：60s 放弃轮询、pagehide 清定时器
+// ---------------------------------------------------------------------------
+console.log('\n==== 10 兜底与清理 ====');
+{
+    // 核心永远不出现（脚本 404/改名）：60s 兜底必须停掉轮询，否则会常驻整个会话。
+    const stuck = makeEnv();
+    stuck.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    check('10 核心缺失时轮询仍在等（兜底之前）', stuck.liveIntervals() > 0);
+    check('10 兜底定时器不抛错', noThrow(() => stuck.flushTimeouts()) === true);
+    check('10 兜底之后不再轮询', stuck.liveIntervals() === 0, () => stuck.liveIntervals());
+
+    // 正常会话：页面卸载（换页/重载）时必须清掉**本层**的短周期定时器
+    // （垫片自己的 100ms pin 由它自己管，不在本层职责内）。
+    const leaving = bootSession({ withPlugin: false, flush: false });
+    check('10 pagehide 之前本层短周期定时器仍在',
+        leaving.liveDelays().some((ms) => ms <= 20), () => leaving.liveDelays());
+    leaving.fire('pagehide');
+    check('10 pagehide 后本层的短周期定时器被清',
+        !leaving.liveDelays().some((ms) => ms <= 20), () => leaving.liveDelays());
+}
+
+// ---------------------------------------------------------------------------
+// 11. MZ 形态：`Utils`/`StorageManager` 同样是函数对象、isLocalMode 同样委托 isNwjs
+// ---------------------------------------------------------------------------
+console.log('\n==== 11 MZ 形态 ====');
+{
+    const env = bootSession({ core: 'mz', withPlugin: false });
+    check('11 MZ 核心同样被门控住（Boot 阶段 isNwjs 为 true）',
+        env.sandbox.Utils.isNwjs() === true, () => env.sandbox.Utils.isNwjs());
+    check('11 MZ 的 isLocalMode 仍为 false', env.sandbox.StorageManager.isLocalMode() === false);
+    check('11 MZ 下 getAppId 仍取会话配置', env.sandbox.require('greenworks').getAppId() === 2961460);
+    env.fire('load');
+    check('11 MZ 下 load 后 isNwjs 回到 false', env.sandbox.Utils.isNwjs() === false);
+}
+
+// ---------------------------------------------------------------------------
+// 12. 握手方法不可重定义（game 显式 defineProperty）：退回「赋值 + 每 tick 重申」
+// ---------------------------------------------------------------------------
+console.log('\n==== 12 isNwjs 不可重定义 ====');
+{
+    const env = makeEnv();
+    env.run(POLYFILL_CODE, '__nwjs_polyfill.js');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    // 核心已求值且把 isNwjs 定义成不可重定义的数据属性（反篡改插件/显式 defineProperty）
+    env.run(`
+        function Utils() {}
+        Object.defineProperty(Utils, 'isNwjs', {
+            configurable: false,
+            writable: true,
+            value: function () { return typeof require === 'function' && typeof process === 'object'; }
+        });
+        function StorageManager() {}
+        StorageManager.isLocalMode = function () { return Utils.isNwjs(); };
+    `, 'rpg_core.js');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    check('12 不可重定义时求值期仍回答 true', env.sandbox.Utils.isNwjs() === true,
+        () => env.sandbox.Utils.isNwjs());
+    // 垫片 pinIsNwjs 每 100ms 会做一次这样的赋值（它自己用 try/catch 包住）
+    env.run('Utils.isNwjs = function () { return false; };', 'pin-overwrite');
+    check('12 垫片赋值后不会停在半启用（本层仍在重申 true）',
+        (env.flushIntervals(), env.sandbox.Utils.isNwjs()) === true,
+        () => env.sandbox.Utils.isNwjs());
+    env.fire('load');
+    check('12 load 之后恢复 false', env.sandbox.Utils.isNwjs() === false,
+        () => env.sandbox.Utils.isNwjs());
+}
+
+// ---------------------------------------------------------------------------
+// 13. 核心先于本层求值（核心在 `</head>` 的布局）：必须同步生效，不等轮询
+// ---------------------------------------------------------------------------
+console.log('\n==== 13 核心先于本层 ====');
+{
+    const env = makeEnv();
+    env.run(POLYFILL_CODE, '__nwjs_polyfill.js');
+    env.run(CORE_STUB, 'rpg_core.js');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    check('13 求值期立即生效（不等轮询）', env.sandbox.Utils.isNwjs() === true,
+        () => env.sandbox.Utils.isNwjs());
+    check('13 isLocalMode 同时立即为 false', env.sandbox.StorageManager.isLocalMode() === false);
+    check('13 会话配置的 App ID 仍被读到', env.sandbox.require('greenworks').getAppId() === 480);
+}
+
+// ---------------------------------------------------------------------------
+// 14. 就绪标记与可诊断告警
+// ---------------------------------------------------------------------------
+console.log('\n==== 14 就绪标记与告警 ====');
+{
+    const env = bootSession({ withPlugin: false });
+    check('14 本层就绪后才置哨兵标记', env.sandbox.__tyranorSteamCompatReady === true);
+
+    // require 都没有（base 垫片只到一半）：不置就绪标记，让哨兵报「半套」
+    const noRequire = makeEnv();
+    noRequire.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    check('14 没有 require 时不置就绪标记',
+        noRequire.sandbox.__tyranorSteamCompatReady === undefined,
+        () => noRequire.sandbox.__tyranorSteamCompatReady);
+
+    // 求值期没门控住（插件早于核心装载）：load 时必须留下可检索的 warn
+    const slow = bootSession({ withPlugin: false, flush: false });
+    slow.fire('load');
+    check('14 load 前未能门控时留下 warn（不是静默失效）',
+        slow.warnings().some((message) => message.indexOf('load 前未能门控') >= 0),
+        () => slow.warnings());
+}
+
+console.log('\n' + (failed === 0 ? '全部通过（' + total + ' 项）' : '失败 ' + failed + ' / ' + total + ' 项'));process.exit(failed === 0 ? 0 : 1);

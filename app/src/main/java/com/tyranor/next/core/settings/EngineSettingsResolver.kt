@@ -209,6 +209,10 @@ object EngineSettingsResolver {
                 bool(PerGameSettingsStore.F_RPG_AUDIO_STREAMING),
                 EngineSettingsStore.isRpgAudioStreaming(app),
             ),
+            rpgSteamCompat = EffectiveEngineSettings.resolveBool(
+                bool(PerGameSettingsStore.F_RPG_STEAM_COMPAT),
+                EngineSettingsStore.isRpgSteamCompat(app),
+            ),
             rpgMvVersion = EffectiveEngineSettings.resolveRpgVersion(
                 str(PerGameSettingsStore.F_RPG_MV_VERSION),
                 EngineSettingsStore.getRpgMvEngineVersion(app),
@@ -449,6 +453,11 @@ data class ResolvedEngineSettings(
     val rpgEffekseerMode: String,
     /** MZ（TynMZ-0.2）音频流式解码生效值。消费方须以引擎类型门控。 */
     val rpgAudioStreaming: Boolean,
+    /**
+     * Steam 客户端兼容生效值（MV/MZ 的 v1/v2 会话）。默认关；打开后宿主在该会话的
+     * Boot 阶段注入 greenworks 替身，详见 `assets/rpgmaker/__steam_compat.js`。
+     */
+    val rpgSteamCompat: Boolean,
     val rpgMvVersion: String,
     val rpgMzVersion: String,
     val renpyVersion: String,
