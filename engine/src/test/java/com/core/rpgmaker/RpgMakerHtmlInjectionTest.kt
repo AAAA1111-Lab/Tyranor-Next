@@ -147,4 +147,47 @@ class RpgMakerHtmlInjectionTest {
         assertEquals("trailing%.png", decodeUriLenient("trailing%.png"))
         assertEquals("bad%2z.png", decodeUriLenient("bad%2z.png"))
     }
+
+    /**
+     * 回归：标记定位不能靠「先 lowercase 再取下标」。
+     *
+     * `String.lowercase()` 会改变长度（`İ` U+0130 折成 `i` + 组合点，2 个 char），
+     * 用折叠后的下标去切原文，标记之前只要有这类字符，注入块就会被插进 `</head`
+     * 内部（页面结构破坏、兼容层不执行），而且没有任何异常。
+     */
+    @Test
+    fun markerIsLocatedCaseInsensitivelyWithoutShiftingTheIndex() {
+        val html = "<html><head><title>İstanbul</title></head><body><canvas></canvas></body></html>"
+        val early = String(
+            buildInjectedHtml(html, "window.__early=1;".toByteArray(), "", beforeBody = false),
+            StandardCharsets.UTF_8,
+        )
+        assertTrue("标题必须原样保留", early.contains("<title>İstanbul</title>"))
+        assertTrue("注入块必须紧贴在 </head> 之前", early.contains("</script>\n</head>"))
+        assertTrue("</head> 不能被切开", early.contains("</head><body>"))
+
+        // late 段同理：正文里出现折叠会变长的字符时，仍要插在 </body> 之前
+        val late = String(
+            buildInjectedHtmlTwoPhase(
+                "<html><head></head><body><p>İstanbul</p></body></html>",
+                ByteArray(0),
+                "window.__late=1;".toByteArray(),
+                "",
+                earlyHtml = "<script src='/__tyranor__/polyfill.js'></script>",
+            ),
+            StandardCharsets.UTF_8,
+        )
+        assertTrue("正文必须原样保留", late.contains("<p>İstanbul</p>"))
+        assertTrue("late 段必须紧贴在 </body> 之前", late.contains("</script>\n</body>"))
+    }
+
+    /** 标记大小写不同也要命中（此前靠 lowercase 顺带支持，替换实现后必须仍然成立）。 */
+    @Test
+    fun markerMatchStaysCaseInsensitive() {
+        val result = String(
+            buildInjectedHtml("<html><HEAD></HEAD><body>x</body></html>", "window.__e=1;".toByteArray(), "", beforeBody = false),
+            StandardCharsets.UTF_8,
+        )
+        assertTrue("大写标记也要命中", result.indexOf("window.__e=1;") < result.indexOf("</HEAD>"))
+    }
 }
