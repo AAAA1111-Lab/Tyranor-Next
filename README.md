@@ -3,7 +3,8 @@
 </p>
 
 <p align="center">
-  Tyranor Next - 具体功能与兼容边界见 <a href="SPEC.md">SPEC.md</a>。
+  一款安卓原生的多内核模拟器 - 具体功能与兼容边界见 <a href="SPEC.md">SPEC.md</a>。
+  感谢 [@安音](https://www.pixiv.net/users/8182248) 为本项目绘画的logo娘！
 </p>
 
 <p align="center">
@@ -13,7 +14,6 @@
   <a href="https://github.com/SIRENA-Core/Tyranor-Next/blob/main/LICENSE"><img src="https://img.shields.io/github/license/SIRENA-Core/Tyranor-Next?color=blue" alt="license"></a>
 </p>
 
-感谢 [@安音](https://www.pixiv.net/users/8182248) 为本项目绘画的logo娘！
 
 默认主题界面（浅色）
 <p align="center">
