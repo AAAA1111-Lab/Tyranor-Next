@@ -12,11 +12,10 @@ import org.junit.Test
  * 却拿到空桩，正是 v1 被排除的原因。所以要求 base 与 v2 垫片**都确实已加入注入列表**，
  * 而不只是「会话版本是 v2」。
  *
- * 四个资源键都在文件级 `internal`，测试直接引用常量：改名会编译失败，而不是继续用同串通过。
+ * 四个资源键都在文件级 `internal`：测试用这些常量锚定，改名会编译失败，而不是继续用同串通过。
  */
 class RpgMakerSteamInjectionGateTest {
 
-    // 用宿主导出的 internal 常量锚定，改名时测试会编译失败而不是继续用同串通过。
     private val basePolyfill = NWJS_POLYFILL_RESOURCE_KEY
     private val v1Polyfill = NWJS_POLYFILL_V1_RESOURCE_KEY
     private val v2Polyfill = NWJS_POLYFILL_V2_RESOURCE_KEY

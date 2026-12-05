@@ -17,10 +17,10 @@ class RpgMakerEarlyHtmlTest {
     private val sessionConfig = "<script>window.__tyranorRpg={engine:'MV',version:'v2'};</script>"
     private val steamConfig = "<script>window.__tyranorSteam={appId:'2961460'};</script>"
     private val scripts = listOf(
-        "__tyranor__/nwjs_polyfill.js" to "window.__tyranorNwPolyfill",
-        "__tyranor__/nwjs_polyfill_v1.js" to "window.__tyranorNwPolyfillV1",
-        "__tyranor__/nwjs_polyfill_v2.js" to "window.__tyranorNwPolyfillV2",
-        "__tyranor__/steam_compat.js" to "window.__tyranorSteamCompatReady",
+        NWJS_POLYFILL_RESOURCE_KEY to "window.__tyranorNwPolyfill",
+        NWJS_POLYFILL_V1_RESOURCE_KEY to "window.__tyranorNwPolyfillV1",
+        NWJS_POLYFILL_V2_RESOURCE_KEY to "window.__tyranorNwPolyfillV2",
+        STEAM_COMPAT_RESOURCE_KEY to "window.__tyranorSteamCompatReady",
     )
 
     @Test

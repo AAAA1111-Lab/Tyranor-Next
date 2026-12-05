@@ -31,7 +31,7 @@
 //  16 isLocalMode 不可固定（不可写 / 不可重定义 / 空 setter 访问器）：fail-closed 停止维持，
 //     且不留 8ms 轮询（16b 后续 tick 才失败、16c 空 setter、16d 整对象替换、
 //     16e 赋值不可改写、16f getter 抛错、16g 同对象重定义不得调用游戏 setter、
-//     16h 兜底赋值被吞时留「无法收口」warn 且不静默早退）
+//     16h 兜底赋值被吞时留「无法收口」warn 且不静默早退、16k 替换后又换回原对象按身份跳过写入）
 //  17 已知边界：求值期被捕获的 isNwjs 函数/返回值不可回收（钉住当前行为）
 //  18 语言映射（zh 简繁 / ja / ko / 空 language 回退 / 无 navigator.language）
 //  19 MZ 会话：插件成功路径、恢复点、无真 fs（MZ corescript 未入库，桩与 MV 同形，
@@ -1087,6 +1087,9 @@ console.log('\n==== 16g 同对象重定义 ====');
         });
     `, 'rpg_managers.js');
     env.flushIntervals();
+    // 这条是 layer-scoped 断言：只证明**本层**的 abort 不写被钉对象（按对象身份跳过）。
+    // 生产里 base 垫片自己的 100ms pin 仍会向该对象赋值、可能调用游戏新装的 setter，
+    // 因此不能据此下结论说「游戏 setter 永不触发」。
     check('16g abort 不调用游戏自己重定义的 setter',
         env.sandbox.__gameSetterHits === 0, () => env.sandbox.__gameSetterHits);
     check('16g 仍留下 fail-closed 的 warn',
@@ -1122,10 +1125,19 @@ console.log('\n==== 16h 兜底赋值被吞 ====');
     env.fire('load');
     check('16h load 时留下「无法收口」的 warn',
         env.warnings().some((m) => m.indexOf('无法收口') >= 0), () => env.warnings());
-    check('16h 空 setter 下 isNwjs 只能停在 true（与关闭开关时相同）',
+    check('16h 已知边界：空 setter 下取值停在 true',
         env.sandbox.Utils.isNwjs() === true, () => env.sandbox.Utils.isNwjs());
-    check('16h 未置 pinned，短周期轮询仍活着（等 60s 兜底）',
+    check('16h boot 后未置 pinned，短周期轮询仍活着（等 60s 兜底）',
         env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
+    // pagehide 与 60s 兜底走同一条收口路径：先在这里触发，才能在兜底清定时器之前
+    // 观察「短周期轮询确实被 pagehide 清掉」，否则这条断言会被兜底顺带满足。
+    // 顺序上不碰后面的 60s 断言：兜底定时器仍在，且「无法收口」的计数不变。
+    env.fire('pagehide');
+    check('16h pagehide 后「无法收口」仍只报一次',
+        env.warnings().filter((m) => m.indexOf('无法收口') >= 0).length === 1,
+        () => env.warnings());
+    check('16h pagehide 后短周期轮询被清',
+        !env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
     env.flushTimeouts();
     check('16h 60s 兜底后清掉轮询',
         !env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
@@ -1203,6 +1215,54 @@ console.log('\n==== 16j 兜底赋值成功 ====');
         env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
 }
 
+// ---------------------------------------------------------------------------
+// 16k 已知边界：替换后又换回原对象——abort 按对象身份跳过写入
+// ---------------------------------------------------------------------------
+console.log('\n==== 16k 替换后又换回原对象 ====');
+{
+    const env = makeEnv();
+    env.run("window.require = function () { return {}; };", 'stub-require');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    // 核心只定义 Utils（普通可写属性），没有 StorageManager：load 时本层在当前
+    // 对象上装访问器，并把 gatedUtils 记成这个旧对象。
+    env.run(`
+        function Utils() {}
+        Utils.isNwjs = function () { return true; };
+    `, 'rpg_core.js');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    env.fire('load');
+    env.run('window.__firstUtils = window.Utils;', 'save-first-utils');
+    // 插件整对象替换，随后在本层钉过的**旧对象**上装不可重定义的记录 setter。
+    env.run("window.Utils = { isNwjs: function () { return true; } };", 'plugin-replaces-utils');
+    env.run(`
+        window.__oldSetterHits = 0;
+        Object.defineProperty(window.__firstUtils, 'isNwjs', {
+            configurable: false,
+            get: function () { return function () { return true; }; },
+            set: function () { window.__oldSetterHits++; }
+        });
+    `, 'plugin-redefines-isnwjs-on-old-object');
+    // 再换回旧对象：它仍是本层的 gatedUtils，abort 必须按身份跳过写入。
+    env.run('window.Utils = window.__firstUtils;', 'plugin-restores-old-utils');
+    env.run(`
+        window.StorageManager = function StorageManager() {};
+        Object.defineProperty(window.StorageManager, 'isLocalMode', {
+            configurable: false, writable: false,
+            value: function () { return true; }
+        });
+    `, 'rpg_managers.js');
+    env.flushIntervals();
+    check('16k 已知边界：abort 按对象身份跳过写入（不调用游戏 setter）',
+        env.sandbox.__oldSetterHits === 0, () => env.sandbox.__oldSetterHits);
+    check('16k 已知边界：值停在 true（本层不抢回被钉对象）',
+        env.sandbox.Utils.isNwjs() === true, () => env.sandbox.Utils.isNwjs());
+    check('16k 已知边界：只留 abort 主 warn，没有「未能置回 false」',
+        env.warnings().filter((m) => m.indexOf('isLocalMode 无法固定为 false') >= 0).length === 1 &&
+        !env.warnings().some((m) => m.indexOf('未能置回 false') >= 0),
+        () => env.warnings());
+}
+
+// ---------------------------------------------------------------------------
 // 17. 已知边界：求值期被插件捕获的 isNwjs 不可回收（当前行为，钉住以免误以为能收口）
 // ---------------------------------------------------------------------------
 console.log('\n==== 17 捕获式引用不可回收 ====');
