@@ -37,7 +37,7 @@ TopBarIcon notice/NoticeHost
 """.split())
 OWNERS.update("ui/common/motion/" + f + ".kt" for f in """
 BlurText CollapsingHeader ContentMotion DeleteEffect Entrance ExpandSectionVisibility FeedbackMotion GameCoverMotion ImageTransformMotion
-ListItemMotion MotionMode MotionSprings MotionTokens PagerMotion PageTransitions
+ListItemMotion MotionMode MotionSprings MotionTokens PagerMotion PageSlideMotion PageTransitions
 ParallaxCardPager PressSquish ReorderPlacementMotion ReplayEntranceSprings ScreenRotation
 ScrollMotion SheetMotion TabPageMotion
 """.split())
@@ -52,6 +52,14 @@ glass/GlassBottomBarSpec glass/GlassNavigationThemeAdapter glass/GlassShaderSupp
 glass/LensMotionController glass/PressGlowHighlight
 """.split()}
 MAIN = "ui/main/MainScreen.kt"
+# The only file allowed to run a never-ending (infinite) animation, and the two named entries that
+# must run on its visibility-aware clock. Name based on purpose: renaming either updates this gate.
+INFINITE_OWNER = "ui/common/motion/FeedbackMotion.kt"
+INFINITE_ENTRIES = ("breathing", "shimmerSweep")
+CYCLE_CLOCK = "rememberPausableCycle"
+INFINITE = re.compile(r"\b(rememberInfiniteTransition|infiniteRepeatable)\b")
+HIDDEN_DRAW = "skipDrawWhenHidden"
+SCENE_VISIBILITY = "ProvideSceneVisibility"
 
 # path + block-bodied function + resolved callee + maximum existing calls.
 # Never let a new function, or a second call in the old one, inherit the slot.
@@ -110,8 +118,8 @@ def code_only(source):
 
 
 def block_span(code, name):
-    """Only for the few registered 'fun name(...) { ... }' exceptions; fail closed."""
-    match = re.search(rf"\bfun\s+{name}\s*\(", code)
+    """Only for the few registered 'fun [Receiver.]name(...) [: Type] { ... }' exceptions; fail closed."""
+    match = re.search(rf"\bfun\s+(?:[\w.<>?, ]+\.)?{name}\s*\(", code)
     if not match:
         return (0, 0)
     start = match.end() - 1
@@ -126,7 +134,7 @@ def block_span(code, name):
             return (0, 0)
         if opening == "{":
             return start, end
-        body = re.match(r"\s*\{", code[end:])
+        body = re.match(r"[^\n{]*\{", code[end:])
         if not body:
             return (0, 0)
         start = end + body.end() - 1
@@ -178,10 +186,6 @@ def spec_triples(code):
 def check_source(path, source):
     """path relative to com/tyranor/next (or a full foreign package path)."""
     page = (path.startswith("ui/") or path == "MainActivity.kt") and path not in OWNERS
-    if path in PROTECTED or (not page and not any(
-        needle in source for needle in ("animateItem", "placementSpec", "ListItemPlacement")
-    )):
-        return []
     code = code_only(source)
     imports, stars = {}, []
     package = re.search(r"(?m)^\s*package\s+([\w.]+)", code)
@@ -194,15 +198,48 @@ def check_source(path, source):
         else:
             imports[alias or fq.rsplit(".", 1)[-1]] = fq
     code = IMPORT.sub(lambda m: blank(m[0]), code)
-    if path == MAIN:
-        start, end = block_span(code, "DefaultBottomNavigationBar")
-        code = code[:start] + blank(code[start:end]) + code[end:]
 
     line_ends = [m.start() for m in re.finditer("\n", code)]
     errors = []
 
     def report(pos, message):
         errors.append((bisect_right(line_ends, pos) + 1, message))
+
+    # A never-ending cycle keeps the frame clock awake even while its page is hidden, so the frame is
+    # only requested by the two named entries that suspend themselves. Page files are already rejected
+    # through PRIMITIVES; this closes the gap for registered effect owners and non-UI sources.
+    if path != INFINITE_OWNER and not page:
+        for match in INFINITE.finditer(code):
+            if any(t.startswith("androidx.compose.animation") for t in resolve(match[1], imports, stars)):
+                report(match.start(1), f"{match[1]}: endless animations belong to FeedbackMotion.breathing() / shimmerSweep()")
+
+    # The two endless entries must run on the clock that stops requesting frames while the page is
+    # hidden; their names are checked so a rewrite cannot quietly drop back to a raw indefinite loop.
+    if path == INFINITE_OWNER:
+        if "LocalSceneVisible" not in code:
+            report(0, "the endless entries must pause while hidden: read LocalSceneVisible")
+        for entry in INFINITE_ENTRIES:
+            start, end = block_span(code, entry)
+            if start == end:
+                report(0, f"missing {entry}(); update tools/check-motion-boundaries.py if it was renamed")
+            elif CYCLE_CLOCK not in code[start:end]:
+                report(start, f"{entry} must run on {CYCLE_CLOCK}(), which stops requesting frames while hidden")
+
+    # A host that stops drawing itself while hidden must hand the same predicate down to its subtree,
+    # otherwise the endless entries inside it keep requesting a frame for pixels that are not drawn.
+    # Symbol presence in one file only; the shared instance and its identity keys still need review.
+    if HIDDEN_DRAW in code and SCENE_VISIBILITY not in code:
+        report(code.index(HIDDEN_DRAW), f"{HIDDEN_DRAW} must come with {SCENE_VISIBILITY} on the same subtree")
+
+    gated = path in PROTECTED or (not page and not any(
+        needle in source for needle in ("animateItem", "placementSpec", "ListItemPlacement")
+    ))
+    if gated:
+        return sorted(errors)
+
+    if path == MAIN:
+        start, end = block_span(code, "DefaultBottomNavigationBar")
+        code = code[:start] + blank(code[start:end]) + code[end:]
 
     if path != LIST_OWNER:
         for pos in spec_triples(code):

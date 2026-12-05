@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -230,110 +231,117 @@ private fun PerGameSettingsView(
 ) {
     val ctx = LocalContext.current
     val gid = game.uri
+    // 覆盖快照：`getStr`/`getBool`/`getGraphicsOverride`/`load` 每调一次都会 `runBlocking` 走
+    // 一次 Room 单行查 + 分区 JSON 重组，而本页首帧要读同一行约八十次。同一次组合期间没有写入，
+    // 一次读取得到的快照与逐字段读取逐项相同（含缺键/null = 跟随全局的语义），故统一从快照取值；
+    // 写入路径与其它调用方的 `get*` 不受影响。
+    val overrideBlob = remember(gid) { PerGameSettingsStore.load(ctx, gid) }
     val systemNnn = game.engine == EngineType.SYSTEMNNN
     var systemNnnFullscreen by remember(gid, systemNnn) {
-        mutableStateOf(if (systemNnn) PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_SYSTEMNNN_FULLSCREEN) else null)
+        mutableStateOf(if (systemNnn) PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_SYSTEMNNN_FULLSCREEN) else null)
     }
     var systemNnnReadingSize by remember(gid, systemNnn) {
-        mutableStateOf(if (systemNnn) PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_SYSTEMNNN_READING_SIZE) else null)
+        mutableStateOf(if (systemNnn) PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_SYSTEMNNN_READING_SIZE) else null)
     }
     var systemNnnExeAnalysis by remember(gid, systemNnn) {
-        mutableStateOf(if (systemNnn) PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_SYSTEMNNN_EXE_ANALYSIS) else null)
+        mutableStateOf(if (systemNnn) PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_SYSTEMNNN_EXE_ANALYSIS) else null)
     }
     var systemNnnDebugMode by remember(gid, systemNnn) {
-        mutableStateOf(if (systemNnn) PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_SYSTEMNNN_DEBUG_MODE) else null)
+        mutableStateOf(if (systemNnn) PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_SYSTEMNNN_DEBUG_MODE) else null)
     }
     val graphicsFamily = game.engine.graphicsFamily()
     val globalGraphics = graphicsFamily?.let { EngineSettingsStore.getGraphicsSettings(ctx, it) }
     var graphicsOverride by remember(gid, graphicsFamily) {
-        mutableStateOf(graphicsFamily?.let { PerGameSettingsStore.getGraphicsOverride(ctx, gid, it) } ?: GraphicsOverride())
+        mutableStateOf(
+            graphicsFamily?.let { PerGameSettingsStore.graphicsOverrideFrom(overrideBlob, it) } ?: GraphicsOverride(),
+        )
     }
 
     // 覆盖值（null=跟随全局）
-    var krVersion by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ENGINE_VERSION)) }
-    var krKernel by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ENGINE_KERNEL)) }
-    var krScoped by remember(gid) { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_SCOPED_SAVE_DIR)) }
-    var krSkipStartupDialogs by remember(gid) { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_SKIP_STARTUP_DIALOGS)) }
-    var krPatchOverlayMode by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_PATCH_OVERLAY_MODE)) }
-    var krFont by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_DEFAULT_FONT)) }
-    var krForceFont by remember(gid) { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_FORCE_DEFAULT_FONT)) }
+    var krVersion by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ENGINE_VERSION)) }
+    var krKernel by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ENGINE_KERNEL)) }
+    var krScoped by remember(gid) { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_SCOPED_SAVE_DIR)) }
+    var krSkipStartupDialogs by remember(gid) { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_SKIP_STARTUP_DIALOGS)) }
+    var krPatchOverlayMode by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_PATCH_OVERLAY_MODE)) }
+    var krFont by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_DEFAULT_FONT)) }
+    var krForceFont by remember(gid) { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_FORCE_DEFAULT_FONT)) }
     val krRender = PerGameSettingsStore.KR_FIELDS.associateWith { field ->
-        remember(gid, field) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, field)) }
+        remember(gid, field) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, field)) }
     }
 
-    var artKernel by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ART_KERNEL)) }
-    var artVersion by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ART_VERSION)) }
-    var artPatch by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ART_PATCH)) }
-    var artResolution by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ART_RESOLUTION)) }
-    var artSideCut by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ART_SIDE_CUT)) }
-    var artSurfaceCache by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ART_SURFACE_CACHE_SIZE)) }
-    var artFontCache by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ART_FONT_CACHE_SIZE)) }
-    var artPowerSaving by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ART_POWER_SAVING)) }
+    var artKernel by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ART_KERNEL)) }
+    var artVersion by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ART_VERSION)) }
+    var artPatch by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ART_PATCH)) }
+    var artResolution by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ART_RESOLUTION)) }
+    var artSideCut by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ART_SIDE_CUT)) }
+    var artSurfaceCache by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ART_SURFACE_CACHE_SIZE)) }
+    var artFontCache by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ART_FONT_CACHE_SIZE)) }
+    var artPowerSaving by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ART_POWER_SAVING)) }
     var renpyVersion by remember(gid) {
         mutableStateOf(
             EngineSettingsStore.normalizeRenpyVersion(
-                PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_RENPY_VERSION),
+                PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_RENPY_VERSION),
             ),
         )
     }
-    var siglusLanguage by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_SIGLUS_LANGUAGE)) }
-    var fbNls by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_FB_NLS)) }
-    var fvpNls by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_FVP_NLS)) }
-    var ethornellNls by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ETHORNELL_NLS)) }
-    var ethornellFont by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_ETHORNELL_FONT)) }
-    var cmvsFont by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_CMVS_FONT)) }
+    var siglusLanguage by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_SIGLUS_LANGUAGE)) }
+    var fbNls by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_FB_NLS)) }
+    var fvpNls by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_FVP_NLS)) }
+    var ethornellNls by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ETHORNELL_NLS)) }
+    var ethornellFont by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ETHORNELL_FONT)) }
+    var cmvsFont by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_CMVS_FONT)) }
     var cmvsProfile by remember(gid) {
-        mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_CMVS_PROFILE))
+        mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_CMVS_PROFILE))
     }
-    var fvpSystemFont by remember { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_FVP_SYSTEM_FONT)) }
-    var fvpTextHidpi by remember { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_FVP_TEXT_HIDPI)) }
+    var fvpSystemFont by remember { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_FVP_SYSTEM_FONT)) }
+    var fvpTextHidpi by remember { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_FVP_TEXT_HIDPI)) }
     val senaDraft = remember(gid) {
         SenaOverrideDraft(
-            PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_SENA_NLS),
-            PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_SENA_LANG),
-            PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_SENA_INTEGER_SCALE),
-            PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_SENA_DEBUG),
+            PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_SENA_NLS),
+            PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_SENA_LANG),
+            PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_SENA_INTEGER_SCALE),
+            PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_SENA_DEBUG),
         )
     }
-    var ppssppVersion by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_PPSSPP_VERSION)) }
-    var webShellPort by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_WEB_SHELL_PORT)) }
-    var fvpFont by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_FVP_FONT)) }
-    var xs35Scoped by remember(gid) { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_XSYS35_SCOPED_SAVE_DIR)) }
-    var xs35Renderer by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS35_RENDERER)) }
-    var xs35IntegerScale by remember(gid) { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_XSYS35_INTEGER_SCALE)) }
-    var xs35MuteUnfocus by remember(gid) { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_XSYS35_MUTE_UNFOCUS)) }
-    var xs4Scoped by remember(gid) { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_XSYS4_SCOPED_SAVE_DIR)) }
-    var xs4Encoding by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS4_ENCODING)) }
-    var xs4FontGothic by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS4_FONT_GOTHIC_PATH)) }
-    var xs4FontMincho by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS4_FONT_MINCHO_PATH)) }
-    var xs4Joypad by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS4_JOYPAD)) }
-    var xs4Msgskip by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS4_MSGSKIP_DELAY)) }
+    var ppssppVersion by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_PPSSPP_VERSION)) }
+    var webShellPort by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_WEB_SHELL_PORT)) }
+    var fvpFont by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_FVP_FONT)) }
+    var xs35Scoped by remember(gid) { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_XSYS35_SCOPED_SAVE_DIR)) }
+    var xs35Renderer by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_XSYS35_RENDERER)) }
+    var xs35IntegerScale by remember(gid) { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_XSYS35_INTEGER_SCALE)) }
+    var xs35MuteUnfocus by remember(gid) { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_XSYS35_MUTE_UNFOCUS)) }
+    var xs4Scoped by remember(gid) { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_XSYS4_SCOPED_SAVE_DIR)) }
+    var xs4Encoding by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_XSYS4_ENCODING)) }
+    var xs4FontGothic by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_XSYS4_FONT_GOTHIC_PATH)) }
+    var xs4FontMincho by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_XSYS4_FONT_MINCHO_PATH)) }
+    var xs4Joypad by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_XSYS4_JOYPAD)) }
+    var xs4Msgskip by remember(gid) { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_XSYS4_MSGSKIP_DELAY)) }
     // System35 / System4 生效存档路径：与 GameSaveManager.resolveSaveLocation 同源（IO 读取，避免组合期磁盘/DB 阻塞）
     var saveLocation by remember(gid) { mutableStateOf<GameSaveManager.SaveLocation?>(null) }
-    var winlatorContainerId by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_WINLATOR_CONTAINER_ID)) }
-    var winlatorContainerName by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_WINLATOR_CONTAINER_NAME)) }
-    var winlatorGraphicsDriver by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_WINLATOR_GRAPHICS_DRIVER)) }
-    var winlatorDxwrapper by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_WINLATOR_DXWRAPPER)) }
-    var winlatorScreenSize by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_WINLATOR_SCREEN_SIZE)) }
-    var winlatorLcAll by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_WINLATOR_LC_ALL)) }
-    var winlatorTz by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_WINLATOR_TZ)) }
-    var winlatorBox64Preset by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_WINLATOR_BOX64_PRESET)) }
-    var winlatorSave by remember { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_WINLATOR_SAVE)) }
-    var winlatorMode by remember { mutableStateOf(PerGameSettingsStore.getWinlatorMode(ctx, gid)) }
+    var winlatorContainerId by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_WINLATOR_CONTAINER_ID)) }
+    var winlatorContainerName by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_WINLATOR_CONTAINER_NAME)) }
+    var winlatorGraphicsDriver by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_WINLATOR_GRAPHICS_DRIVER)) }
+    var winlatorDxwrapper by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_WINLATOR_DXWRAPPER)) }
+    var winlatorScreenSize by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_WINLATOR_SCREEN_SIZE)) }
+    var winlatorLcAll by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_WINLATOR_LC_ALL)) }
+    var winlatorTz by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_WINLATOR_TZ)) }
+    var winlatorBox64Preset by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_WINLATOR_BOX64_PRESET)) }
+    var winlatorSave by remember { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_WINLATOR_SAVE)) }
+    var winlatorMode by remember { mutableStateOf(PerGameSettingsStore.winlatorModeFrom(overrideBlob)) }
     var artPatchRunning by remember(gid) { mutableStateOf(false) }
     var artPatchResult by remember(gid) { mutableStateOf<EngineLauncher.ArtemisManualPatchResult?>(null) }
     var renpyOverride by remember(gid) {
-        mutableStateOf(PerGameSettingsStore.toRenPyOverride(PerGameSettingsStore.load(ctx, gid)))
+        mutableStateOf(PerGameSettingsStore.toRenPyOverride(overrideBlob))
     }
     val renpy = renpyOverride ?: RenPyOverride()
     var renpy86Override by remember(gid) {
-        mutableStateOf(PerGameSettingsStore.toRenPy86Override(PerGameSettingsStore.load(ctx, gid)))
+        mutableStateOf(PerGameSettingsStore.toRenPy86Override(overrideBlob))
     }
     val renpy86 = renpy86Override ?: RenPy86Override()
     var ruffleOverride by remember(gid) {
         mutableStateOf(
             if (game.engine == EngineType.RUFFLE) {
-                PerGameSettingsStore.toRuffleOverride(PerGameSettingsStore.load(ctx, gid))
+                PerGameSettingsStore.toRuffleOverride(overrideBlob)
             } else {
                 null
             },
@@ -343,7 +351,7 @@ private fun PerGameSettingsView(
     var impactoOverride by remember(gid) {
         mutableStateOf(
             if (game.engine == EngineType.IMPACTO) {
-                PerGameSettingsStore.toImpactoOverride(PerGameSettingsStore.load(ctx, gid))
+                PerGameSettingsStore.toImpactoOverride(overrideBlob)
             } else {
                 null
             },
@@ -353,7 +361,7 @@ private fun PerGameSettingsView(
     var easyRpgOverride by remember(gid) {
         mutableStateOf(
             if (game.engine == EngineType.EASYRPG) {
-                PerGameSettingsStore.toEasyRpgOverride(PerGameSettingsStore.load(ctx, gid))
+                PerGameSettingsStore.toEasyRpgOverride(overrideBlob)
             } else {
                 null
             },
@@ -364,7 +372,7 @@ private fun PerGameSettingsView(
     var godot by remember(gid, game.engine) {
         mutableStateOf(
             if (isGodot) {
-                PerGameSettingsStore.toGodotOverride(PerGameSettingsStore.load(ctx, gid))
+                PerGameSettingsStore.toGodotOverride(overrideBlob)
             } else {
                 GodotSettings()
             },
@@ -373,7 +381,7 @@ private fun PerGameSettingsView(
     var shiinaRio by remember(gid, game.engine) {
         mutableStateOf(
             if (game.engine == EngineType.SHIINARIO) {
-                PerGameSettingsStore.toShiinaRioOverride(PerGameSettingsStore.load(ctx, gid))
+                PerGameSettingsStore.toShiinaRioOverride(overrideBlob)
             } else {
                 ShiinaRioSettings()
             },
@@ -382,7 +390,7 @@ private fun PerGameSettingsView(
     var yurisOverride by remember(gid) {
         mutableStateOf(
             if (game.engine == EngineType.YURIS) {
-                PerGameSettingsStore.toYurisOverride(PerGameSettingsStore.load(ctx, gid))
+                PerGameSettingsStore.toYurisOverride(overrideBlob)
             } else {
                 null
             },
@@ -399,7 +407,7 @@ private fun PerGameSettingsView(
     // 清单项。进程死亡不触发 onDispose——孤儿文件与草稿一起丢失，是既有取舍。
     val pendingYurisTranslateFiles = remember(gid) { mutableStateListOf<String>() }
 
-    val onsOverride = remember { mutableStateOf(PerGameSettingsStore.loadOnsOverride(ctx, gid) ?: JSONObject()) }
+    val onsOverride = remember { mutableStateOf(PerGameSettingsStore.onsOverrideFrom(overrideBlob) ?: JSONObject()) }
     var onsScoped by remember { mutableStateOf(onsBool(onsOverride.value, "scopedsavedir")) }
     var onsStretch by remember { mutableStateOf(onsBool(onsOverride.value, "strechfull")) }
     var onsCutout by remember { mutableStateOf(onsBool(onsOverride.value, "ignorecutout")) }
@@ -408,43 +416,43 @@ private fun PerGameSettingsView(
     var onsSharpVal by remember { mutableStateOf(onsStr(onsOverride.value, "sharpness_value", "2")) }
     var onsEnc by remember { mutableStateOf(onsStr(onsOverride.value, "encoding", "gbk")) }
 
-    var tyExternal by remember { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_TY_EXTERNAL)) }
-    var tyScoped by remember { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, "ty_scoped")) }
+    var tyExternal by remember { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_TY_EXTERNAL)) }
+    var tyScoped by remember { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, "ty_scoped")) }
     var rpgMakerMod by remember {
         mutableStateOf(
-            PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_RPG_MAKER_MOD_ENABLED),
+            PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_RPG_MAKER_MOD_ENABLED),
         )
     }
     var rpgLegacyRenderer by remember {
         mutableStateOf(
-            PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_RPG_LEGACY_RENDERER),
+            PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_RPG_LEGACY_RENDERER),
         )
     }
     var rpgSaveInterop by remember {
         mutableStateOf(
-            PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_RPG_SAVE_INTEROP),
+            PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_RPG_SAVE_INTEROP),
         )
     }
-    var rpgMvVersion by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_RPG_MV_VERSION)) }
-    var rpgMzVersion by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_RPG_MZ_VERSION)) }
+    var rpgMvVersion by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_RPG_MV_VERSION)) }
+    var rpgMzVersion by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_RPG_MZ_VERSION)) }
     // MZ（TynMZ-0.2）专有覆盖：null = 跟随全局
     var rpgEffekseerMode by remember {
-        mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_RPG_EFFEKSEER_MODE))
+        mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_RPG_EFFEKSEER_MODE))
     }
     var rpgAudioStreaming by remember {
-        mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_RPG_AUDIO_STREAMING))
+        mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_RPG_AUDIO_STREAMING))
     }
     // MV/MZ 通用：Steam 客户端兼容（null=跟随全局；只对 v2 会话生效，宿主侧门控）
     var rpgSteamCompat by remember {
-        mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_RPG_STEAM_COMPAT))
+        mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_RPG_STEAM_COMPAT))
     }
     val globalRpgSteamCompat = remember(gid) { EngineSettingsStore.isRpgSteamCompat(ctx) }
     // 输入重映射：虚拟按键 / 手柄映射（null=跟随全局）
     var inputPadEnabled by remember {
-        mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_INPUT_PAD_ENABLED))
+        mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_INPUT_PAD_ENABLED))
     }
     var inputGamepadEnabled by remember {
-        mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_INPUT_GAMEPAD_ENABLED))
+        mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_INPUT_GAMEPAD_ENABLED))
     }
     // 「跟随全局」的展示值必须按本游戏引擎取：未显式设置时 MV/MZ 默认开、其余默认关，
     // 否则这个标签会与游戏内实际是否出现按键层相反
@@ -483,9 +491,14 @@ private fun PerGameSettingsView(
                 InputRemapRepository.listProfileSummaries(ctx) to
                     InputRemapRepository.gameProfileIdOverride(ctx, gid)
             }
-            inputProfiles = loaded.first
-            inputProfileOverride = loaded.second
-            inputProfileReady = true
+            // 一次快照提交：三个状态来自同一批 IO 结果，逐次写会让每个读点各失效一次
+            // （侧推期间多出多余的重组）。合并后中间态不再对外可见，写入的值与顺序无关，
+            // 同一帧内观察到的仍是三个新值。
+            Snapshot.withMutableSnapshot {
+                inputProfiles = loaded.first
+                inputProfileOverride = loaded.second
+                inputProfileReady = true
+            }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
@@ -507,19 +520,27 @@ private fun PerGameSettingsView(
             val loaded = withContext(Dispatchers.IO) {
                 GameSaveManager(ctx).resolveSaveLocation(game)
             }
-            saveLocation = loaded
-            saveLocationLoadFailed = loaded.directory == null || !loaded.available
+            Snapshot.withMutableSnapshot {
+                saveLocation = loaded
+                saveLocationLoadFailed = loaded.directory == null || !loaded.available
+                saveLocationReady = true
+            }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
-            saveLocationLoadFailed = true
+            Snapshot.withMutableSnapshot {
+                saveLocationLoadFailed = true
+                saveLocationReady = true
+            }
             Log.w("PerGameSettings", "resolve save location failed gid=$gid", t)
         } finally {
+            // 取消等未走到上面两个分支的路径仍与原来一致地收敛为「已就绪」（重复写入 true
+            // 对 MutableState 是空操作，不会额外失效）。
             saveLocationReady = true
         }
     }
     var rpgmOverride by remember(gid) {
-        mutableStateOf(PerGameSettingsStore.toRpgMakerOverride(PerGameSettingsStore.load(ctx, gid)))
+        mutableStateOf(PerGameSettingsStore.toRpgMakerOverride(overrideBlob))
     }
     val rpgm = rpgmOverride ?: RpgMakerOverride()
 
@@ -1327,10 +1348,14 @@ private fun PerGameSettingsView(
         ) {
                 when (game.engine) {
 	                    EngineType.KIRIKIRI -> {
-                        // SD 卡镜像强制接管存档路径：独立存档开关不生效，置灰并显示引导；
-                        // 镜像判定加载完成前保持禁用，避免首帧误判为机内存储
-                        val krMirrorForced = saveLocation?.mirrorForced == true
                         item(key = if (motionEnhanced) "krMain" else null) {
+                            // 读点下沉到真正用到它的这一个列表项：镜像判定 / 就绪 / 失败三个
+                            // 状态只在这项里读，写入时不会把整个列表内容重跑一遍。语义不变
+                            // （仍是同一次组合期间从同一份状态取值）。
+                            //
+                            // SD 卡镜像强制接管存档路径：独立存档开关不生效，置灰并显示引导；
+                            // 镜像判定加载完成前保持禁用，避免首帧误判为机内存储
+                            val krMirrorForced = saveLocation?.mirrorForced == true
                             SectionCard("KRKR", modifier = listItemMotion(enabled = motionEnhanced)) {
                                 OverrideSwitch(
                                     stringResource(R.string.engine_settings_scoped_save_dir),

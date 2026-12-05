@@ -108,6 +108,7 @@ import com.tyranor.next.ui.common.motion.dialogScrimAlpha
 import com.tyranor.next.ui.common.motion.passThroughTouches
 import com.tyranor.next.ui.common.motion.passTouchesThrough
 import com.tyranor.next.ui.common.motion.restoreTouches
+import com.tyranor.next.ui.common.motion.ProvideSceneVisibility
 import com.tyranor.next.ui.common.motion.releaseDialogDim
 import com.tyranor.next.ui.common.motion.skipDrawWhenHidden
 import com.tyranor.next.ui.common.motion.syncDialogWindow
@@ -2402,9 +2403,12 @@ internal fun ShelfBookTabSwitchStack(
         motion.layers.forEach { layer ->
             key(layer.tab) {
                 // 新页透明时也提前画好；已完全淡出的旧页让出显示列表。
-                val visible by remember(layer, motion) {
+                val visible = remember(layer, motion) {
                     derivedStateOf { layer.opacity > 0f || layer.tab == motion.selected }
                 }
+                // 「这一栏真的画在屏幕上」的唯一判据：skipDrawWhenHidden 与栏内无限动效（breathing / shimmerSweep）的挂起
+                // 共用同一个实例（并与外层页面的可见性相乘），两者不会漂移；隐藏时整栏本来就不出像素，动效挂起零视觉差异。
+                val sceneVisible = remember(visible) { { visible.value } }
                 val interaction = if (layer.tab == motion.selected) {
                     Modifier
                 } else {
@@ -2415,11 +2419,11 @@ internal fun ShelfBookTabSwitchStack(
                         alpha = layer.opacity
                         translationX = layer.offset.toPx()
                     }
-                        .skipDrawWhenHidden { visible }
+                        .skipDrawWhenHidden(sceneVisible)
                         .onPlaced { if (!layer.laidOut.isCompleted) layer.laidOut.complete(Unit) }
                         .then(interaction),
                 ) {
-                    content(layer)
+                    ProvideSceneVisibility(sceneVisible) { content(layer) }
                 }
             }
         }

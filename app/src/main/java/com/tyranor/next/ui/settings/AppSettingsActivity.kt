@@ -80,6 +80,8 @@ import com.tyranor.next.ui.common.motion.pressSquishGroup
 import com.tyranor.next.ui.common.motion.shakeOnTrigger
 import com.tyranor.next.ui.common.motion.staggeredEntrance
 import com.tyranor.next.ui.common.notice.AppNotice
+import com.tyranor.next.ui.common.page.AppPage
+import com.tyranor.next.ui.common.page.AppPageContent
 import com.tyranor.next.core.game.shortcut.releaseBackgroundImage
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.core.settings.BackgroundImageSelection
@@ -112,12 +114,16 @@ import com.tyranor.next.ui.common.OverlayDropdownPreference
 import com.tyranor.next.ui.common.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 应用设置页 Activity：入口见设置页「应用设置」项。 */
+/**
+ * 应用设置页 Activity：同窗口二级页栈的 Activity 外壳（外部 / 调试入口、未迁移或回退路径），
+ * 供直接启动使用；正文只有一处实现（[AppPageContent]），与同窗口推入组合的是同一个页面。
+ */
 class AppSettingsActivity : AppScreenActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 正文只有一处实现（AppPageContent）：同窗口路径与这个 Activity 外壳组合的是同一个页面
         setAppScreenContent {
-            AppSettingsScreen()
+            AppPageContent(AppPage.AppSettings)
         }
     }
 
@@ -247,12 +253,13 @@ internal fun AppSettingsScreen() {
             BackgroundImageCache.withSelectionUpdate { AppSettingsStore.initBackgroundImage(ctx) }
             AppSettingsStore.initHomeStyle(ctx)
             AppSettingsStore.initHomePageEnabled(ctx)
-            AppSettingsStore.initClassicIcon(ctx)
         }
     }
 
     // 侧推进场时首帧放行第 1–5 组，之后每帧补一组；order 超出 last 时直接放行。
-    val staged = rememberStagedCompose(last = 9, foregroundThrough = 5)
+    // 同窗口推入的交接窗口里，首屏末尾两组（导航栏样式、显示首页）从首帧挪到窗口内的前两帧：
+    // 这几帧新页还完全在视口外，首帧少组合两张重卡片；交接提前结束（返回 / 首次布局超时 / 无动画）时当帧补齐。
+    val staged = rememberStagedCompose(last = 9, foregroundThrough = 5, deferredForeground = 2)
 
     MiuixSettingsTheme {
       ProvideEntrance {

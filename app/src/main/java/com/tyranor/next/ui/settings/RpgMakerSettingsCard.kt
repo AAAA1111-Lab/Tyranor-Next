@@ -58,6 +58,7 @@ import kotlinx.coroutines.runInterruptible
 import com.tyranor.next.ui.common.ArrowPreference
 import com.tyranor.next.ui.common.SwitchPreference
 import com.tyranor.next.ui.common.notice.AppNotice
+import com.tyranor.next.ui.common.rememberSharedVectorPainter
 
 /** RTP 管理行：与插件 `MKXPConfigurationParser` 目录契约一一对应的三个可导入子类型。 */
 private val RPGM_RTP_TYPES = listOf("rpgmxp", "rpgmvx", "rpgmvxace")
@@ -247,7 +248,7 @@ internal fun RpgMakerRgssSettingsCard(
             }
             BlurCrossfade(moduleInstalled) { installed ->
                 Icon(
-                    imageVector = if (installed) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
+                    painter = rememberSharedVectorPainter(if (installed) Icons.Filled.CheckCircle else Icons.Filled.Cancel),
                     contentDescription = null,
                     modifier = Modifier.size(22.dp),
                     tint = if (installed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,

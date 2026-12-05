@@ -565,8 +565,12 @@ _Avoid_: extras 约定、Intent 协议
 _Avoid_: 错误字符串、返回值文案
 
 **页面宿主（AppScreenActivity / AppScreenScaffold）**:
-二级页面共用的界面宿主，统一页面的语言、主题、背景、系统栏与退出行为。
+二级页面共用的界面宿主，统一页面的语言、主题、背景、系统栏与退出行为；`AppScreenScaffold` 只提供环境（语言 / 主题 / 动效宿主 / 应用锁门），页面本体由 `AppScreenPage` 提供。
 _Avoid_: BaseActivity、Scaffold 壳
+
+**同窗口二级页栈（PageStackHost）**:
+把已迁移的二级页面画在 `MainActivity` 同一窗口内的页面栈：每层有自己的生命周期、ViewModel 存储与 `rememberSaveable` 状态，侧推位移、下层压暗翻折与「被盖住即停止绘制」复刻独立窗口的转场与生命周期序列。未迁移的页面仍走独立 Activity。
+_Avoid_: 单 Activity 架构、Fragment 栈、导航图、路由表
 
 **FIFO 持久化命令队列**:
 两道串行队列：MainLibraryViewModel 的 Channel 队列串行化 UI 发起的游戏库命令（扫描/删除/搜索等），避免组合期磁盘读写与后发覆盖先发；GameLibraryRepository.writeScope 单线程写队列是所有持久化写（含 GameLibraryFacade 的同步门面写）的唯一落库串行化保证点。

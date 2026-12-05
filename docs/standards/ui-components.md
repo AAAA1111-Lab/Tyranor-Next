@@ -61,7 +61,7 @@
 - 状态栏必须是**透明沉浸式**，经 `enableEdgeToEdge` 配置，顶部栏的
   页面背景色向上延伸覆盖状态栏区域。
 
-- 状态栏/导航栏图标跟随实际外观：浅色背景使用深色图标（`SystemBarStyle.light`），深色与玻璃风格使用浅色图标（`SystemBarStyle.dark`）；二级页复用 `AppScreenActivity`，不要写死浅色模式。
+- 状态栏和导航栏图标跟随实际外观。浅色背景使用深色图标（`SystemBarStyle.light`），深色与玻璃风格使用浅色图标（`SystemBarStyle.dark`）。独立窗口由 `AppScreenActivity` 设置图标颜色，同窗口二级页沿用 `MainActivity` 的系统栏。
 
 - 顶部栏需使用 `Modifier.statusBarsPadding()`，使标题内容避开状态栏但背景色连续延伸。
 

@@ -83,6 +83,8 @@ import com.tyranor.next.ui.common.AppNavigationRail
 import com.tyranor.next.ui.common.DialogTextButton
 import com.tyranor.next.ui.common.motion.rotationMorphBlock
 import com.tyranor.next.ui.common.motion.LocalPageDepth
+import com.tyranor.next.ui.common.page.LocalBaseCovered
+import com.tyranor.next.ui.common.page.LocalPageNavigator
 import com.tyranor.next.ui.common.motion.depthFoldStack
 import com.tyranor.next.ui.common.motion.LocalSheetBackdrop
 import com.tyranor.next.ui.common.motion.SheetBackdrop
@@ -131,6 +133,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import com.tyranor.next.ui.common.motion.EntranceState
 import com.tyranor.next.ui.common.motion.MotionMode
 import com.tyranor.next.ui.common.motion.HiddenPageAlpha
+import com.tyranor.next.ui.common.motion.AlwaysVisible
+import com.tyranor.next.ui.common.motion.ProvideSceneVisibility
 import com.tyranor.next.ui.common.motion.skipDrawWhenHidden
 import com.tyranor.next.ui.common.motion.tabPageTransform
 import com.tyranor.next.ui.common.motion.skipEntranceOnDrag
@@ -255,7 +259,7 @@ fun MainScreen(
   val navStyle = effectiveNavStyle()
   // 页面级返回处理后注册，仍优先处理网页历史和浮层关闭。
   val hostActivity = AppLocaleController.findActivity(context)
-  BackHandler { hostActivity?.leaveMainScreen() }
+  if (LocalPageNavigator.current == null) BackHandler { hostActivity?.leaveMainScreen() }
   // 页面区里的抽屉与弹窗（AppAlertDialog）升起时，页面区只褪色、不再上下翻折
   val overlayBackdrop = rememberSheetBackdrop()
   // 清理提示放在独立作用域里读库状态：它自己的开关变化不牵动本页与五个常驻页面。
@@ -658,20 +662,26 @@ private fun ColumnScope.MainTabPages(
               reportActive = onboarding,
             ) { pageActive ->
               when (page) {
-                0 -> HomeScreen(
-                  modifier = Modifier.fillMaxSize(),
-                  libraryState = libraryState.value,
-                  onGameUpdated = libraryViewModel::replaceGame,
-                  onGameCoverUpdated = libraryViewModel::applyCoverUpdate,
-                  onGameRenamed = libraryViewModel::renameGame,
-                  onGameLaunchFileUpdated = libraryViewModel::updateLaunchFile,
-                  onGameBindingUpdated = libraryViewModel::applyBindingUpdate,
-                  onGameDeleted = libraryViewModel::deleteGame,
-                  onRecentRemoved = libraryViewModel::removeRecentGame,
-                  onQuickLaunchToggle = libraryViewModel::toggleQuickLaunch,
-                  onCoachAnchorChanged = { onCoachAnchorChanged(CoachAnchor.HOME, it) },
-                  isActive = pageActive,
-                )
+                0 -> {
+                  // 同窗口二级页盖住主界面时首页不再算在前台：首页 WebView 立即 onPause +
+                  // pauseTimers（与今天「首页被另一个窗口盖住、宿主 Activity onPause」一致）。
+                  // 只在这一分支读这个局部值，其它页的页面根参数不随二级页进出变化。
+                  val baseCovered = LocalBaseCovered.current
+                  HomeScreen(
+                    modifier = Modifier.fillMaxSize(),
+                    libraryState = libraryState.value,
+                    onGameUpdated = libraryViewModel::replaceGame,
+                    onGameCoverUpdated = libraryViewModel::applyCoverUpdate,
+                    onGameRenamed = libraryViewModel::renameGame,
+                    onGameLaunchFileUpdated = libraryViewModel::updateLaunchFile,
+                    onGameBindingUpdated = libraryViewModel::applyBindingUpdate,
+                    onGameDeleted = libraryViewModel::deleteGame,
+                    onRecentRemoved = libraryViewModel::removeRecentGame,
+                    onQuickLaunchToggle = libraryViewModel::toggleQuickLaunch,
+                    onCoachAnchorChanged = { onCoachAnchorChanged(CoachAnchor.HOME, it) },
+                    isActive = pageActive && !baseCovered,
+                  )
+                }
                 1 -> GameScreen(
                   modifier = Modifier.fillMaxSize(),
                   libraryState = libraryState.value,
@@ -711,7 +721,7 @@ private fun ColumnScope.MainTabPages(
 }
 
 /** 保留桌面根任务正常返回时移到后台的系统语义。 */
-private fun Activity.leaveMainScreen() {
+internal fun Activity.leaveMainScreen() {
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && isTaskRoot &&
     intent?.action == Intent.ACTION_MAIN && intent?.hasCategory(Intent.CATEGORY_LAUNCHER) == true &&
     moveTaskToBack(false)
@@ -743,6 +753,9 @@ internal fun MainTabPageHost(
   val gateHiddenDraw = MotionMode.enhanced && allowHiddenDraw
   val pageShown by remember(motion) { derivedStateOf { motion.alpha.value > HiddenPageAlpha } }
   val pageSelected by rememberUpdatedState(selected)
+  // 「这一页真的画在屏幕上」的唯一判据：skipDrawWhenHidden 与本页无限动效（breathing / shimmerSweep）的挂起共用同一个实例，
+  // 两者不会漂移；恢复时相位按绝对时间继续，与一直运行时逐帧相同。lambda 只在显隐边界被读，宿主与页面不会因此重组。
+  val sceneVisible = remember(motion) { { pageShown || pageSelected } }
   // 首页在停稳后恢复 Web 生命周期或导入游戏时长；其余页面只在引导需要锚点时订阅。
   val pageActive = (page == 0 || reportActive) && selected && !pageTransition.isRunning
   Box(
@@ -760,7 +773,7 @@ internal fun MainTabPageHost(
       )
       .then(
         if (gateHiddenDraw) {
-          Modifier.skipDrawWhenHidden { pageShown || pageSelected }
+          Modifier.skipDrawWhenHidden(sceneVisible)
         } else {
           Modifier
         },
@@ -781,7 +794,9 @@ internal fun MainTabPageHost(
         },
       ),
   ) {
-    ProvideEntranceAndBackdrop(entrance, overlay) { content(pageActive) }
+    ProvideEntranceAndBackdrop(entrance, overlay) {
+      ProvideSceneVisibility(if (gateHiddenDraw) sceneVisible else AlwaysVisible) { content(pageActive) }
+    }
   }
 }
 
