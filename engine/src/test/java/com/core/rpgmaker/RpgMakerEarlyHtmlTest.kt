@@ -52,7 +52,8 @@ class RpgMakerEarlyHtmlTest {
         assertTrue("必须至少写出一个外链", lastTagAt >= 0)
         val lastTag = html.substring(lastTagAt)
         assertTrue("最后一个外链必须是 Steam 兼容层", lastTag.contains("/__tyranor__/steam_compat.js'"))
-        // 同一外链被写两次也能让上面的顺序断言通过；逐 key 计数（总数会漏掉「漏一个 + 重复一个」）。
+        // 总数与逐 key 都要看：总数抓「多出一个未注册 URL」，逐 key 抓「漏一个 + 重复一个」。
+        assertEquals("外链总数必须等于脚本数", scripts.size, Regex("/__tyranor__/").findAll(html).count())
         scripts.forEach { (key, _) ->
             assertEquals(
                 "每个脚本只能出现一次外链：$key",
@@ -76,6 +77,18 @@ class RpgMakerEarlyHtmlTest {
             ),
         )
         assertTrue(html.contains("console.error('[tyranor] nw.js compat layer incomplete')"))
+    }
+
+    /** v1 资产可选：缺失时哨兵只含实际注入的标记，不得硬编码四项误报「半套」。 */
+    @Test
+    fun sentinelOnlyCoversScriptsThatWereActuallyInjected() {
+        val withoutV1 = scripts.filterNot { it.first.contains("_v1") }
+        val html = buildRpgEarlyHtml(sessionConfig, "", steamConfig, withoutV1)
+        assertTrue("哨兵含 base/v2/steam", html.contains("window.__tyranorNwPolyfill&&window.__tyranorNwPolyfillV2"))
+        assertTrue(
+            "v1 未注入时哨兵不得要求 v1 标记",
+            !html.contains("window.__tyranorNwPolyfillV1"),
+        )
     }
 
     /** 键已含 `__tyranor__/` 前缀，不得再拼一层（历史 bug：404）。 */

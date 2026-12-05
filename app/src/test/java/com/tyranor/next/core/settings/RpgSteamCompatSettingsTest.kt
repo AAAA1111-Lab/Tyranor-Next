@@ -22,6 +22,12 @@ import org.junit.Test
  */
 class RpgSteamCompatSettingsTest {
 
+    /** 用户旧设置靠这个字面量生效：三处常量一起改名而字面量失配时，这里必须报警。 */
+    @Test
+    fun keyLiteralStaysStable() {
+        assertEquals("rpg_steam_compat", EngineSettingsStore.KEY_RPG_STEAM_COMPAT)
+    }
+
     @Test
     fun defaultIsOff() {
         assertFalse(EngineSettingsStore.RPG_STEAM_COMPAT_DEFAULT)

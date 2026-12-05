@@ -14,7 +14,7 @@
 //   - `require('greenworks')` 及 JoiPlay 同款路径别名返回宿主内置替代模块；
 //   - 游戏脚本求值期 `Utils.isNwjs()` 回答 true；
 //   - `StorageManager.isLocalMode()` 恒为 false（存档仍走宿主 Web 存档，不落盘）；
-//     钉不住时整段模拟 fail-closed 取消，不留下「isLocalMode 可能为 true」的求值期。
+//     钉不住时 fail-closed 停止广播桌面环境（`require` 替身仍在），不留下「isLocalMode 可能为 true」的求值期。
 //
 // 为什么 isNwjs 只在「求值期」为 true：**不是**为了存档——存档模式由下一段的
 // `isLocalMode` 访问器单独钉死（否则 `__rpg_v12.js` 的存档身份判定会切到本地文件模式）。
@@ -67,6 +67,8 @@
     var hostAppId = Number(cfg.appId) || 0;
     // load 之后为 true：isNwjs 从「模拟桌面」回到「WebView 常规会话」
     var booted = false;
+    // 诊断用：load 是否真的到过（60s 兜底据此区分「没等到 load」与「load 后仍不可收口」）。
+    var loadSeen = false;
     var trueFn = function () { return true; };
     var falseFn = function () { return false; };
     // utils/storage：握手方法已定（访问器已装，或兜底赋值已到终态）
@@ -252,7 +254,8 @@
     // 按 null 调用一次——插件若在等回调，宁可拿到「没有结果」也不要卡死 boot。
     // 少数需要「存在性探测」的名字必须保持 undefined，否则会改变插件分支：
     //   then/catch/finally —— 模块被 Promise.resolve / await 处理时会卡住；
-    //   toJSON/inspect/asymmetricMatch —— 调试与断言工具会调用它们。
+    //   toJSON/inspect/asymmetricMatch —— 调试与断言工具会调用它们；
+    //   __esModule/default —— ESM 与 Babel 互操作探测会据此改变分支。
     var ABSENT = { then: 1, catch: 1, finally: 1, toJSON: 1, inspect: 1, asymmetricMatch: 1, __esModule: 1, default: 1 };
     var unknownStubs = {};
     function unknownStub(prop) {
@@ -273,7 +276,7 @@
             return unknownStub(prop);
         },
         // `get` 返回桩、`has` 也必须回答 true，否则「先探测再调用」的插件会依据
-        // `'name' in greenworks` 走进「模块不支持该功能」分支（两位评审都指到这里）。
+        // `'name' in greenworks` 走进「模块不支持该功能」分支。
         has: function (target, prop) {
             if (prop in target) return true;
             if (typeof prop === "symbol" || ABSENT[prop]) return false;
@@ -331,7 +334,7 @@
             return raw.apply(this, arguments);
         };
         patched.__tyranorSteamCompatWrapped = true;
-        // 保留原 require 上的扩展属性（`resolve` / `cache` / v2 的别名表等）；
+        // 保留原 require 上的扩展属性（`resolve` / `cache` 等）；
         // 其中 `resolve` 也要接管——用 `require.resolve('greenworks')` 做能力探测的
         // 插件否则会拿到 MODULE_NOT_FOUND，与调用侧行为相反。
         try {
@@ -437,24 +440,28 @@
             // 属性被 game/插件显式定义成不可重定义：只能退回赋值。
             logOnce("Utils.isNwjs 不可重定义，退回「赋值 + 每 tick 重申」");
         }
-        var wantFalse = booted || !gatingEnabled;
-        try {
-            utils.isNwjs = wantFalse ? falseFn : trueFn;
-        } catch (e2) {
-            return;
-        }
-        // 兜底路径必须回读：属性是带空 setter 的访问器时赋值不抛错却什么都没改，
-        // 此时若照样置 pinned，60s/pagehide 会全部早退，isNwjs 整个会话停在 true。
+        // 兜底路径必须回读：属性不可写时赋值会被严格模式拒绝，带空 setter 时则被吞掉，
+        // 两种都「没有抛到调用方或没有生效」。赋值与回读分开 try，抛错也要走到告警。
+        var wantFalse = booted;
+        try { utils.isNwjs = wantFalse ? falseFn : trueFn; } catch (e2) {}
         var applied = false;
         try {
-            applied = wantFalse ? (utils.isNwjs() === false) : (utils.isNwjs() === true);
+            if (wantFalse) {
+                applied = utils.isNwjs() === false;
+            } else {
+                // boot 方向读回 true 不能证明赋值生效（空 setter 的 getter 也会返回 true），
+                // 按函数身份判断：数据属性上会原样存下 trueFn。
+                applied = utils.isNwjs === trueFn;
+            }
         } catch (e3) {
             applied = false;
         }
         if (!applied) {
-            if (!utilsUngovernable) {
+            // 只有「收口方向」失败值得告警：boot 方向读到 false 说明属性已被别处钉住，
+            // 那是正常竞态，交给 load 处的「未能门控」诊断。
+            if (wantFalse && !utilsUngovernable) {
                 utilsUngovernable = true;
-                warn("Utils.isNwjs 赋值被吞掉（空 setter 或不可写），本次会话无法收口");
+                warn("Utils.isNwjs 无法收口（赋值被吞或属性不可写），取值与关闭开关时相同");
             }
             return;
         }
@@ -537,10 +544,22 @@
                 // 60s 还没等到 load 说明求值期窗口无法按预期关闭，这里主动收口：
                 // 否则 isNwjs 会一直回答 true，运行期插件照样能走进桌面分支。
                 booted = true;
-                try { pinLocalMode(); pinIsNwjs(); } catch (e) {}
+                try { pinLocalMode(); } catch (e) {}
+                try { pinIsNwjs(); } catch (e) {}
                 try { clearInterval(pinTimer); } catch (e) {}
-                if (!pinned.utils) warn("Utils.isNwjs 未就绪（load 已过或未到达），已关闭桌面环境模拟");
-                if (!pinned.storage) warn("StorageManager 未就绪（load 已过或未到达），存档模式未门控");
+                if (!pinned.utils) {
+                    var value = "n/a";
+                    try {
+                        value = (window.Utils && window.Utils.isNwjs) ? String(window.Utils.isNwjs()) : "no-utils";
+                    } catch (e2) {
+                        value = "throw";
+                    }
+                    warn("Utils.isNwjs 未能门控（load " + (loadSeen ? "已过" : "未到达") +
+                        "，当前值 " + value + "）");
+                }
+                if (gatingEnabled && !pinned.storage) {
+                    warn("StorageManager 未就绪（load " + (loadSeen ? "已过" : "未到达") + "），存档模式未门控");
+                }
             }, 60000);
         }
     }
@@ -550,6 +569,7 @@
     // ---------------------------------------------------------------------
     window.addEventListener("load", function () {
         var gatedBeforeLoad = pinned.utils || assigned.utils;
+        loadSeen = true;
         booted = true;
         try { pinLocalMode(); } catch (e0) {}
         try { pinIsNwjs(); } catch (e1) {}
@@ -566,7 +586,7 @@
         }
         var isNwjs = "n/a";
         try { if (window.Utils && window.Utils.isNwjs) isNwjs = String(window.Utils.isNwjs()); } catch (e) {}
-        logOnce("boot window closed (Utils.isNwjs() -> " + isNwjs + ")");
+        logOnce("boot window handled (Utils.isNwjs() -> " + isNwjs + ")");
     });
     // 页面销毁（换页/重载/进 bfcache）同样收口：不依赖 load 一定到达。
     window.addEventListener("pagehide", function () {

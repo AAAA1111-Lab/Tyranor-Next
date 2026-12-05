@@ -471,6 +471,29 @@ console.log('\n==== 4b require.resolve 委托 ====');
         () => noThrow(() => env.sandbox.require.resolve('not-a-module')));
 }
 
+// ---------------------------------------------------------------------------
+// 15c. `__tyranorFsState` 的 getter 抛错：不门控、不抛错、留 warn
+// ---------------------------------------------------------------------------
+console.log('\n==== 15c 标记读取抛错 ====');
+{
+    const env = makeEnv();
+    env.run("Object.defineProperty(window, '__tyranorFsState', { configurable: true, get: function () { throw new Error('boom'); } });", 'broken-marker');
+    env.run(POLYFILL_CODE, '__nwjs_polyfill.js');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    let threw = null;
+    try { env.run(STEAM_COMPAT_CODE, '__steam_compat.js'); } catch (e) { threw = e; }
+    check('15c 标记 getter 抛错时求值不抛错', threw === null,
+        () => (threw ? String(threw.message || threw) : null));
+    env.run(CORE_STUB, 'rpg_core.js');
+    env.flushIntervals();
+    check('15c 不广播桌面环境（isNwjs 保持 false）',
+        env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
+    check('15c 留下真 fs 相关的 warn',
+        env.warnings().some((m) => m.indexOf('真 fs 未就绪') >= 0), () => env.warnings());
+    check('15c require 替身仍可用',
+        env.sandbox.require('./greenworks').isSubscribedApp(2961460) === true);
+}
+
 // 5. 与垫片/插件的再赋值争用
 // ---------------------------------------------------------------------------
 console.log('\n==== 5 与垫片争用 ====');
@@ -1044,6 +1067,9 @@ console.log('\n==== 16g 同对象重定义 ====');
     env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
     // StorageManager 未就绪时先不钉；load 到了之后本层会在当前 Utils 上装访问器
     env.fire('load');
+    const pinnedDesc = Object.getOwnPropertyDescriptor(env.sandbox.Utils, 'isNwjs');
+    check('16g 前提：load 时已在当前 Utils 上装本层的访问器',
+        !!pinnedDesc && typeof pinnedDesc.get === 'function', () => pinnedDesc);
     // 游戏在同一对象上把 isNwjs 换成自己的访问器（记录 setter 调用）
     env.run(`
         window.__gameSetterHits = 0;
@@ -1088,9 +1114,11 @@ console.log('\n==== 16h 兜底赋值被吞 ====');
         function StorageManager() {}
         StorageManager.isLocalMode = function () { return false; };
     `, 'rpg_core.js');
-    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    let compatThrew = null;
+    try { env.run(STEAM_COMPAT_CODE, '__steam_compat.js'); } catch (e) { compatThrew = e; }
     env.flushIntervals();
-    check('16h 求值不抛错', true);
+    check('16h 求值不抛错', compatThrew === null,
+        () => (compatThrew ? String(compatThrew.message || compatThrew) : null));
     env.fire('load');
     check('16h load 时留下「无法收口」的 warn',
         env.warnings().some((m) => m.indexOf('无法收口') >= 0), () => env.warnings());
@@ -1104,6 +1132,75 @@ console.log('\n==== 16h 兜底赋值被吞 ====');
     check('16h 「无法收口」warn 只报一次（不刷屏）',
         env.warnings().filter((m) => m.indexOf('无法收口') >= 0).length === 1,
         () => env.warnings());
+}
+
+// ---------------------------------------------------------------------------
+// 16i boot 兜底成功、load 前整对象换成 frozen：收口失败必须告警
+// ---------------------------------------------------------------------------
+console.log('\n==== 16i frozen 替换后收口失败 ====');
+{
+    const env = makeEnv();
+    env.run("window.require = function () { return {}; };", 'stub-require');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    env.run(`
+        function Utils() {}
+        // 不可重定义但可写：本层只能走「赋值 + 回读」的兜底路径
+        Object.defineProperty(Utils, 'isNwjs', {
+            configurable: false,
+            writable: true,
+            value: function () { return true; }
+        });
+        function StorageManager() {}
+        StorageManager.isLocalMode = function () { return false; };
+    `, 'rpg_core.js');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    env.flushIntervals();
+    // load 前整对象替换成 frozen：赋值会抛 TypeError
+    env.run("window.Utils = Object.freeze({ isNwjs: function () { return true; } });", 'plugin-freezes-utils');
+    env.fire('load');
+    check('16i frozen 对象下 isNwjs 只能停在 true（与关闭开关时相同）',
+        env.sandbox.Utils.isNwjs() === true, () => env.sandbox.Utils.isNwjs());
+    check('16i load 时留下「无法收口」的 warn（赋值抛错路径也要告警）',
+        env.warnings().some((m) => m.indexOf('无法收口') >= 0), () => env.warnings());
+    env.flushTimeouts();
+    check('16i 60s 兜底 warn 说明当前值仍是 true（不再谎称已关闭）',
+        env.warnings().some((m) => m.indexOf('未能门控') >= 0 && m.indexOf('当前值 true') >= 0),
+        () => env.warnings());
+    check('16i 60s 兜底后清掉轮询',
+        !env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
+}
+
+// ---------------------------------------------------------------------------
+// 16j 兜底赋值成功路径：不得误报，load 后轮询必须清掉
+// ---------------------------------------------------------------------------
+console.log('\n==== 16j 兜底赋值成功 ====');
+{
+    const env = makeEnv();
+    env.run("window.require = function () { return {}; };", 'stub-require');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    env.run(`
+        function Utils() {}
+        // 不可重定义但可写：只能走「赋值 + 回读」的兜底路径
+        Object.defineProperty(Utils, 'isNwjs', {
+            configurable: false, writable: true,
+            value: function () { return true; }
+        });
+        function StorageManager() {}
+        StorageManager.isLocalMode = function () { return Utils.isNwjs(); };
+    `, 'rpg_core.js');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    env.flushIntervals();
+    const warningsBeforeLoad = env.warnings().length;
+    env.fire('load');
+    const loadWarnings = env.warnings().slice(warningsBeforeLoad);
+    check('16j 兜底赋值成功时求值期不报「无法收口」',
+        !env.warnings().some((m) => m.indexOf('无法收口') >= 0), () => env.warnings());
+    check('16j load 不应误报「load 前未能门控」',
+        !loadWarnings.some((m) => m.indexOf('load 前未能门控') >= 0), () => loadWarnings);
+    check('16j load 后兜底路径的 8ms 轮询应被清掉',
+        (env.flushIntervals(), !env.liveDelays().some((ms) => ms <= 20)), () => env.liveDelays());
+    check('16j load 后 isNwjs 回到 false',
+        env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
 }
 
 // 17. 已知边界：求值期被插件捕获的 isNwjs 不可回收（当前行为，钉住以免误以为能收口）

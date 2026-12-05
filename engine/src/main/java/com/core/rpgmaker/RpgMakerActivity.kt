@@ -341,7 +341,7 @@ class RpgMakerActivity : Activity() {
             }
             val modHtml = if (rpgMakerModEnabled) buildRpgMakerModHtml() else ""
             // v1/v2 会话注入 NWJS 兼容层（v0 走 TyranoActivity，不经过本宿主）。
-            // 兼容层改为**外链脚本**（`/__tyranor__/…`），首页只留三个 <script src>：
+            // 兼容层改为**外链脚本**（`/__tyranor__/…`），首页只留少量 <script src>（base/v1/v2，可选第四段）：
             // 过去把 41 KB + 4.6 KB（+230 KB）拼成一段内联脚本塞进 </head>，每次启动
             // 都要把 276 KB 脚本重新解析一遍，也让首页响应体大一倍多。
             // base 是地基（require/process/fs 桩/全局装配）：缺了就整组放弃并记错误日志，
@@ -1478,7 +1478,7 @@ class RpgMakerActivity : Activity() {
 }
 
 /*
- * NW.js 垫片的外链资源键（宿主 ↔ 兼容层契约）：base 与 v2 在这里，v1 与 steam 在 companion。
+ * NW.js 垫片与 Steam 兼容层的外链资源键（宿主 ↔ 兼容层契约）：四个键都在文件级 `internal`，供 JVM 测试直接引用。
  * 四个键都必须是首页可以带 Cookie 请求的同源路径；服务器对资源键与请求 URI 都做小写归一，
  * 但仍沿用同一写法，便于按字面量检索与断言。
  */
