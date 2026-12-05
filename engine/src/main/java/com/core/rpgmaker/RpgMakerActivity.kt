@@ -365,13 +365,13 @@ class RpgMakerActivity : Activity() {
                     emptyList()
                 } else {
                     buildList {
-                        add(PolyfillScript(NWJS_POLYFILL_RESOURCE, "window.__tyranorNwPolyfill", base))
+                        add(PolyfillScript(NWJS_POLYFILL_RESOURCE_KEY, "window.__tyranorNwPolyfill", base))
                         loadAssetOrNull(NWJS_POLYFILL_V1_EXTRA_ASSET)?.let {
                             add(PolyfillScript(NWJS_POLYFILL_V1_RESOURCE, "window.__tyranorNwPolyfillV1", it))
                         }
                         if (isRpgMvV2 || isRpgMzV2) {
                             loadAssetOrNull(NWJS_POLYFILL_V2_EXTRA_ASSET)?.let {
-                                add(PolyfillScript(NWJS_POLYFILL_V2_RESOURCE, "window.__tyranorNwPolyfillV2", it))
+                                add(PolyfillScript(NWJS_POLYFILL_V2_RESOURCE_KEY, "window.__tyranorNwPolyfillV2", it))
                             }
                         }
                     }
@@ -1344,24 +1344,8 @@ class RpgMakerActivity : Activity() {
          * 兼容层的外链地址（内部资源，与 [RPG_MAKER_MOD_CORE_PATH] 同一套 `/__tyranor__/` 命名）。
          * 必须是首页可以带 Cookie 请求的同源路径，且大小写与注册进 internalResources 的键一致。
          */
-        private const val NWJS_POLYFILL_RESOURCE = "__tyranor__/nwjs_polyfill.js"
         private const val NWJS_POLYFILL_V1_RESOURCE = "__tyranor__/nwjs_polyfill_v1.js"
-        private const val NWJS_POLYFILL_V2_RESOURCE = "__tyranor__/nwjs_polyfill_v2.js"
         private const val STEAM_COMPAT_RESOURCE = "__tyranor__/steam_compat.js"
-
-        /**
-         * 是否注入 Steam 兼容层：开关打开、会话是 v2，且 **v2 垫片确实已加入注入列表**。
-         *
-         * 最后一条是能力前提，不是形式条件：`TyranorFs` 只在 v2 会话注册，而把 `require('fs')`
-         * 接到真桥的是 `__nwjs_polyfill_v2.js`。该资产缺失（打包回归）时只装 base+v1 却广播
-         * 「这是桌面环境」，会让插件在求值期走桌面分支却拿到空 fs 桩——正是 v1 被排除的原因。
-         * 抽成纯函数是为了让这条不变量可被 JVM 直接断言，而不必起 Activity。
-         */
-        internal fun shouldInjectSteamCompat(
-            steamEnabled: Boolean,
-            v2Session: Boolean,
-            polyfillResourceKeys: Collection<String>,
-        ): Boolean = steamEnabled && v2Session && NWJS_POLYFILL_V2_RESOURCE in polyfillResourceKeys
 
         /** v2 会话的尽力物化入口（见 `__nwjs_polyfill_v2.js` 的 `__tyranorLocalStorageFlushAll`）。 */
         private const val FLUSH_LOCAL_STORAGE_JS =
@@ -1524,6 +1508,32 @@ class RpgMakerActivity : Activity() {
  * 键本身已含 `__tyranor__/` 前缀（它同时是 internalResources 的查找键），
  * 这里只补前导 '/'，否则会拼成 `/__tyranor__/__tyranor__/...` 而 404。
  */
+/*
+ * NW.js 垫片的外链资源键：宿主 ↔ 兼容层的契约，companion 与文件级纯逻辑共用同一份。
+ * 必须是首页可以带 Cookie 请求的同源路径，且大小写与注册进 internalResources 的键一致。
+ */
+private const val NWJS_POLYFILL_RESOURCE_KEY = "__tyranor__/nwjs_polyfill.js"
+private const val NWJS_POLYFILL_V2_RESOURCE_KEY = "__tyranor__/nwjs_polyfill_v2.js"
+
+/**
+ * 是否注入 Steam 兼容层：开关打开、会话是 v2，且 **base 与 v2 垫片都确实已加入注入列表**。
+ *
+ * 后两条是能力前提，不是形式条件：`TyranorFs` 只在 v2 会话注册，而把 `require('fs')`
+ * 接到真桥的是 `__nwjs_polyfill_v2.js`。资产缺失（打包回归）时只装 base+v1 却广播
+ * 「这是桌面环境」，会让插件在求值期走桌面分支却拿到空 fs 桩——正是 v1 被排除的原因。
+ * 纯函数放在 Activity 之外，JVM 测试不必触碰 Android 类型（本模块
+ * `unitTests.returnDefaultValues = true` 会把任何静态调用静默变成默认值）。
+ */
+internal fun shouldInjectSteamCompat(
+    steamEnabled: Boolean,
+    v2Session: Boolean,
+    polyfillResourceKeys: Collection<String>,
+): Boolean =
+    steamEnabled &&
+        v2Session &&
+        NWJS_POLYFILL_RESOURCE_KEY in polyfillResourceKeys &&
+        NWJS_POLYFILL_V2_RESOURCE_KEY in polyfillResourceKeys
+
 internal fun buildRpgEarlyHtml(
     sessionConfig: String,
     effekseerStub: String,

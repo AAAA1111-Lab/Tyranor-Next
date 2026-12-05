@@ -48,7 +48,7 @@ internal object GameOverridePartitions {
     // MZ（TynMZ-0.2）专有：Effekseer 闸门与音频流式解码（与 PerGameSettingsStore.F_RPG_* 字面量锚定）
     const val KEY_RPG_EFFEKSEER_MODE = "rpg_effekseer_mode"
     const val KEY_RPG_AUDIO_STREAMING = "rpg_audio_streaming"
-    // MV/MZ（v1/v2）通用：Steam 客户端兼容（与 PerGameSettingsStore.F_RPG_STEAM_COMPAT 字面量锚定）
+    // 仅 MV v2 / MZ v2 生效：Steam 客户端兼容（与 PerGameSettingsStore.F_RPG_STEAM_COMPAT 字面量锚定）
     const val KEY_RPG_STEAM_COMPAT = "rpg_steam_compat"
     // 输入重映射（虚拟按键 + 手柄映射）单游戏覆盖键；与 engine 侧 InputConfigStore 字面量锚定
     const val KEY_INPUT_PAD_ENABLED = "input_pad_enabled"

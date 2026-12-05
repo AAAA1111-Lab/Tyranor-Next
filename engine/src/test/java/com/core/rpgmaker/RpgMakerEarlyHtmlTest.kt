@@ -25,11 +25,19 @@ class RpgMakerEarlyHtmlTest {
     @Test
     fun sessionConfigsPrecedeTheScriptsThatReadThem() {
         val html = buildRpgEarlyHtml(sessionConfig, "", steamConfig, scripts)
-        assertTrue("会话版本配置必须先于外链脚本", html.indexOf("__tyranorRpg") < html.indexOf("<script src="))
-        assertTrue(
-            "Steam 会话配置必须先于兼容层脚本（否则 getAppId() 恒 0）",
-            html.indexOf("__tyranorSteam={appId") < html.indexOf("/__tyranor__/steam_compat.js"),
-        )
+        // 分开断言：只写 `a < b` 时，两者都缺失（-1 < -1 为 false 还好）或前一个缺失
+        // （-1 < index）都会误判通过，这正是本用例要守的静默失败。
+        val engineAt = html.indexOf("__tyranorRpg")
+        val firstScriptAt = html.indexOf("<script src=")
+        assertTrue("会话版本配置必须存在", engineAt >= 0)
+        assertTrue("外链脚本必须存在", firstScriptAt >= 0)
+        assertTrue("会话版本配置必须先于外链脚本", engineAt < firstScriptAt)
+
+        val steamCfgAt = html.indexOf("__tyranorSteam={appId")
+        val steamScriptAt = html.indexOf("/__tyranor__/steam_compat.js")
+        assertTrue("Steam 会话配置必须存在", steamCfgAt >= 0)
+        assertTrue("Steam 兼容层外链必须存在", steamScriptAt >= 0)
+        assertTrue("Steam 会话配置必须先于兼容层脚本（否则 getAppId() 恒 0）", steamCfgAt < steamScriptAt)
     }
 
     /** 顺序即执行顺序：base 必须最先，Steam 兼容层排在最后（require 拦截要包在 v2 外层）。 */
@@ -47,8 +55,15 @@ class RpgMakerEarlyHtmlTest {
     @Test
     fun sentinelCoversEveryInjectedScript() {
         val html = buildRpgEarlyHtml(sessionConfig, "", steamConfig, scripts)
-        assertTrue(html.contains("window.__tyranorNwPolyfill&&window.__tyranorNwPolyfillV1"))
-        assertTrue("哨兵必须包含 Steam 兼容层标记", html.contains("window.__tyranorSteamCompatReady"))
+        // 断言整条表达式而不是若干子串：只查子串时「基座标记齐全、steam 标记出现在别处」
+        // 也能通过，而漏掉某个 && 项正是要防的静默降级。
+        assertTrue(
+            "哨兵必须由四个标记按注入顺序拼成",
+            html.contains(
+                "if(!(window.__tyranorNwPolyfill&&window.__tyranorNwPolyfillV1" +
+                    "&&window.__tyranorNwPolyfillV2&&window.__tyranorSteamCompatReady))",
+            ),
+        )
         assertTrue(html.contains("console.error('[tyranor] compat layer incomplete')"))
     }
 

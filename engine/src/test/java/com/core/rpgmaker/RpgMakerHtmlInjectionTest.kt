@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RpgMakerHtmlInjectionTest {
+    /**
+     * 分开断言两段文本的出现与先后：只写 `indexOf(a) < indexOf(b)` 时，任一缺失（-1）
+     * 都可能让断言误判通过，而「注入段丢了」正是这些用例要守的静默失败。
+     */
+    private fun assertOrder(html: String, first: String, second: String, message: String) {
+        val firstAt = html.indexOf(first)
+        val secondAt = html.indexOf(second)
+        assertTrue("缺少 `$first`", firstAt >= 0)
+        assertTrue("缺少 `$second`", secondAt >= 0)
+        assertTrue(message, firstAt < secondAt)
+    }
+
     @Test
     fun injectsCompatibilityHookAndModResourcesBeforeBody() {
         val html = "<html><head></head><body><canvas></canvas></body></html>"
@@ -19,8 +31,8 @@ class RpgMakerHtmlInjectionTest {
             StandardCharsets.UTF_8,
         )
 
-        assertTrue(result.indexOf("window.compat=true") < result.indexOf("/__tyranor__/mod.js"))
-        assertTrue(result.indexOf("/__tyranor__/mod.js") < result.indexOf("</body>"))
+        assertOrder(result, "window.compat=true", "/__tyranor__/mod.js", "内联 hook 必须先于 mod 外链")
+        assertOrder(result, "/__tyranor__/mod.js", "</body>", "mod 外链必须在 </body> 之前")
     }
 
     @Test
@@ -43,9 +55,9 @@ class RpgMakerHtmlInjectionTest {
             StandardCharsets.UTF_8,
         )
 
-        assertTrue(result.indexOf("window.__early=1;") < result.indexOf("</head>"))
-        assertTrue(result.indexOf("</head>") < result.indexOf("window.__late=1;"))
-        assertTrue(result.indexOf("window.__late=1;") < result.indexOf("</body>"))
+        assertOrder(result, "window.__early=1;", "</head>", "early hook 必须落在 </head> 之前")
+        assertOrder(result, "</head>", "window.__late=1;", "late hook 必须在 </head> 之后")
+        assertOrder(result, "window.__late=1;", "</body>", "late hook 必须在 </body> 之前")
     }
 
     @Test
@@ -64,10 +76,13 @@ class RpgMakerHtmlInjectionTest {
             StandardCharsets.UTF_8,
         )
 
-        assertTrue("外链兼容层先于内联兼容层", result.indexOf("/__tyranor__/polyfill.js") < result.indexOf("window.__early=1;"))
-        assertTrue("内联兼容层先于 late hook", result.indexOf("window.__early=1;") < result.indexOf("window.__late=1;"))
+        assertOrder(result, "/__tyranor__/polyfill.js", "window.__early=1;", "外链兼容层先于内联兼容层")
+        assertOrder(result, "window.__early=1;", "window.__late=1;", "内联兼容层先于 late hook")
         assertTrue("late 段必须尾插（页面没有 </body>）", result.trimEnd().endsWith("</script>"))
-        assertTrue(result.lastIndexOf("window.__late=1;") > result.lastIndexOf("</head>"))
+        val lateAt = result.lastIndexOf("window.__late=1;")
+        val headAt = result.lastIndexOf("</head>")
+        assertTrue("late hook 必须存在", lateAt >= 0)
+        assertTrue("页面没有 </head> 时也允许尾插（此处有）", headAt < 0 || lateAt > headAt)
     }
 
     @Test
@@ -86,9 +101,9 @@ class RpgMakerHtmlInjectionTest {
             StandardCharsets.UTF_8,
         )
 
-        assertTrue("外链脚本必须按注册顺序出现", result.indexOf("/__tyranor__/a.js") < result.indexOf("/__tyranor__/b.js"))
-        assertTrue("外链脚本必须在 </head> 之前", result.indexOf("/__tyranor__/b.js") < result.indexOf("</head>"))
-        assertTrue("late hook 仍在 body 内", result.indexOf("</head>") < result.indexOf("window.__late=1;"))
+        assertOrder(result, "/__tyranor__/a.js", "/__tyranor__/b.js", "外链脚本必须按注册顺序出现")
+        assertOrder(result, "/__tyranor__/b.js", "</head>", "外链脚本必须在 </head> 之前")
+        assertOrder(result, "</head>", "window.__late=1;", "late hook 仍在 body 内")
     }
 
     /**

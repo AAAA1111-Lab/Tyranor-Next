@@ -434,7 +434,7 @@ private fun PerGameSettingsView(
     var rpgAudioStreaming by remember {
         mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_RPG_AUDIO_STREAMING))
     }
-    // MV/MZ 通用：Steam 客户端兼容（null=跟随全局；只对 v1/v2 会话生效，宿主侧门控）
+    // MV/MZ 通用：Steam 客户端兼容（null=跟随全局；只对 v2 会话生效，宿主侧门控）
     var rpgSteamCompat by remember {
         mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_RPG_STEAM_COMPAT))
     }
@@ -2041,8 +2041,13 @@ private fun PerGameSettingsView(
                         val effectiveVersion = overrideVersion ?: globalVersion
                         // Steam 客户端兼容只由 v2 宿主注入（MV v2 / MZ v2；v1 没有真 fs 桥，
                         // v0 不经过本宿主），故按生效版本隐藏，避免对着不生效的会话调。
-                        val steamCompatAvailable = effectiveVersion == EngineSettingsStore.RPG_MV_V2 ||
+                        // 两个「v2」常量目前字面量相同，仍按引擎分别比较：将来分叉时不会把
+                        // MZ 的判定套到 MV 上。
+                        val steamCompatAvailable = if (isMv) {
+                            effectiveVersion == EngineSettingsStore.RPG_MV_V2
+                        } else {
                             effectiveVersion == EngineSettingsStore.RPG_MZ_V2
+                        }
                         SectionCard(game.engine.displayName) {
                             OverrideChoice(stringResource(R.string.engine_settings_engine_version), versionMap, globalVersion, overrideVersion) { v ->
                                 if (isMv) rpgMvVersion = v else rpgMzVersion = v
@@ -2052,7 +2057,7 @@ private fun PerGameSettingsView(
                             OverrideSwitch(stringResource(R.string.engine_settings_game_modifier), globalRpgMakerMod, rpgMakerMod) { rpgMakerMod = it }
                             OverrideSwitch(stringResource(R.string.engine_settings_legacy_renderer), globalRpgLegacyRenderer, rpgLegacyRenderer) { rpgLegacyRenderer = it }
                             OverrideSwitch(stringResource(R.string.engine_settings_save_interop), globalRpgSaveInterop, rpgSaveInterop) { rpgSaveInterop = it }
-                            // Steam 客户端兼容：MV 的 v1/v2 与 MZ 的 v2 会话都读这一项
+                            // Steam 客户端兼容：只有 v2 会话（MV v2 / MZ v2）读这一项
                             // （宿主按会话版本门控，v0 会话不注入兼容层）。
                             if (steamCompatAvailable) {
                                 OverrideSwitch(

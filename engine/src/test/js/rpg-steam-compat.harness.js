@@ -24,9 +24,20 @@
 //  12 isNwjs 不可重定义：退回「赋值 + 每 tick 重申」，不停在半启用
 //  13 核心先于本层：同步生效，不等轮询
 //  14 就绪标记与告警：require 不可用不置标记；求值期未门控时 load 留 warn
-//  15 没有 TyranorFs 桥：不广播桌面环境（fs 只是空桩）
-//  16 isLocalMode 不可固定：fail-closed 取消模拟，绝不留「可能切本地存档」的求值期
+//  15 没有真 fs：不广播桌面环境（fs 只是空桩）；`__tyranorFsState.real` 优先、伪造的
+//     函数形态桥不算数
+//  16 isLocalMode 不可固定（不可写 / 不可重定义 / 空 setter 访问器）：fail-closed 取消
+//     模拟，且不留 8ms 轮询（16b 覆盖「后续 tick 才失败」，16c 覆盖空 setter）
 //  17 已知边界：求值期被捕获的 isNwjs 函数/返回值不可回收（钉住当前行为）
+//  18 语言映射（zh 简繁 / ja / ko / 空 language 回退 / 无 navigator.language）
+//  19 MZ 会话：插件成功路径、恢复点、无真 fs（MZ corescript 未入库，桩与 MV 同形，
+//     不代表真实 MZ 核心行为）
+//
+// 已知的夹具边界：
+//   - 本 harness 只加载 base 垫片（不加载 v1/v2 资产）：生产里 v2 的 makeRequire 会给被
+//     加载模块传它自己的 require，那条「模块内部 require」的路径不在断言范围内；greenworks
+//     插件都从脚本作用域取全局 `require`，故影响有限。
+//   - MZ 侧与 JVM 侧只验证「宿主把 v2 会话判成 v2 并注入」这一层，MZ 核心本身未 vendored。
 //
 // 说明：插件侧的夹具按 OrangeGreenworks.js v1.2 的分支结构重写（默认桩 `isSubscribedApp`
 // 恒 false；只有 `Utils.isNwjs()` 为真且 `require('./greenworks')` 拿到模块、`initAPI()`
@@ -175,11 +186,26 @@ function makeEnv(options) {
         addEventListener: sandbox.addEventListener, removeEventListener: sandbox.removeEventListener,
         fullscreenElement: null, webkitFullscreenElement: null,
     };
-    sandbox.navigator = { userAgent: 'Mozilla/5.0 (Linux; Android 13) Chrome/124.0.0.0 Mobile', language: 'zh-CN' };
+    const navigatorLanguage = options && Object.prototype.hasOwnProperty.call(options, 'navigatorLanguage')
+        ? options.navigatorLanguage
+        : 'zh-CN';
+    sandbox.navigator = {
+        userAgent: 'Mozilla/5.0 (Linux; Android 13) Chrome/124.0.0.0 Mobile',
+        language: navigatorLanguage,
+    };
+    if (options && options.navigatorLanguages) sandbox.navigator.languages = options.navigatorLanguages;
     // v2 会话的宿主角：`__nwjs_polyfill_v2.js` 只有看到它才把 fs 接到真实现。
-    // 本 harness 不加载 v2 垫片，但门控前提会检查这个能力标记的存在性。
+    // 本 harness 不加载 v2 垫片，但门控前提会检查这个能力标记（优先 `__tyranorFsState.real`，
+    // 没有标记时退回桥对象存在性），两种形态都要覆盖。
     if (options && options.realFs === false) {
         delete sandbox.TyranorFs;
+        delete sandbox.__tyranorFsState;
+    } else if (options && options.fsMarkerOnly) {
+        delete sandbox.TyranorFs;
+        sandbox.__tyranorFsState = { baseDir: '/sdcard/game', dataDir: '/sdcard/game/AppData', real: true };
+    } else if (options && options.forgedBridge) {
+        sandbox.TyranorFs = function forgedBridge() {};
+        delete sandbox.__tyranorFsState;
     } else {
         sandbox.TyranorFs = { readFile: () => null, writeFile: () => true };
     }
@@ -357,7 +383,11 @@ console.log('\n==== 3 greenworks 替身模块 ====');
         const returned = greenworks.fileWrite('a.sav', 'x', 1, (ok) => { ack = ok; });
         return returned === false && ack === false;
     })());
-    check('3 云文件删除同样返回失败', greenworks.fileDelete('a.sav') === false);
+    check('3 云文件删除同样返回失败', (() => {
+        let ack = 'unset';
+        const returned = greenworks.fileDelete('a.sav', (ok) => { ack = ok; });
+        return returned === false && ack === false;
+    })());
     check('3 成就接口回调不抛错', (() => {
         let called = 0;
         greenworks.activateAchievement('ACH', () => { called++; });
@@ -652,7 +682,7 @@ console.log('\n==== 14 就绪标记与告警 ====');
 // ---------------------------------------------------------------------------
 // 15. 没有真 fs 桥（`TyranorFs` 缺失）：不广播桌面环境
 // ---------------------------------------------------------------------------
-console.log('\n==== 15 没有 TyranorFs ====');
+console.log('\n==== 15 没有真 fs ====');
 {
     const env = bootSession({ withPlugin: false, realFs: false });
     check('15 缺少 TyranorFs 时求值期不广播桌面环境（isNwjs 保持 false）',
@@ -664,6 +694,17 @@ console.log('\n==== 15 没有 TyranorFs ====');
         () => env.warnings());
     check('15 require 替身仍可用（只有门控被取消）',
         env.sandbox.require('./greenworks').isSubscribedApp(2961460) === true);
+
+    // v2 垫片装完真 fs 会写 `__tyranorFsState.real`：没有桥对象但有这个标记时仍视为真 fs
+    // （生产里 v2 段不会写出「桥缺失」的标记，这里守的是标记优先于桥对象存在性）。
+    const marker = bootSession({ withPlugin: false, fsMarkerOnly: true });
+    check('15 __tyranorFsState.real 足以判定真 fs（不再要求 TyranorFs 对象）',
+        marker.sandbox.Utils.isNwjs() === true, () => marker.sandbox.Utils.isNwjs());
+
+    // 只有函数形态的「桥」：只可能是游戏自己塞进来的，不能当作真 fs。
+    const forged = bootSession({ withPlugin: false, forgedBridge: true });
+    check('15 函数形态的 TyranorFs 不被当成真 fs',
+        forged.sandbox.Utils.isNwjs() === false, () => forged.sandbox.Utils.isNwjs());
 }
 
 // ---------------------------------------------------------------------------
@@ -693,6 +734,73 @@ console.log('\n==== 16 isLocalMode 不可固定 ====');
     check('16 留下 fail-closed 的 warn',
         env.warnings().some((message) => message.indexOf('isLocalMode 无法固定为 false') >= 0),
         () => env.warnings());
+    // fail-closed 发生在「就地尝试」阶段时，8ms 轮询不能再装上去：
+    // 它靠 pinned.storage 自清，abort 后永远等不到，60s 兜底又会因 !gatingEnabled 早退。
+    check('16 fail-closed 后不留本层短周期定时器',
+        !env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
+    env.flushTimeouts();
+    check('16 60s 兜底也不会留下本层定时器',
+        !env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
+}
+
+// ---------------------------------------------------------------------------
+// 16b 失败发生在后续 tick（核心分批出现）：轮询已被装上去，abort 必须把它清掉
+// ---------------------------------------------------------------------------
+console.log('\n==== 16b tick 中 fail-closed ====');
+{
+    const env = makeEnv();
+    env.run(POLYFILL_CODE, '__nwjs_polyfill.js');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    env.run(`
+        function Utils() {}
+        Utils.isNwjs = function () { return typeof require === 'function' && typeof process === 'object'; };
+    `, 'rpg_core.js');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    env.flushIntervals();   // 此时只有 Utils：轮询在等 StorageManager
+    check('16b 只出现 Utils 时保持 false（本层不抢先广播）',
+        env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
+    env.run(`
+        function StorageManager() {}
+        Object.defineProperty(StorageManager, 'isLocalMode', {
+            configurable: false,
+            writable: false,
+            value: function () { return Utils.isNwjs(); }
+        });
+    `, 'rpg_managers.js');
+    env.flushIntervals();
+    check('16b tick 中 fail-closed 同样取消模拟（isNwjs 回 false）',
+        env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
+    check('16b tick 中 fail-closed 后轮询被清掉',
+        !env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
+}
+
+// ---------------------------------------------------------------------------
+// 16c 不可重定义的**访问器**（空 setter）：赋值不抛错但什么都没改，必须 fail-closed
+// ---------------------------------------------------------------------------
+console.log('\n==== 16c isLocalMode 是空 setter 访问器 ====');
+{
+    const env = makeEnv();
+    env.run(POLYFILL_CODE, '__nwjs_polyfill.js');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    env.run(`
+        function Utils() {}
+        Utils.isNwjs = function () { return typeof require === 'function' && typeof process === 'object'; };
+        function StorageManager() {}
+        Object.defineProperty(StorageManager, 'isLocalMode', {
+            configurable: false,
+            get: function () { return function alwaysTrue() { return true; }; },
+            set: function () {}
+        });
+    `, 'rpg_core.js');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    env.flushIntervals();
+    check('16c 空 setter 访问器不会被当成「钉住了」（isNwjs 回 false）',
+        env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
+    check('16c 留下 fail-closed 的 warn',
+        env.warnings().some((message) => message.indexOf('isLocalMode 无法固定为 false') >= 0),
+        () => env.warnings());
+    check('16c 不留本层短周期定时器',
+        !env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
 }
 
 // ---------------------------------------------------------------------------
@@ -708,6 +816,43 @@ console.log('\n==== 17 捕获式引用不可回收 ====');
         env.sandbox.__capturedValue === true, () => env.sandbox.__capturedValue);
     check('17 求值期捕获的函数仍返回 true（同上）',
         env.sandbox.__capturedIsNwjs() === true, () => env.sandbox.__capturedIsNwjs());
+}
+
+// ---------------------------------------------------------------------------
+// 18. 语言映射：navigator.language / languages 决定 getCurrentGameLanguage()
+// ---------------------------------------------------------------------------
+console.log('\n==== 18 语言映射 ====');
+{
+    const langOf = (options) => {
+        const env = bootSession(Object.assign({ withPlugin: false }, options));
+        return env.sandbox.require('greenworks').getCurrentGameLanguage();
+    };
+    check('18 zh-CN -> schinese', langOf({}) === 'schinese');
+    check('18 zh-TW -> tchinese（繁体分支）', langOf({ navigatorLanguage: 'zh-TW' }) === 'tchinese');
+    check('18 zh-Hant -> tchinese', langOf({ navigatorLanguage: 'zh-Hant' }) === 'tchinese');
+    check('18 ja-JP -> japanese', langOf({ navigatorLanguage: 'ja-JP' }) === 'japanese');
+    // 空 language 时回退到 languages[0]；两者都拿不到时按 english
+    check('18 空 language 回退 languages[0]（ko-KR -> koreana）',
+        langOf({ navigatorLanguage: '', navigatorLanguages: ['ko-KR', 'en-US'] }) === 'koreana');
+    check('18 完全没有 navigator.language 时按 english',
+        langOf({ navigatorLanguage: undefined }) === 'english');
+}
+
+// ---------------------------------------------------------------------------
+// 19. MZ 形态：同一份资产在 MZ 会话的插件成功路径 / 无真 fs / fail-closed
+// （MZ corescript 未入库，这里用同形桩；不代表真实 MZ 核心行为）
+// ---------------------------------------------------------------------------
+console.log('\n==== 19 MZ 会话 ====');
+{
+    const mz = bootSession({ core: 'mz', withPlugin: true });
+    check('19 MZ 插件成功路径（isSubscribedApp 恒真）',
+        mz.sandbox.OrangeGreenworks.isSubscribedApp(2961460) === true);
+    mz.fire('load');
+    check('19 MZ 恢复点之后直接读 isNwjs 为 false', mz.sandbox.Utils.isNwjs() === false);
+
+    const mzNoFs = bootSession({ core: 'mz', withPlugin: false, realFs: false });
+    check('19 MZ 无 TyranorFs 时同样不广播',
+        mzNoFs.sandbox.Utils.isNwjs() === false, () => mzNoFs.sandbox.Utils.isNwjs());
 }
 
 console.log('\n' + (failed === 0 ? '全部通过（' + total + ' 项）' : '失败 ' + failed + ' / ' + total + ' 项'));

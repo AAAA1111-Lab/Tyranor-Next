@@ -374,7 +374,7 @@ object EngineSettingsStore {
     // 与 PerGameSettingsStore.F_RPG_* 同名，分属不同 prefs 文件（yukihub_prefs vs tyranor_game_overrides）
 
     /**
-     * Steam 客户端兼容默认关（MV/MZ 的 v1/v2 会话）。
+     * Steam 客户端兼容默认关（仅 MV v2 / MZ v2 会话生效）。
      *
      * 打开后宿主会在该会话的 Boot 阶段模拟 Steam 桌面环境（greenworks 替身 +
      * `Utils.isNwjs()` 暂为 true），属于会改变游戏可见行为的兼容开关，故不做默认值。

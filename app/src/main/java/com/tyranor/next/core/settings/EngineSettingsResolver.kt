@@ -474,7 +474,7 @@ data class ResolvedEngineSettings(
     /** MZ（TynMZ-0.2）音频流式解码生效值。消费方须以引擎类型门控。 */
     val rpgAudioStreaming: Boolean,
     /**
-     * Steam 客户端兼容生效值（MV/MZ 的 v1/v2 会话）。默认关；打开后宿主在该会话的
+     * Steam 客户端兼容生效值（仅 MV v2 / MZ v2 会话；消费方仍须按会话版本门控）。默认关；打开后宿主在该会话的
      * Boot 阶段注入 greenworks 替身，详见 `assets/rpgmaker/__steam_compat.js`。
      */
     val rpgSteamCompat: Boolean,

@@ -976,7 +976,7 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
     // MZ（TynMZ-0.2）专有：只在 MZ 版本选中 v2 时可操作（见下方 RPG Maker 卡片的可见性判定）
     var rpgEffekseerMode by remember { mutableStateOf(EngineSettingsStore.getRpgEffekseerMode(ctx)) }
     var rpgAudioStreaming by remember { mutableStateOf(EngineSettingsStore.isRpgAudioStreaming(ctx)) }
-    // MV/MZ 通用：Steam 客户端兼容（默认关，宿主只对 v1/v2 会话注入兼容层）
+    // MV/MZ 通用：Steam 客户端兼容（默认关，宿主只对 v2 会话注入兼容层）
     var rpgSteamCompat by remember { mutableStateOf(EngineSettingsStore.isRpgSteamCompat(ctx)) }
     var rpg by remember { mutableStateOf(EngineSettingsStore.loadRpgMaker(ctx)) }
     var renpyVersion by remember { mutableStateOf(EngineSettingsStore.getRenpyVersion(ctx)) }
