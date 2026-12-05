@@ -4,7 +4,6 @@
 
 <p align="center">
   一款安卓原生的多内核模拟器 - 具体功能与兼容边界见 <a href="SPEC.md">SPEC.md</a>。
-  感谢 [@安音](https://www.pixiv.net/users/8182248) 为本项目绘画的logo娘！
 </p>
 
 <p align="center">
@@ -206,3 +205,4 @@ System4 运行时包含 libjpeg-turbo；依 IJG 许可要求，随分发文档�
 - [OnscripterYuri](https://github.com/YuriSizuku/OnscripterYuri): ONS引擎
 - [UsefulUnpack](https://github.com/znso4pa/usefulunpack)（znso4pa，MIT）：XP3 / KSD 解封包 Rust 实现（`engine/rust` 的 `lib.rs` / `common.rs` / `ksd.rs` 来源，许可证见 `engine/rust/LICENSE.usefulunpack`）
 - [corescript](https://github.com/rpgtkoolmv/corescript)（MIT）：RPG Maker MV引擎(TynMV-0.1)参考实现
+- [@安音](https://www.pixiv.net/users/8182248) 感谢为本项目绘画的logo娘！
