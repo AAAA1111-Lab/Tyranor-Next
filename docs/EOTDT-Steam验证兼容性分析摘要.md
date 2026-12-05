@@ -7,10 +7,11 @@
 > `engine/src/main/assets/rpgmaker/__steam_compat.js`，验收项见 `SPEC.md`。
 
 > 结论先行：这不是 TynMV-0.2 的加载/兼容 bug，而是游戏在开场显式调用
-> `OrangeGreenworks.isSubscribedApp(2961460)` 做 Steam 所有权校验。TynMV-0.2
-> 按设计把 `Utils.isNwjs()` 钉为 `false`、也不提供 greenworks 冒充层，所以校验
+> `OrangeGreenworks.isSubscribedApp(2961460)` 做 Steam 所有权校验。**截至本文写作时**
+> TynMV-0.2 按设计把 `Utils.isNwjs()` 钉为 `false`、也不提供 greenworks 冒充层，所以校验
 > 恒为 false；JoiPlay 则把 `Utils.isNwjs()` 改成 true，并在 `require` 模块表里
 > 内置了一个 `isSubscribedApp() => true` 的 greenworks 假模块，所以能“过”。
+> （现状：默认关闭的 `rpg_steam_compat` 已提供后者那套形态，见文首实施状态。）
 
 ## 1. 游戏的校验点
 
@@ -70,6 +71,8 @@ win32/win64 的 `.node`，且 v2 的 `require` 没有 `.node` 解析）；Androi
 这是 Steam 所有权校验，不是 NW.js 环境缺失。让 TynMV“过”校验的唯一做法是
 伪造 `isSubscribedApp` 返回值（JoiPlay 的做法），属于绕过游戏正版校验，不应
 作为引擎兼容层实现。
+（历史口径：该判断已被文首的默认关闭开关 `rpg_steam_compat` 取代——它正是对这类
+作品的可选兼容路径，用户显式开启才注入。）
 
 可行且不伪造校验的路径：
 
@@ -80,5 +83,6 @@ win32/win64 的 `.node`，且 v2 的 `require` 没有 `.node` 解析）；Androi
 
 ## 5. 本次未做
 
-- 未修改任何引擎代码；未添加 greenworks 冒充层；
+- 未修改任何引擎代码；未添加 greenworks 冒充层；（历史口径：后续按文首实施状态补上了
+  可选的兼容层，默认关闭）
 - 未在真机复跑（游戏目录缺图片/音频，且当前只做静态证据核对）。

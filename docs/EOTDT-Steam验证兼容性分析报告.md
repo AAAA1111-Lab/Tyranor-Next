@@ -1168,5 +1168,5 @@ module.exports = greenworks;
 - **是引擎 bug 吗？**
   不是。这是游戏主动做的 Steam 所有权校验；TynMV 的行为是如实的“无 Steam”。
 - **能修吗？**
-  可以伪造一个假 greenworks 让它过，但那是绕过正版校验，不应作为宿主兼容层；
+  可以伪造一个假 greenworks 让它过，但那是绕过正版校验，不应作为宿主兼容层（历史口径：后续以默认关闭的 `rpg_steam_compat` 提供这条可选路径，见文首实施状态）；
   合法路径是 Winlator + 真 Steam、Steam Link、官方非 Steam/移动版。
