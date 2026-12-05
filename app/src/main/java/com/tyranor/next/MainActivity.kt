@@ -2,6 +2,7 @@ package com.tyranor.next
 
 import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -17,6 +18,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.core.settings.OnboardingWriteResult
 import com.tyranor.next.ui.onboarding.CoachOverlayVisibility
@@ -37,6 +41,9 @@ import com.tyranor.next.ui.common.PageTransitionBackground
 import com.tyranor.next.core.privacy.AppLockController
 import com.tyranor.next.ui.common.motion.skipDrawWhenHidden
 import com.tyranor.next.ui.common.collectSettingAsState
+import com.tyranor.next.ui.common.effectiveNavStyle
+import com.tyranor.next.ui.common.glass.GlassShaderSupport
+import com.tyranor.next.ui.common.isSideRailLayout
 import com.tyranor.next.ui.common.motion.LocalPageDepth
 import com.tyranor.next.ui.common.motion.ProvideMotionEnvironment
 import com.tyranor.next.ui.common.motion.ScreenRotationSync
@@ -120,10 +127,23 @@ class MainActivity : FragmentActivity() {
             val homePageEnabled by AppSettingsStore.homePageEnabledState.collectSettingAsState()
             val pageDrawable =
               !locked || (homeStyle == AppSettingsStore.HOME_STYLE_WEB && homePageEnabled)
+            val navStyle = effectiveNavStyle()
+            val samplesRetroBackground = AppThemeColors.isGlass && when (navStyle) {
+              AppSettingsStore.NAV_STYLE_LIQUID_GLASS_ENHANCED ->
+                !isSideRailLayout() && GlassShaderSupport.isRuntimeShaderUsable
+              AppSettingsStore.NAV_STYLE_FLOATING_BUTTON -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+              else -> false
+            }
+            val retroGlassBackdrop = if (samplesRetroBackground) rememberLayerBackdrop() else null
             CompositionLocalProvider(LocalPageDepth provides depth) {
               PageTransitionBackground(
                 depth = depth,
                 modifier = Modifier.fillMaxSize().skipDrawWhenHidden { pageDrawable },
+                retroGlassBackgroundModifier = if (retroGlassBackdrop != null) {
+                  Modifier.layerBackdrop(retroGlassBackdrop)
+                } else {
+                  Modifier
+                },
               ) {
                 Box(
                   Modifier
@@ -134,7 +154,7 @@ class MainActivity : FragmentActivity() {
                     // 锁定时拦下会操作页面的按键（Back 放行给锁门，音量 / 媒体等系统键放行）
                     .then(Modifier.blockAppInteractionKeys(locked))
                 ) {
-                  AppEntry(locked)
+                  AppEntry(locked, retroGlassBackdrop)
                 }
               }
             }
@@ -148,7 +168,7 @@ class MainActivity : FragmentActivity() {
 
 
   @Composable
-  private fun AppEntry(locked: Boolean) {
+  private fun AppEntry(locked: Boolean, retroGlassBackdrop: LayerBackdrop?) {
     LaunchedEffect(Unit) {
       // 启动初始化后准备插件；失败时由独立快照保护首次安装判定不被基础设施数据改变。
       Thread {
@@ -204,6 +224,7 @@ class MainActivity : FragmentActivity() {
       MainNavigation(
         coachPage = if (onboardingVisible) coachPage else null,
         onCoachAnchorChanged = if (onboardingVisible) reportCoachAnchor else { _, _ -> },
+        retroGlassBackdrop = retroGlassBackdrop,
       )
       CoachOverlayVisibility(visible = onboardingVisible) {
         OnboardingCoachOverlay(

@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.Build
 import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.updateTransition
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -57,7 +56,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.tyranor.next.R
 import com.tyranor.next.core.game.launch.EngineLauncher
@@ -72,7 +73,6 @@ import com.tyranor.next.theme.GlassNavSurface
 import com.tyranor.next.theme.NavWhite
 import com.tyranor.next.theme.UnselectedGrey
 import com.tyranor.next.theme.glassBorder
-import com.tyranor.next.theme.glassPageBackground
 import com.tyranor.next.ui.common.LiquidGlassNavItem
 import com.tyranor.next.ui.common.LocalMainOverlayHost
 import com.tyranor.next.ui.common.MainOverlayHost
@@ -158,6 +158,7 @@ fun MainScreen(
   modifier: Modifier = Modifier,
   coachPage: Int? = null,
   onCoachAnchorChanged: (Int, Rect) -> Unit = { _, _ -> },
+  retroGlassBackdrop: Backdrop? = null,
 ) {
   val context = LocalContext.current
   RefreshRuntimeModulePlaytime()
@@ -370,24 +371,11 @@ fun MainScreen(
     modifier.fillMaxSize()
       .then(if (floatingButtonActive) floatingNavOutsideTapObserver else Modifier),
   ) {
-    // 内容层录制进 backdrop，供液态玻璃导航采样页面内容。
-    // 关键：背景必须在 layerBackdrop 之后（内层）——layerBackdrop 只录制它之后的内容，
-    // 放在外层（Surface/Column 背景）的内容不会被采样，玻璃会采到透明而漏出文字。
+    // 内容层录制进 backdrop，复古玻璃的渐变和自定义背景图由根背景单独录制。
     val backdrop = rememberLayerBackdrop()
     // Web 首页场景的「仅背景」采样层（见下方 webHomeInvolved）：只含页面背景、不含页面内容，
     // 避免 WebView 被录进采样层并逐帧离屏重放。
     val backgroundBackdrop = rememberLayerBackdrop()
-    // 采样修复（报告 §5.3 / §8.4 第 1 条）：玻璃外观风格下 PageGrey 透明，根部背景在采样层之外，
-    // 透镜档把同一份背景画进被采样内容，保证采样源含完整背景且坐标同源。
-    // remember：MainScreen 在切页动画期间每帧重组，复用同一 Modifier 才不会每帧重建绘制缓存。
-    val accent = AppThemeColors.primary
-    val pageBackground = remember(accent) {
-      Modifier.glassPageBackground(accent)
-    }
-    // 玻璃系需要把页面背景并入采样源的场景（增强透镜 / 悬浮按钮）；
-    // 平板侧栏不适用（导航在侧边，不采样内容层）。
-    val glassSamplingBackground = AppThemeColors.isGlass &&
-      (enhancedBarActive || floatingButtonBackdrop)
     // ===== Web 首页采样降级（防切页闪烁） =====
     // Web 首页参与绘制（前台，或转场起点/终点）时底栏不得采样内容层：layerBackdrop 每个绘制帧
     // 把内容重新录进采样层，而 Compose 的 AndroidView（WebView）经 view.draw 一并入录，底栏/透镜
@@ -413,41 +401,26 @@ fun MainScreen(
     val webHomeInvolved = bottomBackdropActive &&
       homeStyle == AppSettingsStore.HOME_STYLE_WEB &&
       (homeInTransition || (MotionMode.enhanced && homeLatched))
-    // 底栏采样源：Web 首页参与绘制时为仅背景层，其余为内容层（两者同一坐标空间，可直接替换）。
-    val navBackdrop = if (webHomeInvolved) backgroundBackdrop else backdrop
-    // 仅背景层：只在 Web 首页参与绘制时挂载，供底栏采样（其余情况由根部 GlassBackground 绘制，
-    // 避免同一份动画背景在根层与内容层各跑一遍）。
-    if (webHomeInvolved) {
+    // Web 首页参与绘制时只采背景。其它页面复古玻璃先采根背景，再叠加页面内容。
+    val navBackdrop = when {
+      webHomeInvolved -> retroGlassBackdrop ?: backgroundBackdrop
+      retroGlassBackdrop != null -> rememberCombinedBackdrop(retroGlassBackdrop, backdrop)
+      else -> backdrop
+    }
+    if (webHomeInvolved && retroGlassBackdrop == null) {
       Box(
         Modifier
           .fillMaxSize()
-          .layerBackdrop(backgroundBackdrop)
-          .then(if (glassSamplingBackground) pageBackground else Modifier),
+          .layerBackdrop(backgroundBackdrop),
       ) {
         DefaultPageBackgroundLayer()
       }
     }
-    val contentLayerModifier = Modifier
-      // source 节点常驻，避免切页结束时重新挂载玻璃录制层；Web 首页参与绘制时改由
-      // backgroundBackdrop 采样（见上），不把内容（含 WebView）录进任何采样层。
-      .then(if (bottomBackdropActive && !webHomeInvolved) Modifier.layerBackdrop(backdrop) else Modifier)
-      .then(
-        // 仅玻璃外观风格需要（该模式下 PageGrey 透明、根部背景在采样层之外）；
-        // Web 首页场景背景已移到仅背景层，此处不再重复画，避免半透明光晕叠加增强。
-        if (glassSamplingBackground && !webHomeInvolved) {
-          pageBackground
-        } else {
-          Modifier
-        },
-      )
-      // 玻璃系：PageGrey（透明）兜底；默认风格由根部背景层绘制（此处不再铺不透明纯色）
-      .then(
-        if (AppThemeColors.isGlass) {
-          Modifier.background(MaterialTheme.colorScheme.background)
-        } else {
-          Modifier
-        },
-      )
+    val contentLayerModifier = if (bottomBackdropActive && !webHomeInvolved) {
+      Modifier.layerBackdrop(backdrop)
+    } else {
+      Modifier
+    }
     Box(
       Modifier.fillMaxSize()
         .then(if (mainOverlayHost.active) Modifier.clearAndSetSemantics { } else Modifier)
