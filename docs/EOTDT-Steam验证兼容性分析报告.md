@@ -913,7 +913,7 @@ Select-String -Path 'D:\code\joiplay\joi-dex-逆向成果\assets_html\nwjsapi.js
 
 这就是 JoiPlay 的做法，本质是**在引擎层绕过游戏的正版校验**。它会让任何
 Steam 游戏都以为当前用户拥有该游戏，而不只是这一款。这个项目不应该把
-“伪造 Steam 所有权”作为通用兼容层提交；我也不会实现它。
+“伪造 Steam 所有权”作为通用兼容层提交；我也不会实现它（历史口径：后续以默认关闭的 `rpg_steam_compat` 提供了可选实现，见文首实施状态；下面担心的 `isLocalMode` 变 true 已由独立的存档模式门控消解）。
 
 另外，即使不考虑正版边界，第 1 步还会把 `StorageManager.isLocalMode()` 翻成
 true，改变 MV 的存档路径与 `DataManager.isThisGameFile` 语义（见 §5.6），
