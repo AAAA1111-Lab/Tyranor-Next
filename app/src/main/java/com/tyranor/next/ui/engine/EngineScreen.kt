@@ -1292,12 +1292,28 @@ private fun artemisDialogTitle(label: String): String =
 /** 列表和版本弹窗共用这一次刷新的安装结果，Ren'Py 列表行只看当前配置的版本。 */
 private data class ExternalModuleStatus(val renpyVersion: String, val installed: Map<String, Boolean>)
 
-private fun readExternalModuleStatus(context: Context) = ExternalModuleStatus(
-    EngineSettingsStore.getRenpyVersion(context),
-    ExternalEngineModuleRegistry.modules.associate { module ->
+private fun readExternalModuleStatus(context: Context): ExternalModuleStatus {
+    val configured = EngineSettingsStore.getRenpyVersion(context)
+    val installed = ExternalEngineModuleRegistry.modules.associate { module ->
         module.id to ExternalEngineLauncher.isPackageInstalled(context, module)
-    },
-)
+    }
+    // auto 在引擎页没有游戏上下文：行指向已安装的 Ren'Py 运行时（新代际优先），
+    // 避免默认落到 8.5.0 后把已安装的 8.5.3 判成未安装。显式版本仍按该版本严格判定。
+    val effective = if (configured == EngineSettingsStore.RENPY_AUTO) {
+        listOf(
+            EngineSettingsStore.RENPY_86,
+            EngineSettingsStore.RENPY_853,
+            EngineSettingsStore.RENPY_850,
+            EngineSettingsStore.RENPY_77,
+        ).firstOrNull { version ->
+            ExternalEngineModuleRegistry.moduleForRenpyVersion(version)
+                ?.let { installed[it.id] == true } == true
+        } ?: configured
+    } else {
+        configured
+    }
+    return ExternalModuleStatus(effective, installed)
+}
 
 /** 外置主机模拟器安装状态（按包名）。 */
 private fun refreshEmulatorInstallStates(context: android.content.Context): Map<String, Boolean> =
