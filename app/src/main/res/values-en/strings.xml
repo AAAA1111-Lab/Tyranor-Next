@@ -566,6 +566,8 @@
     <string name="engine_settings_rpg_effekseer_mode_on">Force on</string>
     <string name="engine_settings_rpg_effekseer_mode_off">Force off</string>
     <string name="engine_settings_rpg_audio_streaming">Audio streaming decode (TynMZ only)</string>
+    <string name="engine_settings_rpg_steam_compat">Steam client compatibility (TynMV-0.2 / TynMZ-0.2 sessions only)</string>
+    <string name="engine_settings_rpg_steam_compat_summary">Simulates a Steam runtime for games that rely on Steamworks (greenworks) so the startup ownership check passes. It applies only while game scripts load; saves still use this app\'s own storage.</string>
 
     <string name="cover_source_local">Local cover</string>
     <string name="cover_source_custom">Custom cover</string>

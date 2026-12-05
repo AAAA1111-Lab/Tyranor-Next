@@ -116,6 +116,10 @@ _Avoid_: Chrome、NW.js 环境
 RPG Maker MV / MZ 在 TyranorNext 中重新实现的引擎版本代号（TynMV-0.1/0.2、TynMZ-0.1/0.2），区别于原逆向内置的网页壳版本；同一引擎的小版本是**取代关系而非并列可选项**，`TynMZ-0.2` 即当前的 MZ 实现。展示与存储规则的细节见 `SPEC.md`。
 _Avoid_: v0/v1/v2（旧编号）
 
+**Steam 客户端兼容**:
+TynMV-0.2 / TynMZ-0.2 会话的可选开关（默认关闭），在游戏脚本求值阶段模拟 Steam 桌面环境，使依赖 Steamworks（greenworks）的所有权检查放行；会话存档仍按本应用的方式保存、不改为本地文件存档。
+_Avoid_: Steam 破解、正版绕过、greenworks 插件
+
 **引擎内核（Kernel）**:
 同一引擎家族下的可替换底层运行时（KiriKiri 家族：Kirikiroid2 与 krkrsdl3），可在引擎设置中选择。
 _Avoid_: 渲染器、后端

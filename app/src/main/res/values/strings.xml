@@ -566,6 +566,8 @@
     <string name="engine_settings_rpg_effekseer_mode_on">强制开启</string>
     <string name="engine_settings_rpg_effekseer_mode_off">强制关闭</string>
     <string name="engine_settings_rpg_audio_streaming">音频流式解码（仅 TynMZ）</string>
+    <string name="engine_settings_rpg_steam_compat">Steam 客户端兼容（仅 TynMV-0.2 / TynMZ-0.2 会话生效）</string>
+    <string name="engine_settings_rpg_steam_compat_summary">为依赖 Steamworks（greenworks）的作品模拟 Steam 运行环境，使开场所有权检查放行；只在游戏脚本加载阶段生效，存档仍按本应用的方式保存。</string>
 
     <string name="cover_source_local">本地封面</string>
     <string name="cover_source_custom">自定义封面</string>

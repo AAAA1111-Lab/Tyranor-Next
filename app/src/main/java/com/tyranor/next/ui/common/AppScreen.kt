@@ -280,10 +280,11 @@ private fun ComponentActivity.applySystemBarStyle(dark: Boolean) {
 internal fun PageTransitionBackground(
     depth: PageDepth,
     modifier: Modifier = Modifier,
+    retroGlassBackgroundModifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     Box(modifier, propagateMinConstraints = true) {
-        GlassBackground(content = content)
+        GlassBackground(retroGlassBackgroundModifier = retroGlassBackgroundModifier, content = content)
         // Only the empty overlay observes the dim color. Keep the layer at identity: drawRect
         // still blends directly over the page, without fading or flattening its contents.
         Spacer(Modifier.matchParentSize().graphicsLayer { }.pageTransitionScrim(depth))
