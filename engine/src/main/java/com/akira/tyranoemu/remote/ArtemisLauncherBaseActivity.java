@@ -202,72 +202,38 @@ public abstract class ArtemisLauncherBaseActivity extends com.ies_net.artemis.Ar
      * Retry only that short startup failure, and never override a user-selected
      * revision or a normal, longer-running game exit.
      *
-     * @return true 表示已启动兼容回退 Activity（进程不得终结）；false 表示正常退出
+     * @return true 表示已启动兼容回退 Activity
      */
     private boolean maybeRetryWithCompatibleArtemis() {
         Intent source = getIntent();
         if (source == null || userRequestedFinish
                 || !source.getBooleanExtra(LaunchContract.ARTEMIS_AUTO_FALLBACK, false)
                 || SystemClock.elapsedRealtime() - createdAtElapsed > EARLY_EXIT_WINDOW_MS) return false;
-        boolean dynamicRetried = maybeRetryWithDynamicArtemisPlan(source);
-        if (dynamicRetried) return true;
-        int stage = source.getIntExtra(LaunchContract.ARTEMIS_FALLBACK_STAGE, 0);
-        ArtemisVersion next = ArtemisVersion.legacyNext(stage);
         String path = source.getStringExtra(LaunchContract.PATH);
-        if (next == null || path == null || path.trim().isEmpty()) return false;
-
-        Intent retry = new Intent(this, next.activityClass);
-        retry.putExtras(source);
-        EnginePlayerOrientation.forwardToIntent(this, retry);
-        retry.putExtra(LaunchContract.ARTEMIS_FALLBACK_STAGE, next.fallbackStage());
-        retry.putExtra(LaunchContract.ENGINE_LIB_NAME, next.engineLibraryName);
-        retry.putExtra(LaunchContract.ARTEMIS_CURRENT_VERSION, next.id);
-        updateGraphicsRequest(retry);
-        retry.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        Log.w("YukiArtemis", "Artemis exited during startup; retrying with " + next.legacyId + " path=" + path);
-        try {
-            startActivity(retry);
-        } catch (Throwable t) {
-            Log.e("YukiArtemis", "Artemis compatibility retry failed", t);
-            return false;
-        }
-        return true;
-    }
-
-    private boolean maybeRetryWithDynamicArtemisPlan(Intent source) {
+        if (path == null || path.trim().isEmpty()) return false;
         String chainText = source.getStringExtra(LaunchContract.ARTEMIS_FALLBACK_VERSIONS);
         int currentIndex = source.getIntExtra(LaunchContract.ARTEMIS_FALLBACK_INDEX, -1);
-        String path = source.getStringExtra(LaunchContract.PATH);
-        if (chainText == null || chainText.trim().isEmpty() || currentIndex < 0
-                || path == null || path.trim().isEmpty()) return false;
-        String[] rawVersions = chainText.split(",");
-        java.util.ArrayList<String> versions = new java.util.ArrayList<>();
-        for (String raw : rawVersions) {
-            String version = normalizeArtemisVersion(raw);
-            if (version != null && !versions.contains(version)) versions.add(version);
-        }
-        int nextIndex = currentIndex + 1;
-        if (nextIndex >= versions.size()) return false;
-        String nextVersion = versions.get(nextIndex);
-        ArtemisVersion next = ArtemisVersion.find(nextVersion);
+        int stage = source.getIntExtra(LaunchContract.ARTEMIS_FALLBACK_STAGE, 0);
+        ArtemisVersion next = ArtemisVersion.nextAfterEarlyExit(chainText, currentIndex, stage);
         if (next == null) return false;
 
         Intent retry = new Intent(this, next.activityClass);
         retry.putExtras(source);
         EnginePlayerOrientation.forwardToIntent(this, retry);
-        retry.putExtra(LaunchContract.ARTEMIS_FALLBACK_INDEX, nextIndex);
+        int nextIndex = currentIndex + 1;
+        if (chainText != null) retry.putExtra(LaunchContract.ARTEMIS_FALLBACK_INDEX, nextIndex);
         retry.putExtra(LaunchContract.ARTEMIS_CURRENT_VERSION, next.id);
         retry.putExtra(LaunchContract.ENGINE_LIB_NAME, next.engineLibraryName);
         retry.putExtra(LaunchContract.ARTEMIS_FALLBACK_STAGE, next.fallbackStage());
         updateGraphicsRequest(retry);
         retry.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        Log.w("YukiArtemis", "Artemis exited during startup; retrying dynamic version=" + nextVersion
-                + " lib=" + next.engineLibraryName + " index=" + nextIndex + "/" + versions.size()
-                + " path=" + path);
+        String position = chainText == null ? "stage=" + next.fallbackStage() : "index=" + nextIndex;
+        Log.w("YukiArtemis", "Artemis exited during startup; retrying with " + next.legacyId
+                + " " + position + " path=" + path);
         try {
             startActivity(retry);
         } catch (Throwable t) {
-            Log.e("YukiArtemis", "Artemis dynamic compatibility retry failed", t);
+            Log.e("YukiArtemis", "Artemis compatibility retry failed", t);
             return false;
         }
         return true;
