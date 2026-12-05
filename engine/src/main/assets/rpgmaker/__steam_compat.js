@@ -76,6 +76,9 @@
     var gatedUtils = null;
     // 兜底赋值路径（不可重定义）下「求值期确实门控过」的记录：区分诊断用，不参与取值。
     var assigned = { utils: false };
+    // 兜底赋值被吞（空 setter / 不可写）时只告警一次：此时本层无法收口，
+    // 60s 与 pagehide 仍会再试，但结果不会变。
+    var utilsUngovernable = false;
     // 定时器句柄要早于任何 pin 逻辑声明：fail-closed 可能在「就地尝试」阶段发生，
     // 那时若句柄还没声明，abortGating() 的 clearInterval 只能清掉一个不存在的定时器。
     var pinTimer = 0;
@@ -371,7 +374,8 @@
     // 广播「这是桌面环境」需要两个前提，缺一不可：
     // 1) require 拦截已装上——否则既拿不到 greenworks 替身，也过不了 Steam 门槛，
     //    isNwjs 回答 true 唯一的作用是把无关插件推进桌面分支；
-    // 2) `TyranorFs` 桥存在——否则 v2 垫片的 fs 只是空桩，插件以为写成功其实没落盘。
+    // 2) 真 fs 就绪：只认 v2 垫片写的 `__tyranorFsState.real === true`（桥存在性不作数，
+    //    宿主会无条件注册桥；见 `hasRealFs`）。
     var gatingEnabled = requireWrapped && hasRealFs();
     if (requireWrapped && !gatingEnabled) {
         warn("真 fs 未就绪（__tyranorFsState.real 缺失或非 true）；本次会话不启用桌面环境模拟");
@@ -426,14 +430,32 @@
                 set: function () {}
             });
             pinned.utils = true;
+            // 记下被钉的对象：abort 时只有它被整对象替换才需要写 false。
+            gatedUtils = utils;
             return;
         } catch (e) {
             // 属性被 game/插件显式定义成不可重定义：只能退回赋值。
             logOnce("Utils.isNwjs 不可重定义，退回「赋值 + 每 tick 重申」");
         }
+        var wantFalse = booted || !gatingEnabled;
         try {
-            utils.isNwjs = (booted || !gatingEnabled) ? falseFn : trueFn;
+            utils.isNwjs = wantFalse ? falseFn : trueFn;
         } catch (e2) {
+            return;
+        }
+        // 兜底路径必须回读：属性是带空 setter 的访问器时赋值不抛错却什么都没改，
+        // 此时若照样置 pinned，60s/pagehide 会全部早退，isNwjs 整个会话停在 true。
+        var applied = false;
+        try {
+            applied = wantFalse ? (utils.isNwjs() === false) : (utils.isNwjs() === true);
+        } catch (e3) {
+            applied = false;
+        }
+        if (!applied) {
+            if (!utilsUngovernable) {
+                utilsUngovernable = true;
+                warn("Utils.isNwjs 赋值被吞掉（空 setter 或不可写），本次会话无法收口");
+            }
             return;
         }
         // 关键区别：boot 期间**不置 pinned**，让 8ms 轮询持续把 true 重申回去

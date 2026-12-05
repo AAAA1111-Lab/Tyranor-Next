@@ -126,6 +126,12 @@ class RpgSteamCompatTest {
             "真 fs 判定必须以 v2 垫片标记的取值为准（锚取值而不是名字，注释里也有该名字）",
             asset.contains("state.real === true"),
         )
+        // 跨资产契约：v2 垫片必须真的写这个标记，否则本层永远看不到真 fs。
+        val v2Polyfill = asset("rpgmaker/__nwjs_polyfill_v2.js")
+        assertTrue(
+            "v2 垫片必须在 fs 接桥之后写 __tyranorFsState.real",
+            v2Polyfill.contains("window.__tyranorFsState = { baseDir: baseDir, dataDir: dataDir, real: true };"),
+        )
         assertTrue(
             "钉不住存档模式时必须走 fail-closed（停止维持）而不是只告警",
             asset.contains("abortGating(\"StorageManager.isLocalMode 无法固定为 false\")"),

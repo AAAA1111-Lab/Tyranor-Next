@@ -355,7 +355,7 @@ class RpgMakerActivity : Activity() {
                     buildList {
                         add(PolyfillScript(NWJS_POLYFILL_RESOURCE_KEY, "window.__tyranorNwPolyfill", base))
                         loadAssetOrNull(NWJS_POLYFILL_V1_EXTRA_ASSET)?.let {
-                            add(PolyfillScript(NWJS_POLYFILL_V1_RESOURCE, "window.__tyranorNwPolyfillV1", it))
+                            add(PolyfillScript(NWJS_POLYFILL_V1_RESOURCE_KEY, "window.__tyranorNwPolyfillV1", it))
                         }
                         if (isRpgMvV2 || isRpgMzV2) {
                             loadAssetOrNull(NWJS_POLYFILL_V2_EXTRA_ASSET)?.let {
@@ -384,7 +384,7 @@ class RpgMakerActivity : Activity() {
                     )
                 ) {
                     loadAssetOrNull(STEAM_COMPAT_ASSET)?.let {
-                        PolyfillScript(STEAM_COMPAT_RESOURCE, "window.__tyranorSteamCompatReady", it)
+                        PolyfillScript(STEAM_COMPAT_RESOURCE_KEY, "window.__tyranorSteamCompatReady", it)
                     } ?: run {
                         Log.e(TAG, "steam compat asset missing: $STEAM_COMPAT_ASSET")
                         null
@@ -1327,12 +1327,6 @@ class RpgMakerActivity : Activity() {
         // Steam 客户端兼容层：仅设置开关打开时注入，排在 polyfill 之后（见 __steam_compat.js）
         private const val STEAM_COMPAT_ASSET = "rpgmaker/__steam_compat.js"
 
-        /**
-         * v1 垫片与 Steam 兼容层的外链键（base/v2 在文件级常量里，见 `NWJS_POLYFILL_RESOURCE_KEY`）。
-         * 两者都在 companion 内使用，命名与大小写写法与文件级保持一致。
-         */
-        private const val NWJS_POLYFILL_V1_RESOURCE = "__tyranor__/nwjs_polyfill_v1.js"
-        private const val STEAM_COMPAT_RESOURCE = "__tyranor__/steam_compat.js"
 
         /** v2 会话的尽力物化入口（见 `__nwjs_polyfill_v2.js` 的 `__tyranorLocalStorageFlushAll`）。 */
         private const val FLUSH_LOCAL_STORAGE_JS =
@@ -1489,7 +1483,9 @@ class RpgMakerActivity : Activity() {
  * 但仍沿用同一写法，便于按字面量检索与断言。
  */
 internal const val NWJS_POLYFILL_RESOURCE_KEY = "__tyranor__/nwjs_polyfill.js"
+internal const val NWJS_POLYFILL_V1_RESOURCE_KEY = "__tyranor__/nwjs_polyfill_v1.js"
 internal const val NWJS_POLYFILL_V2_RESOURCE_KEY = "__tyranor__/nwjs_polyfill_v2.js"
+internal const val STEAM_COMPAT_RESOURCE_KEY = "__tyranor__/steam_compat.js"
 
 /**
  * 一份兼容层脚本：外链资源键 + 该脚本加载成功后应设置的全局标记。

@@ -11,12 +11,14 @@ import org.junit.Test
  * （v2 垫片资产缺失）里只装 base+v1 却广播「这是桌面环境」——插件走进桌面 fs 分支
  * 却拿到空桩，正是 v1 被排除的原因。所以要求 base 与 v2 垫片**都确实已加入注入列表**，
  * 而不只是「会话版本是 v2」。
+ *
+ * 四个资源键都在文件级 `internal`，测试直接引用常量：改名会编译失败，而不是继续用同串通过。
  */
 class RpgMakerSteamInjectionGateTest {
 
     // 用宿主导出的 internal 常量锚定，改名时测试会编译失败而不是继续用同串通过。
     private val basePolyfill = NWJS_POLYFILL_RESOURCE_KEY
-    private val v1Polyfill = "__tyranor__/nwjs_polyfill_v1.js"
+    private val v1Polyfill = NWJS_POLYFILL_V1_RESOURCE_KEY
     private val v2Polyfill = NWJS_POLYFILL_V2_RESOURCE_KEY
 
     @Test
@@ -26,6 +28,14 @@ class RpgMakerSteamInjectionGateTest {
                 steamEnabled = true,
                 v2Session = true,
                 polyfillResourceKeys = listOf(basePolyfill, v1Polyfill, v2Polyfill),
+            ),
+        )
+        // v1 不是隐含前提：v2 会话在 v1 资产缺失时同样要注入。
+        assertTrue(
+            shouldInjectSteamCompat(
+                steamEnabled = true,
+                v2Session = true,
+                polyfillResourceKeys = listOf(basePolyfill, v2Polyfill),
             ),
         )
     }

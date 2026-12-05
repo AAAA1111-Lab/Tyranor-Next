@@ -52,12 +52,14 @@ class RpgMakerEarlyHtmlTest {
         assertTrue("必须至少写出一个外链", lastTagAt >= 0)
         val lastTag = html.substring(lastTagAt)
         assertTrue("最后一个外链必须是 Steam 兼容层", lastTag.contains("/__tyranor__/steam_compat.js'"))
-        // 同一外链被写两次也能让上面的顺序断言通过；按出现次数钉住。
-        assertEquals(
-            "每个脚本只能出现一次外链",
-            scripts.size,
-            Regex("/__tyranor__/[a-z0-9_]+\\.js").findAll(html).count(),
-        )
+        // 同一外链被写两次也能让上面的顺序断言通过；逐 key 计数（总数会漏掉「漏一个 + 重复一个」）。
+        scripts.forEach { (key, _) ->
+            assertEquals(
+                "每个脚本只能出现一次外链：$key",
+                1,
+                Regex("/" + Regex.escape(key)).findAll(html).count(),
+            )
+        }
     }
 
     /** 哨兵由实际注入的脚本标记拼成：漏一个标记，缺脚本就变成静默降级。 */
@@ -100,6 +102,18 @@ class RpgMakerEarlyHtmlTest {
         assertTrue("Effekseer 闸门必须存在", stubAt >= 0)
         assertTrue("外链脚本必须存在", firstSrc >= 0)
         assertTrue("Effekseer 闸门必须先于所有外链", stubAt < firstSrc)
+    }
+
+    /**
+     * 纯函数的契约：`steamSessionConfig` 非空但脚本里没有 steam 时，仍会原样拼进去。
+     * 调用方必须成对传入（`RpgMakerActivity` 的做法）；这条用例把契约钉住，
+     * 避免后续有人把它当「函数会自己清理孤儿配置」。
+     */
+    @Test
+    fun orphanSteamConfigIsTheCallersResponsibility() {
+        val html = buildRpgEarlyHtml(sessionConfig, "", steamConfig, scripts.dropLast(1))
+        assertTrue("纯函数不清理孤儿配置", html.contains("__tyranorSteam={appId"))
+        assertTrue("没有 steam 脚本时不生成对应外链", !html.contains("/__tyranor__/steam_compat.js"))
     }
 
     /** 开关关闭时不会出现 Steam 段（脚本列表里没有它，配置也不该被拼进去）。 */

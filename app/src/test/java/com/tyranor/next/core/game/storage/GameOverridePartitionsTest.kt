@@ -333,6 +333,7 @@ class GameOverridePartitionsTest {
         // 未来收紧分区时会静默丢失。
         assertEquals(PerGameSettingsStore.F_RPG_EFFEKSEER_MODE, GameOverridePartitions.KEY_RPG_EFFEKSEER_MODE)
         assertEquals(PerGameSettingsStore.F_RPG_AUDIO_STREAMING, GameOverridePartitions.KEY_RPG_AUDIO_STREAMING)
+        // Steam 客户端兼容是 MV v2 / MZ v2 通用（不像上面两项是 MZ 专有），单独一组断言。
         assertEquals(EngineSettingsStore.KEY_RPG_STEAM_COMPAT, PerGameSettingsStore.F_RPG_STEAM_COMPAT)
         assertEquals(PerGameSettingsStore.F_RPG_STEAM_COMPAT, GameOverridePartitions.KEY_RPG_STEAM_COMPAT)
         assertTrue(

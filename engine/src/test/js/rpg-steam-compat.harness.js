@@ -24,10 +24,14 @@
 //  12 isNwjs 不可重定义：退回「赋值 + 每 tick 重申」，不停在半启用
 //  13 核心先于本层：同步生效，不等轮询
 //  14 就绪标记与告警：require 不可用不置标记；求值期未门控时 load 留 warn
-//  15 没有真 fs：不广播桌面环境（fs 只是空桩）；`__tyranorFsState.real` 优先、伪造的
-//     函数形态桥不算数
-//  16 isLocalMode 不可固定（不可写 / 不可重定义 / 空 setter 访问器）：fail-closed 取消
-//     模拟，且不留 8ms 轮询（16b 覆盖「后续 tick 才失败」，16c 覆盖空 setter）
+//  4b `require.resolve` 的委托：greenworks 返回请求名，其余落到原实现（含 MODULE_NOT_FOUND）
+//  15 没有真 fs：不广播桌面环境（fs 只是空桩）；只认 `__tyranorFsState.real`、伪造的
+//     函数形态桥与「桥在但无标记」都不算数
+//  15b 标记写了非 true：即便桥对象还在也不广播
+//  16 isLocalMode 不可固定（不可写 / 不可重定义 / 空 setter 访问器）：fail-closed 停止维持，
+//     且不留 8ms 轮询（16b 后续 tick 才失败、16c 空 setter、16d 整对象替换、
+//     16e 赋值不可改写、16f getter 抛错、16g 同对象重定义不得调用游戏 setter、
+//     16h 兜底赋值被吞时留「无法收口」warn 且不静默早退）
 //  17 已知边界：求值期被捕获的 isNwjs 函数/返回值不可回收（钉住当前行为）
 //  18 语言映射（zh 简繁 / ja / ko / 空 language 回退 / 无 navigator.language）
 //  19 MZ 会话：插件成功路径、恢复点、无真 fs（MZ corescript 未入库，桩与 MV 同形，
@@ -195,8 +199,8 @@ function makeEnv(options) {
     };
     if (options && options.navigatorLanguages) sandbox.navigator.languages = options.navigatorLanguages;
     // v2 会话的宿主角：`__nwjs_polyfill_v2.js` 只有看到它才把 fs 接到真实现。
-    // 本 harness 不加载 v2 垫片，但门控前提会检查这个能力标记（优先 `__tyranorFsState.real`，
-    // 没有标记时退回桥对象存在性），两种形态都要覆盖。
+    // 本 harness 不加载 v2 垫片，但门控前提只认这个能力标记（`__tyranorFsState.real`），
+    // 桥对象存在性不参与判断；标记缺失/非 true/伪造桥三种形态都要覆盖。
     if (options && options.realFs === false) {
         delete sandbox.TyranorFs;
         delete sandbox.__tyranorFsState;
@@ -209,6 +213,7 @@ function makeEnv(options) {
         sandbox.__tyranorFsState = { baseDir: '/sdcard/game', dataDir: '/sdcard/game/AppData', real: true };
     } else if (options && options.fsMarkerFalse) {
         // v2 标记写了非 true：说明 fs 没接上，即便桥对象还在也不能广播桌面环境。
+        sandbox.TyranorFs = { readFile: () => null, writeFile: () => true };
         sandbox.__tyranorFsState = { baseDir: '', dataDir: '', real: false };
     } else if (options && options.forgedBridge) {
         sandbox.TyranorFs = function forgedBridge() {};
@@ -254,6 +259,7 @@ function makeEnv(options) {
         },
         liveIntervals: () => intervals.size,
         liveDelays: () => [...intervals.values()].map((rec) => rec.ms),
+        timeoutDelays: () => [...timeouts.values()].map((rec) => rec.ms),
         registeredDelays: () => registered.slice(),
         warnings: () => warnings.slice(),
         fire(type) {
@@ -613,7 +619,10 @@ console.log('\n==== 10 兜底与清理 ====');
     const stuck = makeEnv();
     stuck.run(POLYFILL_CODE, '__nwjs_polyfill.js');
     stuck.run(STEAM_COMPAT_CODE, '__steam_compat.js');
-    check('10 核心缺失时轮询仍在等（兜底之前）', stuck.liveIntervals() > 0);
+    check('10 核心缺失时本层的 8ms 轮询在等（兜底之前）',
+        stuck.registeredDelays().includes(8), () => stuck.registeredDelays());
+    check('10 兜底定时器确实是 60s 周期', stuck.timeoutDelays().includes(60000),
+        () => stuck.timeoutDelays());
     check('10 兜底定时器不抛错', noThrow(() => stuck.flushTimeouts()) === true);
     check('10 兜底之后本层不再轮询（垫片自己的 100ms pin 不归本层管）',
         !stuck.liveDelays().some((ms) => ms <= 20), () => stuck.liveDelays());
@@ -628,6 +637,19 @@ console.log('\n==== 10 兜底与清理 ====');
         noLoad.sandbox.Utils.isNwjs() === false, () => noLoad.sandbox.Utils.isNwjs());
     check('10 60s 兜底后 isLocalMode 仍为 false',
         noLoad.sandbox.StorageManager.isLocalMode() === false);
+
+    // 只有 Utils、始终没有 StorageManager：60s 兜底要关闭窗口并留出「存档模式未门控」。
+    const utilsOnly = makeEnv();
+    utilsOnly.run(POLYFILL_CODE, '__nwjs_polyfill.js');
+    utilsOnly.run("function Utils() {}", 'rpg_core.js');
+    utilsOnly.run("Utils.isNwjs = function () { return false; };", 'core-isnwjs');
+    utilsOnly.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    utilsOnly.flushTimeouts();
+    check('10 只有 Utils 时兜底后 isNwjs 回到 false',
+        utilsOnly.sandbox.Utils.isNwjs() === false, () => utilsOnly.sandbox.Utils.isNwjs());
+    check('10 只有 Utils 时留下「StorageManager 未就绪」的 warn',
+        utilsOnly.warnings().some((m) => m.indexOf('StorageManager 未就绪') >= 0),
+        () => utilsOnly.warnings());
 
     // 正常会话：页面卸载（换页/重载）时必须清掉**本层**的短周期定时器
     // （垫片自己的 100ms pin 由它自己管，不在本层职责内），并关闭求值期窗口。
@@ -769,6 +791,8 @@ console.log('\n==== 15 没有真 fs ====');
 console.log('\n==== 15b 标记否决 ====');
 {
     const env = bootSession({ withPlugin: false, fsMarkerFalse: true });
+    check('15b 前提：桥对象确实还在（否则本用例退化成「没有桥」）',
+        !!env.sandbox.TyranorFs && typeof env.sandbox.TyranorFs === 'object');
     check('15b real:false 时不广播桌面环境（桥对象还在也不行）',
         env.sandbox.Utils.isNwjs() === false, () => env.sandbox.Utils.isNwjs());
     check('15b 留下真 fs 相关的 warn',
@@ -897,7 +921,7 @@ console.log('\n==== 16d 替换 Utils 后 fail-closed ====');
         !!firstDesc && typeof firstDesc.get === 'function', () => firstDesc);
     // 游戏随后整对象替换
     env.run("window.Utils = { isNwjs: function () { return true; } };", 'plugin-replaces-utils');
-    check('16d 前提：Utils 确实被整对象替换，旧对象已被钉成 false',
+    check('16d 前提：Utils 确实被整对象替换，旧对象因 booted 读回 false',
         env.sandbox.Utils !== firstUtils && firstUtils.isNwjs() === false);
     // 之后存档模式才出现且钉不住 → abortGating 必须处理**当前**对象
     env.run(`
@@ -946,6 +970,10 @@ console.log('\n==== 16e abort 时 isNwjs 不可改写 ====');
             configurable: false, writable: false, value: function () { return Utils.isNwjs(); }
         });
     `);
+    check('16e 前提：空 setter 访问器下 isNwjs 读回 true、赋值不可能被吞成 false',
+        swallowed.sandbox.Utils.isNwjs() === true &&
+        Object.getOwnPropertyDescriptor(swallowed.sandbox.Utils, 'isNwjs').configurable === false,
+        () => swallowed.sandbox.Utils.isNwjs());
     check('16e 赋值被空 setter 吞掉时回读 warn 必须出现',
         swallowed.warnings().some((m) => m.indexOf('未能置回 false') >= 0), () => swallowed.warnings());
     // 16e-2 不可写数据属性：赋值先抛错，回读与 warn 仍必须执行到
@@ -991,13 +1019,91 @@ console.log('\n==== 16f isNwjs getter 抛错 ====');
         () => (threw ? String(threw.message || threw) : null));
     env.flushIntervals();
     env.fire('load');
-    check('16f 门控不了 Utils 时 8ms 轮询在 load 后仍活着（未自清）',
+    check('16f 门控不了 Utils 时短周期轮询在 load 后仍活着（未自清）',
         env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
     check('16f load 时留下「未能门控」warn',
         env.warnings().some((m) => m.indexOf('load 前未能门控') >= 0), () => env.warnings());
+    check('16f 兜底定时器是 60s 周期', env.timeoutDelays().includes(60000), () => env.timeoutDelays());
     env.flushTimeouts();
     check('16f 60s 兜底后清掉轮询（不常驻整个会话）',
         !env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
+}
+
+// ---------------------------------------------------------------------------
+// 16g 同一对象上游戏重定义 isNwjs：abort 不得调用游戏自己的 setter
+// ---------------------------------------------------------------------------
+console.log('\n==== 16g 同对象重定义 ====');
+{
+    const env = makeEnv();
+    env.run("window.require = function () { return {}; };", 'stub-require');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    env.run(`
+        function Utils() {}
+        Utils.isNwjs = function () { return true; };
+    `, 'rpg_core.js');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    // StorageManager 未就绪时先不钉；load 到了之后本层会在当前 Utils 上装访问器
+    env.fire('load');
+    // 游戏在同一对象上把 isNwjs 换成自己的访问器（记录 setter 调用）
+    env.run(`
+        window.__gameSetterHits = 0;
+        Object.defineProperty(Utils, 'isNwjs', {
+            configurable: false,
+            get: function () { return function () { return true; }; },
+            set: function () { window.__gameSetterHits++; }
+        });
+    `, 'plugin-redefines-isnwjs');
+    // 之后存档模式出现且钉不住 → abortGating；当前对象就是被钉的那个，应跳过写入
+    env.run(`
+        window.StorageManager = function StorageManager() {};
+        Object.defineProperty(window.StorageManager, 'isLocalMode', {
+            configurable: false, writable: false, value: function () { return true; }
+        });
+    `, 'rpg_managers.js');
+    env.flushIntervals();
+    check('16g abort 不调用游戏自己重定义的 setter',
+        env.sandbox.__gameSetterHits === 0, () => env.sandbox.__gameSetterHits);
+    check('16g 仍留下 fail-closed 的 warn',
+        env.warnings().some((m) => m.indexOf('isLocalMode 无法固定为 false') >= 0), () => env.warnings());
+    check('16g 该对象上的取值交给游戏（已知边界：本层不抢回）',
+        env.sandbox.Utils.isNwjs() === true, () => env.sandbox.Utils.isNwjs());
+}
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 16h 兜底赋值被空 setter 吞掉：必须留 warn，且 60s/pagehide 不静默早退
+// ---------------------------------------------------------------------------
+console.log('\n==== 16h 兜底赋值被吞 ====');
+{
+    const env = makeEnv();
+    env.run("window.require = function () { return {}; };", 'stub-require');
+    env.run("window.__tyranorSteam={appId:'480'};", 'session-config');
+    env.run(`
+        function Utils() {}
+        Object.defineProperty(Utils, 'isNwjs', {
+            configurable: false,
+            get: function () { return function alwaysTrue() { return true; }; },
+            set: function () {}
+        });
+        function StorageManager() {}
+        StorageManager.isLocalMode = function () { return false; };
+    `, 'rpg_core.js');
+    env.run(STEAM_COMPAT_CODE, '__steam_compat.js');
+    env.flushIntervals();
+    check('16h 求值不抛错', true);
+    env.fire('load');
+    check('16h load 时留下「无法收口」的 warn',
+        env.warnings().some((m) => m.indexOf('无法收口') >= 0), () => env.warnings());
+    check('16h 空 setter 下 isNwjs 只能停在 true（与关闭开关时相同）',
+        env.sandbox.Utils.isNwjs() === true, () => env.sandbox.Utils.isNwjs());
+    check('16h 未置 pinned，短周期轮询仍活着（等 60s 兜底）',
+        env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
+    env.flushTimeouts();
+    check('16h 60s 兜底后清掉轮询',
+        !env.liveDelays().some((ms) => ms <= 20), () => env.liveDelays());
+    check('16h 「无法收口」warn 只报一次（不刷屏）',
+        env.warnings().filter((m) => m.indexOf('无法收口') >= 0).length === 1,
+        () => env.warnings());
 }
 
 // 17. 已知边界：求值期被插件捕获的 isNwjs 不可回收（当前行为，钉住以免误以为能收口）
