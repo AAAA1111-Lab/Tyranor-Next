@@ -57,9 +57,12 @@ MAIN = "ui/main/MainScreen.kt"
 INFINITE_OWNER = "ui/common/motion/FeedbackMotion.kt"
 INFINITE_ENTRIES = ("breathing", "shimmerSweep")
 CYCLE_CLOCK = "rememberPausableCycle"
-INFINITE = re.compile(r"\b(rememberInfiniteTransition|infiniteRepeatable)\b")
+INFINITE_APIS = {"androidx.compose.animation.core." + name for name in
+                 ("rememberInfiniteTransition", "infiniteRepeatable")}
 HIDDEN_DRAW = "skipDrawWhenHidden"
 SCENE_VISIBILITY = "ProvideSceneVisibility"
+HIDDEN_DRAW_API = MOTION + HIDDEN_DRAW
+SCENE_VISIBILITY_API = MOTION + SCENE_VISIBILITY
 
 # path + block-bodied function + resolved callee + maximum existing calls.
 # Never let a new function, or a second call in the old one, inherit the slot.
@@ -88,6 +91,7 @@ IMPORT = re.compile(r"(?m)^[ \t]*import[ \t]+(\w+(?:\.\w+)*(?:\.\*)?)(?:[ \t]+as
 CALL = re.compile(
     rf"\b({ID}(?:{DOT}{ID})*)(?:\s*<[\w\s.,?*<>]+>)?\s*(?=[({{])"
 )
+DECLARATION_PREFIX = re.compile(r"\bfun\s*(?:<[^=;{}]*>)?\s*$")
 LIST_SPEC = re.compile(rf"\b(?:{ID}{DOT})+spec\b")
 PLACEMENT_SPECS = {MOTION + "ListItemPlacement." + variant + ".spec" for variant in ("Layout", "Reflow")}
 MASK = re.compile(r'''//[^\n]*|/\*|"""[\s\S]*?(?:"""|\Z)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*' ''', re.X)
@@ -158,7 +162,8 @@ def resolve(name, imports, stars):
 
 EXTENSIONS = {"animateContentSize", "animateFloat", "animateDp", "animateColor", "animateInt",
               "animateOffset", "animateSize", "animateRect", "animateIntSize", "animateIntOffset",
-              "animateValue", "animateItem", "animateItemPlacement", "AnimatedContent", "AnimatedVisibility"}
+              "animateValue", "animateItem", "animateItemPlacement", "AnimatedContent", "AnimatedVisibility",
+              HIDDEN_DRAW}
 
 
 # All three names on the SAME argument list are the lazy-item spec protocol.
@@ -205,13 +210,31 @@ def check_source(path, source):
     def report(pos, message):
         errors.append((bisect_right(line_ends, pos) + 1, message))
 
-    # A never-ending cycle keeps the frame clock awake even while its page is hidden, so the frame is
-    # only requested by the two named entries that suspend themselves. Page files are already rejected
-    # through PRIMITIVES; this closes the gap for registered effect owners and non-UI sources.
-    if path != INFINITE_OWNER and not page:
-        for match in INFINITE.finditer(code):
-            if any(t.startswith("androidx.compose.animation") for t in resolve(match[1], imports, stars)):
-                report(match.start(1), f"{match[1]}: endless animations belong to FeedbackMotion.breathing() / shimmerSweep()")
+    # Ordinary page files already reject these Compose calls through PRIMITIVES.
+    nav_start, nav_end = block_span(code, "DefaultBottomNavigationBar") if path == MAIN else (0, 0)
+    checks_page_primitives = page and path not in PROTECTED
+    check_infinite = path != INFINITE_OWNER and (not checks_page_primitives or nav_start < nav_end)
+    clock_apis = (INFINITE_APIS if check_infinite else set()) | {HIDDEN_DRAW_API, SCENE_VISIBILITY_API}
+    clock_names = {target.rsplit(".", 1)[-1] for target in clock_apis}
+    clock_names.update(alias for alias, target in imports.items() if target in clock_apis)
+    hidden_draw_pos = None
+    has_visibility_provider = False
+    for call in CALL.finditer(code):
+        leaf = call[1].rsplit(".", 1)[-1].strip()
+        if leaf not in clock_names:
+            continue
+        name = re.sub(r"\s+", "", call[1])
+        targets = clock_apis.intersection(resolve(name, imports, stars))
+        if not targets or DECLARATION_PREFIX.search(code, 0, call.start(1)):
+            continue
+        pos = call.end(1) - len(leaf)
+        if (INFINITE_APIS.intersection(targets)
+                and (not checks_page_primitives or nav_start <= pos < nav_end)):
+            report(pos, f"{leaf}: endless animations belong to FeedbackMotion.breathing() / shimmerSweep()")
+        if HIDDEN_DRAW_API in targets and hidden_draw_pos is None:
+            hidden_draw_pos = pos
+        if SCENE_VISIBILITY_API in targets:
+            has_visibility_provider = True
 
     # The two endless entries must run on the clock that stops requesting frames while the page is
     # hidden; their names are checked so a rewrite cannot quietly drop back to a raw indefinite loop.
@@ -227,9 +250,9 @@ def check_source(path, source):
 
     # A host that stops drawing itself while hidden must hand the same predicate down to its subtree,
     # otherwise the endless entries inside it keep requesting a frame for pixels that are not drawn.
-    # Symbol presence in one file only; the shared instance and its identity keys still need review.
-    if HIDDEN_DRAW in code and SCENE_VISIBILITY not in code:
-        report(code.index(HIDDEN_DRAW), f"{HIDDEN_DRAW} must come with {SCENE_VISIBILITY} on the same subtree")
+    # Call presence in one file only; the shared instance and its identity keys still need review.
+    if hidden_draw_pos is not None and not has_visibility_provider:
+        report(hidden_draw_pos, f"{HIDDEN_DRAW} must come with {SCENE_VISIBILITY} on the same subtree")
 
     gated = path in PROTECTED or (not page and not any(
         needle in source for needle in ("animateItem", "placementSpec", "ListItemPlacement")
@@ -237,9 +260,8 @@ def check_source(path, source):
     if gated:
         return sorted(errors)
 
-    if path == MAIN:
-        start, end = block_span(code, "DefaultBottomNavigationBar")
-        code = code[:start] + blank(code[start:end]) + code[end:]
+    if nav_start < nav_end:
+        code = code[:nav_start] + blank(code[nav_start:nav_end]) + code[nav_end:]
 
     if path != LIST_OWNER:
         for pos in spec_triples(code):
