@@ -34,6 +34,7 @@ import com.tyranor.next.ui.common.CoachAnchor
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.geometry.Rect
 import kotlinx.coroutines.Dispatchers
@@ -142,6 +143,7 @@ class MainActivity : FragmentActivity() {
     // 状态栏/导航栏透明沉浸由 enableEdgeToEdge(transparent) 处理，无需再设置已弃用的 window.statusBarColor
 
     setContent {
+      val windowConfiguration = LocalConfiguration.current
       // 防止截图 / 应用锁生效期间强制 FLAG_SECURE（窗口级，挂在主题包裹之外）
       FlagSecureEffect(this)
       ProvideAppLocale {
@@ -149,7 +151,8 @@ class MainActivity : FragmentActivity() {
           // 系统栏图标跟随实际背景：深色模式/深色底图用浅色图标（SystemBarStyle.dark）
           val activity = this@MainActivity
           val dark = AppThemeColors.isDark || AppThemeColors.hasDarkBackdrop
-          DisposableEffect(dark) {
+          // AndroidX 会在窗口配置变化时重新应用首次设置的样式，再按当前主题更新系统栏。
+          DisposableEffect(dark, windowConfiguration) {
             if (dark) {
               activity.enableEdgeToEdge(
                 statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
