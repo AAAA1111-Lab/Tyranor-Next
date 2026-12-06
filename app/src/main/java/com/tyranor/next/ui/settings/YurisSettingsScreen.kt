@@ -55,6 +55,7 @@ import com.tyranor.next.ui.common.motion.pressSquish
 import com.tyranor.next.ui.common.motion.skipEntranceOnDrag
 import com.tyranor.next.ui.common.motion.staggeredEntrance
 import com.tyranor.next.ui.common.notice.AppNotice
+import com.tyranor.next.ui.common.rememberSharedVectorPainter
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -323,7 +324,7 @@ private fun YurisHostStatusRow(installed: Boolean) {
         }
         BlurCrossfade(installed) { isInstalled ->
             Icon(
-                imageVector = if (isInstalled) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
+                painter = rememberSharedVectorPainter(if (isInstalled) Icons.Filled.CheckCircle else Icons.Filled.Cancel),
                 contentDescription = null,
                 modifier = Modifier.size(22.dp),
                 tint = if (isInstalled) MiuixTheme.colorScheme.primary else MaterialTheme.colorScheme.error,

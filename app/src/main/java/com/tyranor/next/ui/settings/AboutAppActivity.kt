@@ -49,13 +49,16 @@ import com.tyranor.next.ui.common.AppSecondaryTopBar
 import com.tyranor.next.ui.common.DialogTextButton
 import com.tyranor.next.ui.common.motion.ProvideEntrance
 import com.tyranor.next.ui.common.motion.staggeredEntrance
+import com.tyranor.next.ui.common.page.AppPage
+import com.tyranor.next.ui.common.page.AppPageContent
 
 /** 关于应用二级页：应用图标 + 版本号 + 项目地址 / 致谢说明 / 免责声明。 */
 class AboutAppActivity : AppScreenActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 正文只有一处实现（AppPageContent）：同窗口路径与这个 Activity 外壳组合的是同一个页面
         setAppScreenContent {
-            AboutAppScreen()
+            AppPageContent(AppPage.About)
         }
     }
 

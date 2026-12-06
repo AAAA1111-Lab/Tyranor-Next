@@ -65,6 +65,8 @@ PowerShell 构建时先设 `$env:TYRANOR_APPLICATION_ID = 'com.tyranor.next.etho
 
 新增遮罩回归包括 `com.tyranor.next.ui.common.motion.NestedWindowScrimDeviceTest`（实际屏幕像素）与 `DialogWindowDimDeviceTest`（真实窗口属性/释放）。测试通过只说明所执行场景，不证明商业游戏兼容性或完整性能矩阵。
 
+`com.tyranor.next.ui.common.MainSystemBarsDeviceTest` 在主窗口由浅色切为深色后旋转测试设备的显示屏，确认同一个 Activity 完成方向变更与布局，再检查状态栏仍使用浅色图标。测试结束时恢复原旋转设置。运行时应先暂停同设备的截图助手等 `UiAutomation` 会话。平板截图对比另外验收。
+
 `com.tyranor.next.ui.common.motion.ClosingWindowScrimDeviceTest` 同时覆盖原生父弹窗和真实 `AppBottomSheet` 父抽屉。它分别采样底层页面与父面板，要求上层打开时父面板变暗、底层不叠深；冻结上层进度为 1、保留窗口时接受关闭，父面板须立即恢复而底层遮罩保留，并覆盖进度更新和显式重开。
 
 `com.tyranor.next.ui.common.AppSearchFieldHandleDeviceTest` 检查默认搜索与显式 Done 兼容输入：触摸后必须真实出现水滴柄，再逐帧检查它持续存在，同时确认焦点、文本、语义节点和窗口身份稳定；另验证点击移动、长按选择与拖动选择柄。它区分水滴柄和正常闪烁的细竖线光标。测试限于 androidTest 读取 Compose Foundation 1.11.2 的内部选择柄语义；升级 Compose 时须重新核对该探针。虚拟时钟步进后的采样不能代替连续物理帧录像，API 26/27 上两种参数都进入兼容实现，须另记实际平台覆盖。

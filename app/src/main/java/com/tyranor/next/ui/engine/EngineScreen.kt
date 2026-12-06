@@ -137,6 +137,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import com.tyranor.next.ui.common.motion.MotionMode
 import com.tyranor.next.ui.common.motion.HiddenPageAlpha
+import com.tyranor.next.ui.common.motion.ProvideSceneVisibility
 import com.tyranor.next.ui.common.motion.skipDrawWhenHidden
 import com.tyranor.next.ui.common.motion.tabPageTransform
 import com.tyranor.next.ui.common.motion.listItemMotion
@@ -1107,6 +1108,9 @@ internal fun EnginePageHost(
         }
     }
     val interactive = pageTab == activePage.value && (!MotionMode.enhanced || settled)
+    // 「这一分类页真的画在屏幕上」的唯一判据：skipDrawWhenHidden 与页内无限动效（breathing / shimmerSweep）的挂起共用同一个实例；
+    // ProvideSceneVisibility 再与主界面层的可见性相乘（主界面隐藏时本页也不可见）。
+    val sceneVisible = remember(pager, pageTab, activePage) { { shown || pageTab == activePage.value } }
     Box(
         Modifier
             .fillMaxSize()
@@ -1123,7 +1127,7 @@ internal fun EnginePageHost(
                 modulateAlpha = true,
             )
             .then(
-                if (MotionMode.enhanced) Modifier.skipDrawWhenHidden { shown || pageTab == activePage.value } else Modifier,
+                Modifier.skipDrawWhenHidden(sceneVisible),
             )
             .then(
                 if (!interactive) {
@@ -1139,7 +1143,9 @@ internal fun EnginePageHost(
                     Modifier
                 },
             ),
-        content = content,
+        content = {
+            ProvideSceneVisibility(sceneVisible) { content() }
+        },
     )
 }
 

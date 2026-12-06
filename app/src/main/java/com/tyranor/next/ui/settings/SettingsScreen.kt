@@ -134,6 +134,9 @@ import com.tyranor.next.core.updater.UpdateCheckResult
 import com.tyranor.next.core.updater.UpdateDownloadResult
 import com.tyranor.next.ui.cover.CoverScraperSettingsActivity
 import com.tyranor.next.ui.common.motion.startActivityWithPageTransition
+import com.tyranor.next.ui.common.page.AppPage
+import com.tyranor.next.ui.common.page.LocalBaseInteractive
+import com.tyranor.next.ui.common.page.rememberPagePush
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -176,6 +179,8 @@ fun SettingsScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 二级页入口：当前窗口有同窗口宿主时推入，否则（Activity 外壳 / 预览）回退到 Activity 路径
+    val openPage = rememberPagePush()
     // 已知行为：以下更新弹窗状态均为 remember 持有，Activity 重建（旋转/语言切换）会丢失并静默取消下载；
     // 更新检查是低频操作，接受该取舍，未上 ViewModel 持久化。
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -405,7 +410,7 @@ fun SettingsScreen(
                         modifier = Modifier.staggeredEntrance(1),
                         title = stringResource(R.string.settings_app_title),
                         iconRes = R.drawable.ic_settings_app,
-                        onClick = { startActivityWithPageTransition(ctx, AppSettingsActivity.createIntent(ctx)) },
+                        onClick = { openPage(AppPage.AppSettings) },
                     )
                 }
                 item {
@@ -443,7 +448,7 @@ fun SettingsScreen(
                         modifier = Modifier.staggeredEntrance(5),
                         title = stringResource(R.string.settings_about_app),
                         iconRes = R.drawable.ic_settings_about,
-                        onClick = { startActivityWithPageTransition(ctx, AboutAppActivity.createIntent(ctx)) },
+                        onClick = { openPage(AppPage.About) },
                     )
                 }
                 item { BottomInsetSpacer() }
@@ -712,7 +717,8 @@ fun SettingsScreen(
         )
     }
 
-    updateAvailable?.let { update ->
+    val update = updateAvailable
+    if (update != null && LocalBaseInteractive.current) {
         val downloadPhase = updateDownloadPhase
         AppAlertDialog(
             onDismissRequest = { closeUpdateDialog() },

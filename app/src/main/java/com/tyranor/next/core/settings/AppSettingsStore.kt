@@ -887,9 +887,8 @@ object AppSettingsStore {
     }
 
     /** 启动/设置页读取时把经典应用图标开关同步到内存态（幂等）。 */
-    fun initClassicIcon(c: Context) {
-        classicIconEnabledState.value = isClassicIconEnabled(c)
-    }
+    fun initClassicIcon(c: Context): Boolean =
+        isClassicIconEnabled(c).also { classicIconEnabledState.value = it }
 
     /**
      * 首页样式归一：仅 web 精确接受，其余（含空/未知/历史值 "category"）回退原生
