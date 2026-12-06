@@ -109,6 +109,23 @@ class PerGameSettingsSnapshotTest {
     }
 
     @Test
+    fun system4AdvancedOverridesAreReadFromTheSettingsSnapshot() {
+        val advanced = Xs4AdvancedSettings(
+            gothicIndex = 2,
+            fontScale = 1.25f,
+            proportional = false,
+            saveFormat = "json",
+            messageDelay = 0,
+            echoMessage = true,
+        )
+        val blob = JSONObject().put(PerGameSettingsStore.XSYS4_ADVANCED_KEY, advanced.encode())
+        val snapshot = GameOverridePartitions.assemble(GameOverridePartitions.split("game", blob, updatedAt = 1L))
+
+        assertEquals(advanced, PerGameSettingsStore.xs4AdvancedFrom(snapshot))
+        assertEquals(Xs4AdvancedSettings(), PerGameSettingsStore.xs4AdvancedFrom(JSONObject()))
+    }
+
+    @Test
     fun snapshotMatchesPerFieldAssemblyForEveryField() {
         assertSameReads(row())
         assertSameReads(fullyPopulatedRow())

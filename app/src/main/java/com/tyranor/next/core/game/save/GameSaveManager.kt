@@ -411,7 +411,7 @@ class GameSaveManager(private val context: Context) {
                     )
                 } else {
                     SaveLocation(
-                        Xs4Paths.gameDirSaveDir(File(root)),
+                        Xs4Paths.gameDirSaveDir(File(root), game.launchFile),
                         R.string.save_location_engine_game_dir,
                         true,
                     )
@@ -529,9 +529,10 @@ class GameSaveManager(private val context: Context) {
         return SaveListSnapshot(location, files.size)
     }
 
-    /** Manual Ren'Py / EasyRPG / RuntimeModule operations share launch/sync admission and require confirmed external exit. */
+    /** Manual operations for these engines share save-directory admission with launch and sync. */
     internal suspend fun <T> withManualSaveAccess(game: ScanGame, action: suspend () -> T): T {
-        if (game.engine != EngineType.RENPY && game.engine != EngineType.EASYRPG && game.engine != EngineType.RUNTIME_MODULE) return action()
+        if (game.engine != EngineType.RENPY && game.engine != EngineType.EASYRPG &&
+            game.engine != EngineType.RUNTIME_MODULE && game.engine != EngineType.XSYS4) return action()
         val runtimeBefore = if (game.engine == EngineType.RUNTIME_MODULE) {
             runtimeSaveCapability(game).takeIf { it.status == RuntimeSaveCapability.AVAILABLE }
                 ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
@@ -553,6 +554,7 @@ class GameSaveManager(private val context: Context) {
                     throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
                 }
                 if (SaveSyncRuntime.isGameRunning(appContext, game)) throw GameSaveException(SaveErrorCode.ENGINE_RUNNING)
+                if (game.engine == EngineType.XSYS4) SaveSyncRuntime.requireLaunchAvailable(appContext, key)
                 val result = if (runtimeBefore != null) {
                     withContext(runtimeSaveAccess.asContextElement(RuntimeSaveAccess(game.uri, runtimeBefore))) { action() }
                 } else action()
@@ -567,6 +569,56 @@ class GameSaveManager(private val context: Context) {
                     }
                 }
                 result
+            }
+        }
+    }
+
+    internal suspend fun importLegacyXs4Saves(game: ScanGame, sourceTree: Uri): Xs4LegacySaveImport.Result {
+        if (game.engine != EngineType.XSYS4) throw GameSaveException(SaveErrorCode.RESOLVE_SAVE_DIR_FAILED)
+        val caller = currentCoroutineContext()
+        return withManualSaveAccess(game) {
+            val target = syncSaveDirectory(game)
+            val gameRoot = resolveGameDirectory(game)?.let(::File)
+                ?: throw GameSaveException(SaveErrorCode.RESOLVE_SAVE_DIR_FAILED)
+            withXs4LegacyImport {
+                Xs4LegacySaveImport.importSelected(appContext, sourceTree, target, legacyXs4Ini(gameRoot, game.launchFile)) {
+                    caller.ensureActive()
+                }
+            }
+        }
+    }
+
+    /** The launch coordinator already owns save-directory admission when it calls this. */
+    internal fun importLegacyXs4SavesOnLaunch(
+        game: ScanGame,
+        gameRoot: File,
+        target: File,
+        checkCancelled: () -> Unit,
+    ): Xs4LegacySaveImport.Result? {
+        if (game.engine != EngineType.XSYS4) return null
+        return withXs4LegacyImport {
+            Xs4LegacySaveImport.importDiscovered(
+                appContext, checkedSyncDirectory(target), legacyXs4Ini(gameRoot, game.launchFile), checkCancelled,
+            )
+        }
+    }
+
+    private fun legacyXs4Ini(root: File, launchFile: String?): File? =
+        com.core.xsys4.Xs4Entry.resolve(root, launchFile)?.takeIf { it.extension.equals("ini", true) }
+            ?: Xs4Paths.resolveIniFile(root)
+
+    private fun <T> withXs4LegacyImport(operation: () -> T): T = synchronized(importLock) {
+        synchronized(RpgSaveSyncState.INTEROP_LOCK) {
+            try {
+                operation()
+            } catch (failure: GameSaveException) {
+                throw failure
+            } catch (failure: IOException) {
+                throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE, cause = failure)
+            } catch (failure: SecurityException) {
+                throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE, cause = failure)
+            } catch (failure: IllegalArgumentException) {
+                throw GameSaveException(SaveErrorCode.RESOLVE_SAVE_DIR_FAILED, cause = failure)
             }
         }
     }

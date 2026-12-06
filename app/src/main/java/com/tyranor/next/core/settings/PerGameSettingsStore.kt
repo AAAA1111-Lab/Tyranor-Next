@@ -161,6 +161,7 @@ object PerGameSettingsStore {
     const val F_XSYS4_FONT_MINCHO_PATH = "xsys4_font_mincho_path"
     const val F_XSYS4_JOYPAD = "xsys4_joypad"
     const val F_XSYS4_MSGSKIP_DELAY = "xsys4_msgskip_delay"
+    internal const val XSYS4_ADVANCED_KEY = "xsys4_advanced"
 
     // Winlator 外置启动（null=跟随全局；字符串 "" = 显式不下发该参数）
     const val F_WINLATOR_MODE = "winlator_mode"
@@ -373,6 +374,13 @@ object PerGameSettingsStore {
     /** Keeps the version marker even for full inheritance, and preserves every unrelated/legacy key. */
     fun setGraphicsOverride(context: Context, gameId: String, family: GraphicsFamily, value: GraphicsOverride) {
         update(context, gameId) { put(family.overrideKey, GraphicsSettingsCodec.encode(value)) }
+    }
+
+    internal fun xs4AdvancedFrom(snapshot: JSONObject): Xs4AdvancedSettings =
+        Xs4AdvancedSettings.decode(snapshot.optJSONObject(XSYS4_ADVANCED_KEY))
+
+    internal fun setXs4Advanced(context: Context, gameId: String, settings: Xs4AdvancedSettings) {
+        update(context, gameId) { put(XSYS4_ADVANCED_KEY, settings.encode()) }
     }
 
     /** 字符串字段覆盖值；null=未覆盖（跟随全局），""=覆盖为空串（如内置字体）。JSON null 与缺键同义。 */

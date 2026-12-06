@@ -554,9 +554,10 @@ object EngineSettingsStore {
     )
 
     // System4 文本编码（sjis = 日文版默认，gbk = 中文版）
+    const val XSYS4_ENCODING_AUTO = "auto"
     const val XSYS4_ENCODING_SJIS = "sjis"
     const val XSYS4_ENCODING_GBK = "gbk"
-    val XSYS4_ENCODING_VALUES: Set<String> = linkedSetOf(XSYS4_ENCODING_SJIS, XSYS4_ENCODING_GBK)
+    val XSYS4_ENCODING_VALUES: Set<String> = linkedSetOf(XSYS4_ENCODING_AUTO, XSYS4_ENCODING_SJIS, XSYS4_ENCODING_GBK)
 
     // System4 手柄取值（auto 不传 --joypad，交由引擎默认）
     const val XSYS4_JOYPAD_AUTO = "auto"
@@ -1099,11 +1100,11 @@ object EngineSettingsStore {
     fun setXs4ScopedSaveDir(c: Context, b: Boolean) =
         prefs(c).edit().putBoolean(KEY_XSYS4_SCOPED_SAVE_DIR, b).apply()
     fun getXs4Encoding(c: Context): String =
-        normalizeXs4Encoding(prefs(c).getString(KEY_XSYS4_ENCODING, XSYS4_ENCODING_SJIS))
+        normalizeXs4Encoding(prefs(c).getString(KEY_XSYS4_ENCODING, XSYS4_ENCODING_AUTO))
     fun setXs4Encoding(c: Context, v: String) =
         prefs(c).edit().putString(KEY_XSYS4_ENCODING, normalizeXs4Encoding(v)).apply()
     fun normalizeXs4Encoding(v: String?): String =
-        v?.trim()?.lowercase()?.takeIf { it in XSYS4_ENCODING_VALUES } ?: XSYS4_ENCODING_SJIS
+        v?.trim()?.lowercase()?.takeIf { it in XSYS4_ENCODING_VALUES } ?: XSYS4_ENCODING_AUTO
     fun getXs4FontGothicPath(c: Context): String =
         normalizeXs4FontPath(prefs(c).getString(KEY_XSYS4_FONT_GOTHIC_PATH, ""))
     fun setXs4FontGothicPath(c: Context, v: String?) =

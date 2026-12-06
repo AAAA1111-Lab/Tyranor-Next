@@ -161,6 +161,7 @@ internal fun xsys35RendererOptions(): List<Pair<String, String>> = listOf(
 /** System4 文本编码（sjis 日文版 / gbk 中文版；须与游戏版本一致）。 */
 @Composable
 internal fun xsys4EncodingOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.XSYS4_ENCODING_AUTO to stringResource(R.string.engine_settings_xsys4_game_config),
     EngineSettingsStore.XSYS4_ENCODING_SJIS to stringResource(R.string.engine_settings_xsys4_encoding_sjis),
     EngineSettingsStore.XSYS4_ENCODING_GBK to stringResource(R.string.engine_settings_xsys4_encoding_gbk),
 )

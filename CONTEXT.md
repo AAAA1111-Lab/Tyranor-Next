@@ -34,6 +34,9 @@ _Avoid_: 把 sena-rs 当作外置模块、完整 SoftPAL 支持
 AliceSoft 的两代引擎，各为独立的引擎类型（XSYS35 对应 System 3.x，XSYS4 对应 System 4）：目录特征、启动参数与设置互不相同，不合并为一类。
 _Avoid_: System3/4、AliceSoft 引擎
 
+**System4 旧壳存档**:
+原 xsystem4-android 保存的游戏进度与附属数据，可合并到 Tyranor Next 当前生效的 System4 存档目录。合并保留源档与同名现有档。
+
 **SystemNNN（SYSTEMNNN）**:
 由 tinyan 开发的视觉小说引擎家族。Tyranor Next 的内置实现由 Emberfall 承载。
 _Avoid_: Emberfall 独立播放器、第三方运行时模块
