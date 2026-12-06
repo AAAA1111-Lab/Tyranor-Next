@@ -112,7 +112,7 @@ internal class PageStackLogic {
     }
 
     /**
-     * 发起返回。返回动画期间这一层已视为出栈（再次返回交给新的栈顶，见宿主），但它仍留在栈里参与绘制，
+     * 发起返回。动画期间这一层从保存栈移除，重复返回由宿主消费。该层留在绘制栈中，
      * 直到 [popSettled]。正在侧推时返回 null（宿主先就位再调用）。
      */
     fun beginPop(): PageStackSlide? {

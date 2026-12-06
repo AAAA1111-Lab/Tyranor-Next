@@ -119,14 +119,16 @@ class MotionLifecycleDeviceTest {
     }
 
     @Test
-    fun pendingBaseContentWaitsUntilTheReturningPageSettles() {
+    fun repeatedBackAndPendingBaseContentWaitUntilTheReturningPageSettles() {
         MotionDeviceAcceptance.require()
         val owner = resumedOwner()
         val pendingContent = "pending update"
         val visibilityDuringPop = mutableListOf<Boolean>()
         var pending by mutableStateOf(false)
         var transitionScale = 0f
+        var leaveRequests = 0
         lateinit var host: PageStackHostState
+        lateinit var dispatcher: OnBackPressedDispatcher
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 val holder = rememberSaveableStateHolder()
@@ -134,11 +136,16 @@ class MotionLifecycleDeviceTest {
                     PageStackHostState(holder, { transitionScale }, Lifecycle.State.RESUMED)
                 }
                 val backGuard = remember { HostBackGuard() }
-                SideEffect { host = pageStack }
+                val activityDispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current)
+                    .onBackPressedDispatcher
+                SideEffect {
+                    host = pageStack
+                    dispatcher = activityDispatcher
+                }
                 DisposableEffect(pageStack) {
                     onDispose { pageStack.release() }
                 }
-                PageStackHost(pageStack, backGuard, locked = false, onLeaveBase = {}) {
+                PageStackHost(pageStack, backGuard, locked = false, onLeaveBase = { leaveRequests++ }) {
                     val visible = pending && LocalBaseInteractive.current
                     val observingPop = pending && pageStack.popping
                     SideEffect {
@@ -154,9 +161,12 @@ class MotionLifecycleDeviceTest {
         compose.onNodeWithText(pendingContent).assertDoesNotExist()
         compose.runOnIdle {
             transitionScale = 6f
-            assertTrue(host.onBackPressed())
+            dispatcher.onBackPressed()
             assertTrue(host.popping)
             assertFalse(host.baseCovered)
+            repeat(2) { dispatcher.onBackPressed() }
+            assertEquals(0, leaveRequests)
+            assertTrue(host.popping)
         }
         compose.waitUntil(timeoutMillis = 6_000) {
             compose.onAllNodes(hasText(pendingContent)).fetchSemanticsNodes().isNotEmpty()
@@ -165,6 +175,9 @@ class MotionLifecycleDeviceTest {
         compose.runOnIdle {
             assertTrue("The returning page must be observed before it settles", visibilityDuringPop.isNotEmpty())
             assertFalse("Pending content must stay hidden throughout the return", visibilityDuringPop.any { it })
+            assertFalse(host.popping)
+            dispatcher.onBackPressed()
+            assertEquals(1, leaveRequests)
         }
     }
 
@@ -306,13 +319,13 @@ class MotionLifecycleDeviceTest {
         val oldId = 1L
         val oldDraft = "retired route draft"
         val newDraft = "new route draft"
-        var phase by mutableIntStateOf(0)
+        var controlMounted by mutableStateOf(true)
+        var restoreRoute by mutableStateOf(false)
+        var draftDefault by mutableStateOf(oldDraft)
         lateinit var host: PageStackHostState
         compose.setContent {
             val holder = rememberSaveableStateHolder()
-            if (phase == 0) {
-                holder.SaveableStateProvider(oldId) { BasicText(rememberSaveable { oldDraft }) }
-            } else if (phase == 2) {
+            val draftId = if (restoreRoute) {
                 val pageStack = remember(holder) {
                     PageStackHostState(
                         holder, { 0f }, Lifecycle.State.RESUMED,
@@ -323,15 +336,29 @@ class MotionLifecycleDeviceTest {
                 DisposableEffect(pageStack) {
                     onDispose { pageStack.release() }
                 }
-                pageStack.entries.forEach { entry ->
-                    holder.SaveableStateProvider(entry.id) { BasicText(rememberSaveable { newDraft }) }
+                pageStack.entries.singleOrNull()?.id
+            } else {
+                oldId.takeIf { controlMounted }
+            }
+            if (draftId != null) {
+                holder.SaveableStateProvider(draftId) {
+                    BasicText(rememberSaveable { draftDefault })
                 }
             }
         }
 
         compose.onNodeWithText(oldDraft).assertExists()
-        compose.runOnIdle { phase = 1 }
-        compose.runOnIdle { phase = 2 }
+        compose.runOnIdle {
+            controlMounted = false
+            draftDefault = newDraft
+        }
+        compose.onNodeWithText(oldDraft).assertDoesNotExist()
+        compose.runOnIdle { controlMounted = true }
+        // The same slot must return the old draft when no route cleanup has run.
+        compose.onNodeWithText(oldDraft).assertExists()
+        compose.runOnIdle { controlMounted = false }
+        compose.onNodeWithText(oldDraft).assertDoesNotExist()
+        compose.runOnIdle { restoreRoute = true }
         compose.runOnIdle {
             assertTrue(host.entries.isEmpty())
             assertTrue(host.push(AppPage.About))

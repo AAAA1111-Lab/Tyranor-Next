@@ -94,7 +94,7 @@ internal class PageStackHostState internal constructor(
     /** 正在播放侧推：整个栈（含基座）消费并丢弃指针事件。 */
     val sliding: Boolean get() = transition != null
 
-    /** 正在返回：这一层已视为出栈，再次返回交给新的栈顶。 */
+    /** 正在返回：这一层已从保存栈移除，动画期间由宿主消费重复返回。 */
     val popping: Boolean get() = transition?.info?.kind == PageSlideKind.Pop
 
     /** 基座此刻是否绘制：栈空，或侧推里基座就是让位 / 露出的那一层。 */
@@ -162,9 +162,10 @@ internal class PageStackHostState internal constructor(
         return true
     }
 
-    /** 读取实时栈，覆盖推入已提交但新页的返回回调尚未注册的间隙。 */
+    /** 读取实时栈，覆盖推入已提交但新页尚未注册返回回调，以及退场尚未结束的间隙。 */
     fun handleBack(backGuard: HostBackGuard): Boolean {
-        if (entries.isEmpty() || popping) return false
+        if (popping) return true
+        if (entries.isEmpty()) return false
         return backGuard.interceptBack() || onBackPressed()
     }
 
@@ -620,7 +621,7 @@ private fun PageBackCallback(
         object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
                 if (state.handleBack(backGuard)) return
-                // 已返回的层让出这次分发，由下层处理。
+                // 已出栈但尚未移除回调，交回分发器处理栈空时的返回。
                 isEnabled = false
                 dispatcher?.onBackPressed()
             }
