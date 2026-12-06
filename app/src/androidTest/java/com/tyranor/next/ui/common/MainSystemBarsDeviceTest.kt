@@ -1,5 +1,6 @@
 package com.tyranor.next.ui.common
 
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.view.WindowCompat
@@ -10,6 +11,7 @@ import com.tyranor.next.MainActivity
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.core.settings.AppearanceStyle
 import com.tyranor.next.theme.AppThemeColors
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,24 +40,36 @@ class MainSystemBarsDeviceTest {
                 setTheme(AppearanceStyle.DEFAULT, AppSettingsStore.THEME_MODE_DARK)
                 awaitStatusBarAppearance(scenario, darkIcons = false, stage = "Before configuration change")
 
-                scenario.onActivity { activity ->
-                    val changed = Configuration(activity.resources.configuration).apply {
-                        val oldWidth = screenWidthDp
-                        screenWidthDp = screenHeightDp
-                        screenHeightDp = oldWidth
-                        orientation = if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                            Configuration.ORIENTATION_PORTRAIT
-                        } else {
-                            Configuration.ORIENTATION_LANDSCAPE
-                        }
-                    }
-                    activity.window.decorView.dispatchConfigurationChanged(changed)
-                }
-
-                awaitStatusBarAppearance(scenario, darkIcons = false, stage = "After configuration change")
+                rotateInPlace(scenario)
+                awaitStatusBarAppearance(scenario, darkIcons = false, stage = "After rotation")
             }
         } finally {
             setTheme(originalStyle, originalMode)
+        }
+    }
+
+    private fun rotateInPlace(scenario: ActivityScenario<MainActivity>) {
+        lateinit var originalActivity: MainActivity
+        var toLandscape = false
+        scenario.onActivity { activity ->
+            originalActivity = activity
+            toLandscape = activity.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
+            activity.requestedOrientation = if (toLandscape) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }
+        val expected = if (toLandscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
+        compose.waitUntil(conditionDescription = "Original Activity relayouts after rotation", timeoutMillis = 10_000) {
+            var relaidOut = false
+            scenario.onActivity { activity ->
+                assertSame("Orientation should change in the existing Activity", originalActivity, activity)
+                val decor = activity.window.decorView
+                val correctDimensions = if (toLandscape) decor.width > decor.height else decor.height > decor.width
+                relaidOut = activity.resources.configuration.orientation == expected && correctDimensions
+            }
+            relaidOut
         }
     }
 
