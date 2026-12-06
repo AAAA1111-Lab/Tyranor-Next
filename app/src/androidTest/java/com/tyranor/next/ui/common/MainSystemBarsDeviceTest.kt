@@ -1,7 +1,11 @@
 package com.tyranor.next.ui.common
 
-import android.content.pm.ActivityInfo
+import android.app.UiAutomation
 import android.content.res.Configuration
+import android.hardware.display.DisplayManager
+import android.os.Build
+import android.provider.Settings
+import android.view.Display
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.core.view.WindowCompat
 import androidx.test.core.app.ActivityScenario
@@ -12,6 +16,7 @@ import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.core.settings.AppearanceStyle
 import com.tyranor.next.theme.AppThemeColors
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +31,16 @@ class MainSystemBarsDeviceTest {
         val context = instrumentation.targetContext
         val originalStyle = AppSettingsStore.getAppearanceStyle(context)
         val originalMode = AppSettingsStore.getThemeMode(context)
+        val display = requireNotNull(context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY))
+        val settings = context.contentResolver
+        val originalRotation = Settings.System.getInt(settings, Settings.System.USER_ROTATION, display.rotation)
+        val autoRotate = Settings.System.getInt(settings, Settings.System.ACCELEROMETER_ROTATION, 0) != 0
+        // Rotation does not need an accessibility service. Keep one connection for the test.
+        val automation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_USE_ACCESSIBILITY)
+        } else {
+            instrumentation.uiAutomation
+        }
 
         fun setTheme(style: AppearanceStyle, mode: String) = instrumentation.runOnMainSync {
             AppSettingsStore.setAppearanceStyle(context, style)
@@ -40,26 +55,32 @@ class MainSystemBarsDeviceTest {
                 setTheme(AppearanceStyle.DEFAULT, AppSettingsStore.THEME_MODE_DARK)
                 awaitStatusBarAppearance(scenario, darkIcons = false, stage = "Before configuration change")
 
-                rotateInPlace(scenario)
-                awaitStatusBarAppearance(scenario, darkIcons = false, stage = "After rotation")
+                try {
+                    rotateInPlace(scenario, automation, (display.rotation + 1) % 4)
+                    awaitStatusBarAppearance(scenario, darkIcons = false, stage = "After rotation")
+                } finally {
+                    try {
+                        assertTrue("Restore the original user rotation", automation.setRotation(originalRotation))
+                    } finally {
+                        if (autoRotate) {
+                            assertTrue("Restore automatic rotation", automation.setRotation(UiAutomation.ROTATION_UNFREEZE))
+                        }
+                    }
+                }
             }
         } finally {
             setTheme(originalStyle, originalMode)
         }
     }
 
-    private fun rotateInPlace(scenario: ActivityScenario<MainActivity>) {
+    private fun rotateInPlace(scenario: ActivityScenario<MainActivity>, automation: UiAutomation, rotation: Int) {
         lateinit var originalActivity: MainActivity
         var toLandscape = false
         scenario.onActivity { activity ->
             originalActivity = activity
             toLandscape = activity.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE
-            activity.requestedOrientation = if (toLandscape) {
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            }
         }
+        assertTrue("Rotate the display", automation.setRotation(rotation))
         val expected = if (toLandscape) Configuration.ORIENTATION_LANDSCAPE else Configuration.ORIENTATION_PORTRAIT
         compose.waitUntil(conditionDescription = "Original Activity relayouts after rotation", timeoutMillis = 10_000) {
             var relaidOut = false

@@ -65,7 +65,7 @@ PowerShell 构建时先设 `$env:TYRANOR_APPLICATION_ID = 'com.tyranor.next.etho
 
 新增遮罩回归包括 `com.tyranor.next.ui.common.motion.NestedWindowScrimDeviceTest`（实际屏幕像素）与 `DialogWindowDimDeviceTest`（真实窗口属性/释放）。测试通过只说明所执行场景，不证明商业游戏兼容性或完整性能矩阵。
 
-`com.tyranor.next.ui.common.MainSystemBarsDeviceTest` 在主窗口由浅色切为深色后请求系统旋转，确认同一个 Activity 完成方向变更与布局，再检查状态栏仍使用浅色图标。平板截图对比另外验收。
+`com.tyranor.next.ui.common.MainSystemBarsDeviceTest` 在主窗口由浅色切为深色后旋转测试设备的显示屏，确认同一个 Activity 完成方向变更与布局，再检查状态栏仍使用浅色图标。测试结束时恢复原旋转设置。运行时应先暂停同设备的截图助手等 `UiAutomation` 会话。平板截图对比另外验收。
 
 `com.tyranor.next.ui.common.motion.ClosingWindowScrimDeviceTest` 同时覆盖原生父弹窗和真实 `AppBottomSheet` 父抽屉。它分别采样底层页面与父面板，要求上层打开时父面板变暗、底层不叠深；冻结上层进度为 1、保留窗口时接受关闭，父面板须立即恢复而底层遮罩保留，并覆盖进度更新和显式重开。
 
