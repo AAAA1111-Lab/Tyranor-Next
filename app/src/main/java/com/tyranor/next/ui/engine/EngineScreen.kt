@@ -394,6 +394,10 @@ fun EngineScreen(
                 }
                 val statusRes = when {
                     updateAvailable -> R.string.engine_module_update_available
+                    engine == EngineType.RENPY && externalModules.renpyStatus ==
+                        ExternalEngineModuleRegistry.RenpyEnginePageStatus.Partial ->
+                        R.string.engine_module_partial
+
                     module != null ->
                         if (installed) R.string.engine_module_installed
                         else if (module.maximumVersionCode < Long.MAX_VALUE) R.string.engine_module_version_required
@@ -410,6 +414,10 @@ fun EngineScreen(
                     statusTextRes = statusRes,
                     status = when {
                         updateAvailable -> EngineInstallStatus.UpdateAvailable
+                        engine == EngineType.RENPY && externalModules.renpyStatus ==
+                            ExternalEngineModuleRegistry.RenpyEnginePageStatus.Partial ->
+                            EngineInstallStatus.Partial
+
                         installed -> EngineInstallStatus.Installed
                         else -> EngineInstallStatus.Unavailable
                     },
@@ -876,7 +884,7 @@ private fun treeSizeBytes(context: Context, treeUri: Uri): Long {
     return total
 }
 
-private enum class EngineInstallStatus { Installed, UpdateAvailable, Unavailable }
+private enum class EngineInstallStatus { Installed, UpdateAvailable, Partial, Unavailable }
 
 /** Resolves an engine's icon and label, forwarding the caller's installation status and click behavior. */
 @Composable
@@ -1027,12 +1035,14 @@ private fun EngineRowCard(
                     when (currentStatus) {
                         EngineInstallStatus.Installed -> Icons.Filled.CheckCircle
                         EngineInstallStatus.UpdateAvailable -> Icons.AutoMirrored.Filled.Help
+                        EngineInstallStatus.Partial -> Icons.AutoMirrored.Filled.Help
                         EngineInstallStatus.Unavailable -> Icons.Filled.Cancel
                     },
                     contentDescription = stringResource(statusTextRes),
                     tint = when (currentStatus) {
                         EngineInstallStatus.Installed -> MaterialTheme.colorScheme.primary
                         EngineInstallStatus.UpdateAvailable -> MaterialTheme.colorScheme.tertiary
+                        EngineInstallStatus.Partial -> MaterialTheme.colorScheme.tertiary
                         EngineInstallStatus.Unavailable -> MaterialTheme.colorScheme.error
                     },
                     modifier = Modifier.size(20.dp),
@@ -1289,15 +1299,26 @@ private fun artemisDialogEntries(): List<EngineDialogEntry> =
 private fun artemisDialogTitle(label: String): String =
     Regex("""^[vV]\d+（(.+)）$""").find(label)?.groupValues?.get(1) ?: label
 
-/** 列表和版本弹窗共用这一次刷新的安装结果，Ren'Py 列表行只看当前配置的版本。 */
-private data class ExternalModuleStatus(val renpyVersion: String, val installed: Map<String, Boolean>)
-
-private fun readExternalModuleStatus(context: Context) = ExternalModuleStatus(
-    EngineSettingsStore.getRenpyVersion(context),
-    ExternalEngineModuleRegistry.modules.associate { module ->
-        module.id to ExternalEngineLauncher.isPackageInstalled(context, module)
-    },
+/** 列表和版本弹窗共用这一次刷新的安装结果；Ren'Py 行在 auto 下取已安装的代际（见 [ExternalEngineModuleRegistry.enginePageRenpyVersion]），
+ * 行状态按代际齐全度分三态（见 [ExternalEngineModuleRegistry.renpyEnginePageStatus]）。 */
+private data class ExternalModuleStatus(
+    val renpyVersion: String,
+    val installed: Map<String, Boolean>,
+    val renpyStatus: ExternalEngineModuleRegistry.RenpyEnginePageStatus,
 )
+
+private fun readExternalModuleStatus(context: Context): ExternalModuleStatus {
+    val installed = ExternalEngineModuleRegistry.modules.associate { module ->
+        module.id to ExternalEngineLauncher.isPackageInstalled(context, module)
+    }
+    val configured = EngineSettingsStore.getRenpyVersion(context)
+    val installedIds = installed.filterValues { it }.keys
+    return ExternalModuleStatus(
+        ExternalEngineModuleRegistry.enginePageRenpyVersion(configured, installedIds),
+        installed,
+        ExternalEngineModuleRegistry.renpyEnginePageStatus(configured, installedIds),
+    )
+}
 
 /** 外置主机模拟器安装状态（按包名）。 */
 private fun refreshEmulatorInstallStates(context: android.content.Context): Map<String, Boolean> =
