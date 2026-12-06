@@ -1,5 +1,6 @@
 package com.tyranor.next.core.game.scan
 
+import com.core.xsys4.Xs4Entry
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
@@ -1213,7 +1214,7 @@ object EngineScanner {
         var hasSystem39Marker = false
         var system40IniNode: T? = null
         var aliceStartIniNode: T? = null
-        var hasAin = false
+        val ainNodes = mutableListOf<T>()
         var hasUk2Cfg = false
         var hasSeenSceneAvg32 = false
         var hasSeenSceneReallive = false
@@ -1442,11 +1443,10 @@ object EngineScanner {
                     // 精确名 System39.ini / System39.ain 是 System 3.x 标记（System 4 判定的护栏）
                     if (lower in XS35_SUPPORT_EXACT_NAMES) hasSystem39Marker = true
                 }
-                // System4（xsystem4）：根目录入口 ini 与 *.ain（ain 只作 ini 的附属条件，不单独成判据；
-                // system39.ain 已由上一分支计入 System 3.x 标记，此处显式排除）
+                // System4：标准 ini 或带有效头的根目录 AIN。System39 已由上一分支处理。
                 rel.isEmpty() && lower == XS4_SYSTEM40_INI -> system40IniNode = entry
                 rel.isEmpty() && lower == XS4_ALICESTART_INI -> aliceStartIniNode = entry
-                rel.isEmpty() && lower.endsWith(XS4_AIN_EXTENSION) && lower !in XS35_SUPPORT_EXACT_NAMES -> hasAin = true
+                rel.isEmpty() && lower.endsWith(XS4_AIN_EXTENSION) && lower !in XS35_SUPPORT_EXACT_NAMES -> ainNodes.add(entry)
                 // RPG Maker 2000/2003 / EasyRPG：根目录直接子文件存在数据库与地图树（大小写不敏感）
                 rel.isEmpty() && lower == "rpg_rt.ldb" -> hasRpgRtLdb = true
                 rel.isEmpty() && lower == "rpg_rt.lmt" -> hasRpgRtLmt = true
@@ -1545,12 +1545,14 @@ object EngineScanner {
         if (cs2Score >= CS2_MIN_SCORE) {
             return Detection(EngineType.CATSYSTEM2, cs2Score, LAUNCH_TARGET_GAME_DIR)
         }
-        // System4（xsystem4）：根目录 System40.ini / AliceStart.ini 为硬特征，*.ain 为辅助。
+        // System4（xsystem4）：根目录的标准 ini 或带有效头的 AIN 为识别特征。
         // 判定规则放在本函数末尾（所有既有引擎与 ONS 之后），此处只计算 XSYS35 / Ruffle 护栏用的 isSystem4。
         // 护栏用 !hasSystem39Marker 而非 hasXs35Support：后者含 .alk，System 4 同样用 ALK 资源包。
         // 嵌套目录（data/System40.ini）不构成特征，见 collect 的 rel.isEmpty() 约束。
         val system4IniNode = system40IniNode ?: aliceStartIniNode
-        val isSystem4 = system4IniNode != null && !hasSystem39Marker
+        val standaloneAin = system4IniNode == null && !hasSystem39Marker &&
+            ainNodes.any { Xs4Entry.isAinHeader(headOf(it)) }
+        val isSystem4 = (system4IniNode != null || standaloneAin) && !hasSystem39Marker
         // System3.x（xsystem35）：场景/图形档 *.ALD 为硬特征，System39.*/.wai/.bgi/.alk 为辅助。
         // 判定置于 CS2 之后、ARTEMIS 之前（即所有既有 native 引擎之后）：既有引擎优先，
         // 防止「既有引擎特征 + 杂散 ALD」被抢判为 XSYS35；XSYS35 真实目录不含既有引擎特征，
@@ -1659,7 +1661,7 @@ object EngineScanner {
         fun system4Title(): String? = system4IniNode?.let { node ->
             headOf(node)?.let { Xs4Ini.parse(it).gameName }
         }
-        if (isSystem4 && hasAin) {
+        if (isSystem4 && ainNodes.isNotEmpty()) {
             return Detection(EngineType.XSYS4, 97, LAUNCH_TARGET_GAME_DIR, titleHint = system4Title())
         }
         if (isSystem4) {

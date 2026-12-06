@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.content.Context
 import com.tyranor.next.R
 import androidx.compose.ui.graphics.Color as ComposeColor
 import com.tyranor.next.core.engine.EngineType
@@ -82,6 +84,7 @@ import com.tyranor.next.core.settings.RenPyOverride
 import com.tyranor.next.core.settings.RpgMakerOverride
 import com.tyranor.next.core.settings.RuffleOverride
 import com.tyranor.next.core.settings.WinlatorOverride
+import com.tyranor.next.core.settings.Xs4AdvancedSettings
 import com.tyranor.next.core.settings.YurisOverride
 import com.tyranor.next.theme.PageTextColor
 import com.tyranor.next.theme.MiuixSettingsTheme
@@ -92,6 +95,9 @@ import com.tyranor.next.theme.glassBorder
 import com.tyranor.next.theme.AppComponentCornerRadius
 import com.tyranor.next.ui.save.description
 import com.tyranor.next.ui.common.AppAlertDialog
+import com.tyranor.next.ui.common.LaunchErrorDialog
+import com.tyranor.next.ui.common.LaunchErrorState
+import com.tyranor.next.ui.common.toErrorState
 import com.tyranor.next.ui.common.NoIndication
 import com.tyranor.next.ui.common.DialogTextButton
 import androidx.compose.runtime.CompositionLocalProvider
@@ -302,12 +308,7 @@ private fun PerGameSettingsView(
     var xs35Renderer by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS35_RENDERER)) }
     var xs35IntegerScale by remember(gid) { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_XSYS35_INTEGER_SCALE)) }
     var xs35MuteUnfocus by remember(gid) { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_XSYS35_MUTE_UNFOCUS)) }
-    var xs4Scoped by remember(gid) { mutableStateOf(PerGameSettingsStore.getBool(ctx, gid, PerGameSettingsStore.F_XSYS4_SCOPED_SAVE_DIR)) }
-    var xs4Encoding by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS4_ENCODING)) }
-    var xs4FontGothic by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS4_FONT_GOTHIC_PATH)) }
-    var xs4FontMincho by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS4_FONT_MINCHO_PATH)) }
-    var xs4Joypad by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS4_JOYPAD)) }
-    var xs4Msgskip by remember(gid) { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_XSYS4_MSGSKIP_DELAY)) }
+    val xs4Draft = remember(gid) { Xs4OverrideDraft(ctx, gid) }
     // System35 / System4 生效存档路径：与 GameSaveManager.resolveSaveLocation 同源（IO 读取，避免组合期磁盘/DB 阻塞）
     var saveLocation by remember(gid) { mutableStateOf<GameSaveManager.SaveLocation?>(null) }
     var winlatorContainerId by remember { mutableStateOf(PerGameSettingsStore.getStr(ctx, gid, PerGameSettingsStore.F_WINLATOR_CONTAINER_ID)) }
@@ -728,7 +729,7 @@ private fun PerGameSettingsView(
             scope.launch {
                 try {
                     val path = FontImport.importToPrivate(ctx, uri)
-                    if (path != null) xs4FontGothic = path else {
+                    if (path != null) xs4Draft.fontGothic = path else {
                         AppNotice.makeText(
                             ctx,
                             R.string.engine_settings_fvp_font_import_failed,
@@ -744,7 +745,7 @@ private fun PerGameSettingsView(
             scope.launch {
                 try {
                     val path = FontImport.importToPrivate(ctx, uri)
-                    if (path != null) xs4FontMincho = path else {
+                    if (path != null) xs4Draft.fontMincho = path else {
                         AppNotice.makeText(
                             ctx,
                             R.string.engine_settings_fvp_font_import_failed,
@@ -809,12 +810,6 @@ private fun PerGameSettingsView(
     val globalXs35Renderer = EngineSettingsStore.getXs35Renderer(ctx)
     val globalXs35IntegerScale = EngineSettingsStore.isXs35IntegerScale(ctx)
     val globalXs35MuteUnfocus = EngineSettingsStore.isXs35MuteUnfocus(ctx)
-    val globalXs4Scoped = EngineSettingsStore.isXs4ScopedSaveDir(ctx)
-    val globalXs4Encoding = EngineSettingsStore.getXs4Encoding(ctx)
-    val globalXs4FontGothic = EngineSettingsStore.getXs4FontGothicPath(ctx)
-    val globalXs4FontMincho = EngineSettingsStore.getXs4FontMinchoPath(ctx)
-    val globalXs4Joypad = EngineSettingsStore.getXs4Joypad(ctx)
-    val globalXs4Msgskip = EngineSettingsStore.getXs4MsgskipDelay(ctx)
     // 从「Winlator 全局设置」返回时重新读取：否则自定义模式的「跟随全局」摘要会停在进入前的旧值。
     var globalWinlatorRevision by remember { mutableIntStateOf(0) }
     val globalWinlator = remember(globalWinlatorRevision, externalGlobalRefresh) {
@@ -877,9 +872,6 @@ private fun PerGameSettingsView(
     val fbNlsMap = fbNlsOptionsMap()
     val fvpNlsMap = fvpNlsOptionsMap()
     val xs35RendererMap = xsys35RendererOptionsMap()
-    val xs4EncodingMap = xsys4EncodingOptionsMap()
-    val xs4JoypadMap = xsys4JoypadOptionsMap()
-    val xs4MsgskipMap = xsys4MsgskipOptionsMap()
     val artPatchMap = artPatchOptionsMap()
     val artResolutionMap = artResolutionOptionsMap()
     val artToggleMap = artToggleOptionsMap()
@@ -1011,27 +1003,7 @@ private fun PerGameSettingsView(
         )
         PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_XSYS35_INTEGER_SCALE, xs35IntegerScale)
         PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_XSYS35_MUTE_UNFOCUS, xs35MuteUnfocus)
-        PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_XSYS4_SCOPED_SAVE_DIR, xs4Scoped)
-        PerGameSettingsStore.setStr(
-            ctx,
-            gid,
-            PerGameSettingsStore.F_XSYS4_ENCODING,
-            xs4Encoding?.takeIf { it in EngineSettingsStore.XSYS4_ENCODING_VALUES },
-        )
-        PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_XSYS4_FONT_GOTHIC_PATH, xs4FontGothic)
-        PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_XSYS4_FONT_MINCHO_PATH, xs4FontMincho)
-        PerGameSettingsStore.setStr(
-            ctx,
-            gid,
-            PerGameSettingsStore.F_XSYS4_JOYPAD,
-            xs4Joypad?.takeIf { it in EngineSettingsStore.XSYS4_JOYPAD_VALUES },
-        )
-        PerGameSettingsStore.setStr(
-            ctx,
-            gid,
-            PerGameSettingsStore.F_XSYS4_MSGSKIP_DELAY,
-            xs4Msgskip?.toIntOrNull()?.takeIf { it in EngineSettingsStore.XSYS4_MSGSKIP_DELAY_VALUES }?.toString(),
-        )
+        if (game.engine == EngineType.XSYS4) xs4Draft.save(ctx, gid)
         // 覆盖值按原样落盘：切换模式不删除另一种模式的已填值，切回来还能恢复。
         // 模式键先写且总是写——它才是生效依据，否则「把六个下拉改回空」会让推断翻转。
         if (game.engine in WINLATOR_LAUNCH_ENGINES) {
@@ -1860,77 +1832,16 @@ private fun PerGameSettingsView(
                             }
                         }
                     }
-                    EngineType.XSYS4 -> item {
-                        SectionCard(stringResource(R.string.engine_settings_xsys4_title)) {
-                            OverrideSwitch(stringResource(R.string.engine_settings_scoped_save_dir), globalXs4Scoped, xs4Scoped) { xs4Scoped = it }
-                            OverrideChoice(stringResource(R.string.engine_settings_xsys4_encoding_title), xs4EncodingMap, globalXs4Encoding, xs4Encoding) { xs4Encoding = it }
-                            OverrideFontPreference(
-                                label = stringResource(R.string.engine_settings_xsys4_font_gothic_title),
-                                globalValue = globalXs4FontGothic,
-                                override = xs4FontGothic,
-                                followGameDefaultLabel = stringResource(R.string.engine_settings_use_builtin_font),
-                                onSet = { xs4FontGothic = it },
-                                onPick = { if (!importingFont) xs4GothicFontLauncher.launch("*/*") },
-                                enabled = !importingFont,
+                    EngineType.XSYS4 -> {
+                        item {
+                            Xs4SettingsSection(
+                                game, xs4Draft, saveLocation, importingFont,
+                                onGothicPick = { xs4GothicFontLauncher.launch("*/*") },
+                                onMinchoPick = { xs4MinchoFontLauncher.launch("*/*") },
                             )
-                            OverrideFontPreference(
-                                label = stringResource(R.string.engine_settings_xsys4_font_mincho_title),
-                                globalValue = globalXs4FontMincho,
-                                override = xs4FontMincho,
-                                followGameDefaultLabel = stringResource(R.string.engine_settings_use_builtin_font),
-                                onSet = { xs4FontMincho = it },
-                                onPick = { if (!importingFont) xs4MinchoFontLauncher.launch("*/*") },
-                                enabled = !importingFont,
-                            )
-                            OverrideChoice(stringResource(R.string.engine_settings_xsys4_joypad_title), xs4JoypadMap, globalXs4Joypad, xs4Joypad) { xs4Joypad = it }
-                            OverrideChoice(stringResource(R.string.engine_settings_xsys4_msgskip_title), xs4MsgskipMap, globalXs4Msgskip.toString(), xs4Msgskip) { xs4Msgskip = it }
-                            Text(
-                                stringResource(R.string.engine_settings_xsys4_note),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                            )
-                            Text(
-                                stringResource(R.string.engine_settings_xsys4_uninstall_hint),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                            )
-                            Text(
-                                stringResource(R.string.engine_settings_xsys4_compat_hint),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                            )
-                            // 当前生效存档路径（与存档管理同源）：独立存档 = 应用外部存档目录，关闭 = 游戏根 SaveFolder
-                            ExpandVisibility(saveLocation != null) {
-                                Column {
-                                    saveLocation?.let { location ->
-                                        // 保存后按新设置重解：说明与路径换成新值时模糊替换（高度弹簧过渡），值未变不播放
-                                        BlurCrossfade(
-                                            targetState = location.description(game.engine.displayName) to location.directory?.absolutePath,
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) { (description, path) ->
-                                            Column {
-                                                Text(
-                                                    description,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                                                )
-                                                path?.let { absolutePath ->
-                                                    Text(
-                                                        absolutePath,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        }
+                        item {
+                            Xs4AdvancedSection(game, xs4Draft.advanced) { xs4Draft.advanced = it }
                         }
                     }
                     EngineType.RPGMAKER -> item {
@@ -3150,6 +3061,251 @@ private fun WinlatorContainerRows(
     ) { onContainerNameChange(it) }
 }
 
+/** Keep System4's draft together so the common settings page does not capture each field. */
+private class Xs4OverrideDraft(context: Context, gameId: String) {
+    var scoped by mutableStateOf(PerGameSettingsStore.getBool(context, gameId, PerGameSettingsStore.F_XSYS4_SCOPED_SAVE_DIR))
+    var encoding by mutableStateOf(PerGameSettingsStore.getStr(context, gameId, PerGameSettingsStore.F_XSYS4_ENCODING))
+    var fontGothic by mutableStateOf(PerGameSettingsStore.getStr(context, gameId, PerGameSettingsStore.F_XSYS4_FONT_GOTHIC_PATH))
+    var fontMincho by mutableStateOf(PerGameSettingsStore.getStr(context, gameId, PerGameSettingsStore.F_XSYS4_FONT_MINCHO_PATH))
+    var joypad by mutableStateOf(PerGameSettingsStore.getStr(context, gameId, PerGameSettingsStore.F_XSYS4_JOYPAD))
+    var msgskip by mutableStateOf(PerGameSettingsStore.getStr(context, gameId, PerGameSettingsStore.F_XSYS4_MSGSKIP_DELAY))
+    var advanced by mutableStateOf(PerGameSettingsStore.getXs4Advanced(context, gameId))
+
+    fun save(ctx: Context, gid: String) {
+        PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_XSYS4_SCOPED_SAVE_DIR, scoped)
+        PerGameSettingsStore.setStr(
+            ctx,
+            gid,
+            PerGameSettingsStore.F_XSYS4_ENCODING,
+            encoding?.takeIf { it in EngineSettingsStore.XSYS4_ENCODING_VALUES },
+        )
+        PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_XSYS4_FONT_GOTHIC_PATH, fontGothic)
+        PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_XSYS4_FONT_MINCHO_PATH, fontMincho)
+        PerGameSettingsStore.setStr(
+            ctx,
+            gid,
+            PerGameSettingsStore.F_XSYS4_JOYPAD,
+            joypad?.takeIf { it in EngineSettingsStore.XSYS4_JOYPAD_VALUES },
+        )
+        PerGameSettingsStore.setStr(
+            ctx,
+            gid,
+            PerGameSettingsStore.F_XSYS4_MSGSKIP_DELAY,
+            msgskip?.toIntOrNull()?.takeIf { it in EngineSettingsStore.XSYS4_MSGSKIP_DELAY_VALUES }?.toString(),
+        )
+        PerGameSettingsStore.setXs4Advanced(ctx, gid, advanced)
+    }
+}
+
+@Composable
+private fun Xs4SettingsSection(
+    game: ScanGame,
+    draft: Xs4OverrideDraft,
+    saveLocation: GameSaveManager.SaveLocation?,
+    importingFont: Boolean,
+    onGothicPick: () -> Unit,
+    onMinchoPick: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val globalXs4Scoped = EngineSettingsStore.isXs4ScopedSaveDir(ctx)
+    val globalXs4Encoding = EngineSettingsStore.getXs4Encoding(ctx)
+    val globalXs4FontGothic = EngineSettingsStore.getXs4FontGothicPath(ctx)
+    val globalXs4FontMincho = EngineSettingsStore.getXs4FontMinchoPath(ctx)
+    val globalXs4Joypad = EngineSettingsStore.getXs4Joypad(ctx)
+    val globalXs4Msgskip = EngineSettingsStore.getXs4MsgskipDelay(ctx)
+    val xs4EncodingMap = xsys4EncodingOptionsMap()
+    val xs4JoypadMap = xsys4JoypadOptionsMap()
+    val xs4MsgskipMap = xsys4MsgskipOptionsMap()
+    SectionCard(stringResource(R.string.engine_settings_xsys4_title)) {
+        OverrideSwitch(stringResource(R.string.engine_settings_scoped_save_dir), globalXs4Scoped, draft.scoped) { draft.scoped = it }
+        OverrideChoice(stringResource(R.string.engine_settings_xsys4_encoding_title), xs4EncodingMap, globalXs4Encoding, draft.encoding) { draft.encoding = it }
+        OverrideFontPreference(
+            label = stringResource(R.string.engine_settings_xsys4_font_gothic_title),
+            globalValue = globalXs4FontGothic,
+            override = draft.fontGothic,
+            followGameDefaultLabel = stringResource(R.string.engine_settings_xsys4_game_config),
+            onSet = { draft.fontGothic = it },
+            onPick = onGothicPick,
+            enabled = !importingFont,
+        )
+        OverrideFontPreference(
+            label = stringResource(R.string.engine_settings_xsys4_font_mincho_title),
+            globalValue = globalXs4FontMincho,
+            override = draft.fontMincho,
+            followGameDefaultLabel = stringResource(R.string.engine_settings_xsys4_game_config),
+            onSet = { draft.fontMincho = it },
+            onPick = onMinchoPick,
+            enabled = !importingFont,
+        )
+        OverrideChoice(stringResource(R.string.engine_settings_xsys4_joypad_title), xs4JoypadMap, globalXs4Joypad, draft.joypad) { draft.joypad = it }
+        OverrideChoice(stringResource(R.string.engine_settings_xsys4_msgskip_title), xs4MsgskipMap, globalXs4Msgskip.toString(), draft.msgskip) { draft.msgskip = it }
+        Text(
+            stringResource(R.string.engine_settings_xsys4_note),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+        Text(
+            stringResource(R.string.engine_settings_xsys4_uninstall_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+        Text(
+            stringResource(R.string.engine_settings_xsys4_compat_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+        // 当前生效存档路径（与存档管理同源）：独立存档 = 应用外部存档目录，关闭 = 游戏根 SaveFolder
+        ExpandVisibility(saveLocation != null) {
+            Column {
+                saveLocation?.let { location ->
+                    // 保存后按新设置重解：说明与路径换成新值时模糊替换（高度弹簧过渡），值未变不播放
+                    BlurCrossfade(
+                        targetState = location.description(game.engine.displayName) to location.directory?.absolutePath,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { (description, path) ->
+                        Column {
+                            Text(
+                                description,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                            path?.let { absolutePath ->
+                                Text(
+                                    absolutePath,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Xs4AdvancedSection(
+    game: ScanGame,
+    settings: Xs4AdvancedSettings,
+    onChange: (Xs4AdvancedSettings) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val gameConfig = stringResource(R.string.engine_settings_xsys4_game_config)
+    val optDescription = stringResource(R.string.engine_settings_xsys4_audit_description)
+    val fnlError = stringResource(R.string.engine_settings_xsys4_fnl_error)
+    val latestSettings by rememberUpdatedState(settings)
+    var importing by remember { mutableStateOf(false) }
+    var auditing by remember { mutableStateOf(false) }
+    var auditError by remember { mutableStateOf<LaunchErrorState?>(null) }
+    val pickFnl = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && !importing) {
+            importing = true
+            scope.launch {
+                try {
+                    val imported = FontImport.importToPrivate(context, uri, fnl = true)
+                    if (imported != null) onChange(latestSettings.copy(fnlPath = imported))
+                    else AppNotice.makeText(context, fnlError, android.widget.Toast.LENGTH_SHORT).show()
+                } finally {
+                    importing = false
+                }
+            }
+        }
+    }
+
+    SectionCard(stringResource(R.string.engine_settings_xsys4_advanced)) {
+        for (gothic in listOf(true, false)) {
+            val label = stringResource(
+                if (gothic) R.string.engine_settings_xsys4_gothic_index else R.string.engine_settings_xsys4_mincho_index,
+            )
+            val value = if (gothic) settings.gothicIndex else settings.minchoIndex
+            OverrideText(
+                label = label,
+                globalValue = "",
+                override = value?.toString(),
+                hint = stringResource(R.string.engine_settings_xsys4_face_hint),
+                allowEmpty = false,
+                validate = { Xs4AdvancedSettings.parseIndex(it) != null },
+                keyboardType = KeyboardType.Number,
+                summaryOverride = value?.toString() ?: gameConfig,
+                resetLabel = gameConfig,
+            ) { raw ->
+                val index = raw?.let { Xs4AdvancedSettings.parseIndex(it) }
+                onChange(if (gothic) settings.copy(gothicIndex = index) else settings.copy(minchoIndex = index))
+            }
+        }
+        FontPreference(
+            label = stringResource(R.string.engine_settings_xsys4_fnl),
+            value = settings.fnlPath?.substringAfterLast('/') ?: gameConfig,
+            followLabel = gameConfig,
+            onFollow = { onChange(settings.copy(fnlPath = null)) },
+            onPick = { pickFnl.launch("*/*") },
+            enabled = !importing,
+        )
+        OverrideText(
+            label = stringResource(R.string.engine_settings_xsys4_font_scale),
+            globalValue = "",
+            override = settings.fontScale?.toString(),
+            hint = stringResource(R.string.engine_settings_xsys4_font_scale_hint),
+            allowEmpty = false,
+            validate = { Xs4AdvancedSettings.parseScale(it) != null },
+            keyboardType = KeyboardType.Text,
+            summaryOverride = settings.fontScale?.toString() ?: gameConfig,
+            resetLabel = gameConfig,
+        ) { raw -> onChange(settings.copy(fontScale = raw?.let { Xs4AdvancedSettings.parseScale(it) })) }
+        DropdownRow(
+            stringResource(R.string.engine_settings_xsys4_proportional),
+            listOf("" to gameConfig, "true" to stringResource(R.string.engine_settings_xsys4_joypad_on),
+                "false" to stringResource(R.string.engine_settings_xsys4_joypad_off)),
+            settings.proportional?.toString().orEmpty(),
+        ) { onChange(settings.copy(proportional = it.toBooleanStrictOrNull())) }
+        DropdownRow(
+            stringResource(R.string.engine_settings_xsys4_save_format),
+            listOf("" to gameConfig, "rsm" to "RSM", "json" to "JSON"),
+            settings.saveFormat.orEmpty(),
+        ) { onChange(settings.copy(saveFormat = it.ifEmpty { null })) }
+        OverrideText(
+            label = stringResource(R.string.engine_settings_xsys4_custom_delay),
+            globalValue = "",
+            override = settings.messageDelay?.toString(),
+            hint = stringResource(R.string.engine_settings_xsys4_custom_delay_hint),
+            allowEmpty = false,
+            validate = { Xs4AdvancedSettings.parseDelay(it) != null },
+            keyboardType = KeyboardType.Number,
+            summaryOverride = settings.messageDelay?.toString()
+                ?: stringResource(R.string.engine_settings_xsys4_use_skip_preset),
+            resetLabel = stringResource(R.string.engine_settings_xsys4_use_skip_preset),
+        ) { raw -> onChange(settings.copy(messageDelay = raw?.let { Xs4AdvancedSettings.parseDelay(it) })) }
+        SwitchPreference(
+            title = stringResource(R.string.engine_settings_xsys4_echo),
+            checked = settings.echoMessage,
+            onCheckedChange = { onChange(settings.copy(echoMessage = it)) },
+        )
+        ArrowPreference(
+            title = stringResource(R.string.engine_settings_xsys4_audit),
+            summary = optDescription,
+            enabled = !auditing,
+            onClick = {
+                auditing = true
+                scope.launch {
+                    try {
+                        auditError = EngineLauncher.auditXs4(context, game).toErrorState(context)
+                    } finally {
+                        auditing = false
+                    }
+                }
+            },
+        )
+    }
+    auditError?.let { LaunchErrorDialog(it) { auditError = null } }
+}
+
 @Composable
 private fun OverrideText(
     label: String,
@@ -3162,6 +3318,7 @@ private fun OverrideText(
     keyboardType: KeyboardType = KeyboardType.Text,
     summaryOverride: String? = null,
     emptyLabel: String = stringResource(R.string.engine_settings_winlator_follow_container),
+    resetLabel: String = stringResource(R.string.engine_settings_follow_global),
     onSet: (String?) -> Unit,
 ) {
     var showDialog by remember { mutableStateOf(false) }
@@ -3238,7 +3395,7 @@ private fun OverrideText(
             dismissButton = {
                 Row {
                     DialogTextButton(
-                        text = stringResource(R.string.engine_settings_follow_global),
+                        text = resetLabel,
                         onClick = { onSet(null); showDialog = false },
                     )
                     DialogTextButton(

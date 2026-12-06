@@ -360,6 +360,18 @@ private fun SaveManagementContent(
         }
     }
 
+    val legacyResult = stringResource(R.string.save_xsys4_legacy_result)
+    val legacyEmpty = stringResource(R.string.save_xsys4_legacy_empty)
+    val legacyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null && game.engine == EngineType.XSYS4) {
+            runSaveTask {
+                val result = manager.importLegacyXs4Saves(game, uri)
+                if (result.copied == 0 && result.conflicts == 0) legacyEmpty
+                else legacyResult.format(result.copied, result.conflicts)
+            }
+        }
+    }
+
     @Composable
     fun ListBody(listModifier: Modifier, listPadding: PaddingValues) {
             LazyColumn(
@@ -531,6 +543,17 @@ private fun SaveManagementContent(
                                     importLauncher.launch("application/zip")
                                 }),
                             )
+                            if (game.engine == EngineType.XSYS4) {
+                                AppNavItem(
+                                    title = stringResource(R.string.save_xsys4_legacy_title),
+                                    summary = stringResource(R.string.save_xsys4_legacy_summary),
+                                    showLeadingIcon = false,
+                                    showArrow = false,
+                                    drawSurface = false,
+                                    indication = null,
+                                    onClick = if (taskRunning || !canManageFiles) null else ({ legacyPicker.launch(null) }),
+                                )
+                            }
                             AppNavItem(
                                 title = stringResource(R.string.save_delete_title),
                                 showLeadingIcon = false,
