@@ -135,6 +135,7 @@ import com.tyranor.next.core.updater.UpdateDownloadResult
 import com.tyranor.next.ui.cover.CoverScraperSettingsActivity
 import com.tyranor.next.ui.common.motion.startActivityWithPageTransition
 import com.tyranor.next.ui.common.page.AppPage
+import com.tyranor.next.ui.common.page.LocalBaseInteractive
 import com.tyranor.next.ui.common.page.rememberPagePush
 import java.io.File
 import java.util.Locale
@@ -716,7 +717,8 @@ fun SettingsScreen(
         )
     }
 
-    updateAvailable?.let { update ->
+    val update = updateAvailable
+    if (update != null && LocalBaseInteractive.current) {
         val downloadPhase = updateDownloadPhase
         AppAlertDialog(
             onDismissRequest = { closeUpdateDialog() },

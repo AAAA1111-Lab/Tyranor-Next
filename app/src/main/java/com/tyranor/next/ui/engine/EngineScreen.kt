@@ -137,7 +137,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import com.tyranor.next.ui.common.motion.MotionMode
 import com.tyranor.next.ui.common.motion.HiddenPageAlpha
-import com.tyranor.next.ui.common.motion.AlwaysVisible
 import com.tyranor.next.ui.common.motion.ProvideSceneVisibility
 import com.tyranor.next.ui.common.motion.skipDrawWhenHidden
 import com.tyranor.next.ui.common.motion.tabPageTransform
@@ -1118,7 +1117,7 @@ internal fun EnginePageHost(
                 modulateAlpha = true,
             )
             .then(
-                if (MotionMode.enhanced) Modifier.skipDrawWhenHidden(sceneVisible) else Modifier,
+                Modifier.skipDrawWhenHidden(sceneVisible),
             )
             .then(
                 if (!interactive) {
@@ -1135,7 +1134,7 @@ internal fun EnginePageHost(
                 },
             ),
         content = {
-            ProvideSceneVisibility(if (MotionMode.enhanced) sceneVisible else AlwaysVisible) { content() }
+            ProvideSceneVisibility(sceneVisible) { content() }
         },
     )
 }

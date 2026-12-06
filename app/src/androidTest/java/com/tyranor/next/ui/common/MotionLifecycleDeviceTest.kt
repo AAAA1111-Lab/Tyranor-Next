@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
@@ -50,8 +51,10 @@ import com.tyranor.next.ui.common.motion.rememberEntranceState
 import com.tyranor.next.ui.common.motion.rememberPageDepth
 import com.tyranor.next.ui.common.page.AppPage
 import com.tyranor.next.ui.common.page.HostBackGuard
+import com.tyranor.next.ui.common.page.LocalBaseInteractive
 import com.tyranor.next.ui.common.page.PageStackHost
 import com.tyranor.next.ui.common.page.PageStackHostState
+import com.tyranor.next.ui.common.page.SavedPageStack
 import com.tyranor.next.ui.common.page.blockCoveredPageFocus
 import com.tyranor.next.ui.common.page.rememberPageStackHost
 import com.tyranor.next.ui.main.MainTabMotion
@@ -112,6 +115,56 @@ class MotionLifecycleDeviceTest {
             }
             dispatcher.onBackPressed()
             assertEquals(1, leaveRequests)
+        }
+    }
+
+    @Test
+    fun pendingBaseContentWaitsUntilTheReturningPageSettles() {
+        MotionDeviceAcceptance.require()
+        val owner = resumedOwner()
+        val pendingContent = "pending update"
+        val visibilityDuringPop = mutableListOf<Boolean>()
+        var pending by mutableStateOf(false)
+        var transitionScale = 0f
+        lateinit var host: PageStackHostState
+        compose.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                val holder = rememberSaveableStateHolder()
+                val pageStack = remember(holder) {
+                    PageStackHostState(holder, { transitionScale }, Lifecycle.State.RESUMED)
+                }
+                val backGuard = remember { HostBackGuard() }
+                SideEffect { host = pageStack }
+                DisposableEffect(pageStack) {
+                    onDispose { pageStack.release() }
+                }
+                PageStackHost(pageStack, backGuard, locked = false, onLeaveBase = {}) {
+                    val visible = pending && LocalBaseInteractive.current
+                    val observingPop = pending && pageStack.popping
+                    SideEffect {
+                        if (observingPop) visibilityDuringPop += visible
+                    }
+                    if (visible) BasicText(pendingContent)
+                }
+            }
+        }
+
+        compose.runOnIdle { assertTrue(host.push(AppPage.About)) }
+        compose.runOnIdle { pending = true }
+        compose.onNodeWithText(pendingContent).assertDoesNotExist()
+        compose.runOnIdle {
+            transitionScale = 6f
+            assertTrue(host.onBackPressed())
+            assertTrue(host.popping)
+            assertFalse(host.baseCovered)
+        }
+        compose.waitUntil(timeoutMillis = 6_000) {
+            compose.onAllNodes(hasText(pendingContent)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(pendingContent).assertExists()
+        compose.runOnIdle {
+            assertTrue("The returning page must be observed before it settles", visibilityDuringPop.isNotEmpty())
+            assertFalse("Pending content must stay hidden throughout the return", visibilityDuringPop.any { it })
         }
     }
 
@@ -245,6 +298,48 @@ class MotionLifecycleDeviceTest {
             assertTrue(host.onBackPressed())
             assertFalse(registry.performSave().toString().contains(draft))
         }
+    }
+
+    @Test
+    fun skippedRouteDoesNotRestoreItsDraftWhenAnotherPageReusesTheId() {
+        MotionDeviceAcceptance.require()
+        val oldId = 1L
+        val oldDraft = "retired route draft"
+        val newDraft = "new route draft"
+        var phase by mutableIntStateOf(0)
+        lateinit var host: PageStackHostState
+        compose.setContent {
+            val holder = rememberSaveableStateHolder()
+            if (phase == 0) {
+                holder.SaveableStateProvider(oldId) { BasicText(rememberSaveable { oldDraft }) }
+            } else if (phase == 2) {
+                val pageStack = remember(holder) {
+                    PageStackHostState(
+                        holder, { 0f }, Lifecycle.State.RESUMED,
+                        saved = SavedPageStack(listOf(oldId), listOf("retired-route")),
+                    )
+                }
+                SideEffect { host = pageStack }
+                DisposableEffect(pageStack) {
+                    onDispose { pageStack.release() }
+                }
+                pageStack.entries.forEach { entry ->
+                    holder.SaveableStateProvider(entry.id) { BasicText(rememberSaveable { newDraft }) }
+                }
+            }
+        }
+
+        compose.onNodeWithText(oldDraft).assertExists()
+        compose.runOnIdle { phase = 1 }
+        compose.runOnIdle { phase = 2 }
+        compose.runOnIdle {
+            assertTrue(host.entries.isEmpty())
+            assertTrue(host.push(AppPage.About))
+            PageTransitions.notifyPushStarted()
+            assertEquals(oldId, host.entries.single().id)
+        }
+        compose.onNodeWithText(newDraft).assertExists()
+        compose.onNodeWithText(oldDraft).assertDoesNotExist()
     }
 
     @Test

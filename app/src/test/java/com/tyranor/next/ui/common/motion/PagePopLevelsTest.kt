@@ -89,6 +89,8 @@ class PagePopLevelsTest {
         assertEquals(0, calls)
         levels.pop(live)
         assertEquals(1, calls)
+        levels.pop(abandoned)
+        assertEquals(1, calls)
     }
 
     @Test fun failedPushCancelsOnlyItsTokenAndDisposedCallbacksStayRemoved() {

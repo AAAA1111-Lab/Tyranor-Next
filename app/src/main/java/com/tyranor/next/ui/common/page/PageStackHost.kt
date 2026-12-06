@@ -206,11 +206,15 @@ internal class PageStackHostState internal constructor(
     private fun restore(saved: SavedPageStack): List<PageStackEntry> {
         if (saved.ids.isEmpty()) return emptyList()
         val pages = saved.ids.zip(saved.keys).mapNotNull { (id, key) ->
-            appPageFromKey(key)?.let { id to it }
+            appPageFromKey(key)?.takeIf { it in SameWindowPages }?.let { id to it }
         }
-        if (pages.isEmpty()) return emptyList()
         logic.restore(pages)
         val restored = logic.snapshot()
+        // 被跳过的层不能留下草稿，否则其 id 可能被下一次推入复用。
+        val restoredIds = restored.mapTo(HashSet(restored.size)) { it.id }
+        for (id in saved.ids) {
+            if (id !in restoredIds) saveableStateHolder.removeState(id)
+        }
         for (entry in restored) {
             val lifecycle = minLifecycleState(parentState, entry.state.lifecycleState)
             hosts[entry.id] = PageLayerHost(initial = lifecycle, enter = PageEnter(initial = 1f))
@@ -392,6 +396,9 @@ private val SavedPageStackSaver: Saver<SavedPageStack, Any> = Saver(
 /** 基座（主界面）是否被同窗口二级页盖住：首页 WebView 与引导锚点据此判断自己是否还在前台。 */
 internal val LocalBaseCovered = compositionLocalOf { false }
 
+/** 基座可以打开窗口级弹窗，侧推时即使已经露出也要等到停稳。 */
+internal val LocalBaseInteractive = compositionLocalOf { true }
+
 /**
  * 创建同窗口二级页宿主：栈本身可保存（进程重建 / 系统重建后按原顺序恢复、不重播入场），
  * 每层的内容状态由 `RememberSaveableStateHolder` 持有。
@@ -414,6 +421,7 @@ internal fun rememberPageStackHost(): PageStackHostState {
     }
     // 快照同步写回（推入 / 返回开始 / 收尾）：返回一开始这一层就离开可保存快照，不经过协程延迟
     DisposableEffect(state) {
+        saved = state.saveSnapshot()
         state.onSnapshotChanged = { snapshot -> saved = snapshot }
         onDispose { state.onSnapshotChanged = null }
     }
@@ -501,7 +509,10 @@ internal fun PageStackHost(
                 // 基座也有一份自己的揭开归属：在基座里换肤（如外观主题）后立即推入二级页时，
                 // 旧画面 / 缩放随基座一起让位，不会盖在新页上。触摸圆心仍由窗口根部的宿主记录。
                 ThemeRevealHost(layer = state.baseHost, recordTouch = false, drawOverlayWhen = baseDrawing) {
-                    CompositionLocalProvider(LocalPageReleaseNeedsFrame provides baseReleaseNeedsFrame) {
+                    CompositionLocalProvider(
+                        LocalPageReleaseNeedsFrame provides baseReleaseNeedsFrame,
+                        LocalBaseInteractive provides (!state.sliding && state.entries.isEmpty()),
+                    ) {
                         base()
                     }
                 }

@@ -749,8 +749,7 @@ internal fun MainTabPageHost(
   val pageInteractive = selected &&
     (if (MotionMode.enhanced) pageSettled else !pageTransition.isRunning)
   // 隐藏页（alpha=0）不把内容画进显示列表（见 skipDrawWhenHidden）。Web 首页（WebView）的原生视图靠 Compose 的绘制回调
-  // 才画出来，不参与；「普通」档保持原样
-  val gateHiddenDraw = MotionMode.enhanced && allowHiddenDraw
+  // 才画出来，不参与
   val pageShown by remember(motion) { derivedStateOf { motion.alpha.value > HiddenPageAlpha } }
   val pageSelected by rememberUpdatedState(selected)
   // 「这一页真的画在屏幕上」的唯一判据：skipDrawWhenHidden 与本页无限动效（breathing / shimmerSweep）的挂起共用同一个实例，
@@ -772,7 +771,7 @@ internal fun MainTabPageHost(
         alpha = { motion.alpha.value },
       )
       .then(
-        if (gateHiddenDraw) {
+        if (allowHiddenDraw) {
           Modifier.skipDrawWhenHidden(sceneVisible)
         } else {
           Modifier
@@ -795,7 +794,7 @@ internal fun MainTabPageHost(
       ),
   ) {
     ProvideEntranceAndBackdrop(entrance, overlay) {
-      ProvideSceneVisibility(if (gateHiddenDraw) sceneVisible else AlwaysVisible) { content(pageActive) }
+      ProvideSceneVisibility(if (allowHiddenDraw) sceneVisible else AlwaysVisible) { content(pageActive) }
     }
   }
 }

@@ -3,7 +3,6 @@ package com.tyranor.next.ui.common.page
 import android.os.Handler
 import android.os.Looper
 import com.tyranor.next.ui.common.HotStartGuardTimeoutMillis
-import com.tyranor.next.ui.common.motion.MotionMode
 
 /**
  * 「从多任务 / 桌面切回后立刻返回」的热启动守卫（同窗口版）。
@@ -50,7 +49,7 @@ internal class HostBackGuard {
         resumeCount++
         childLaunched = false
         cancel()
-        if (resumedFromOutside && MotionMode.enhanced && hasPages?.invoke() == true) {
+        if (resumedFromOutside && hasPages?.invoke() == true) {
             armed = true
             handler.postDelayed(timeout, HotStartGuardTimeoutMillis)
         }
