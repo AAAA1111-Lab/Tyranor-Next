@@ -1148,7 +1148,7 @@
     <string name="launch_error_xs4_save_path_not_directory">存档路径存在但不是目录：%1$s</string>
     <string name="launch_error_xs4_save_dir_unavailable">无法创建存档目录：%1$s</string>
     <string name="launch_error_xs4_external_unavailable">外部存储不可用，无法使用独立存档目录</string>
-    <string name="launch_error_xs4_ini_missing">未找到 System40.ini / AliceStart.ini，无法启动 System4 游戏</string>
+    <string name="launch_error_xs4_ini_missing">找不到可用的 System4 启动文件。请在「启动文件」中选择 INI 或 AIN。</string>
     <string name="launch_error_xs4_gles3_required">需要支持 OpenGL ES 3.0 的设备</string>
 
     <string name="archive_title">解包 / 封包</string>

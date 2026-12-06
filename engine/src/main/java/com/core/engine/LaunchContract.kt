@@ -246,7 +246,7 @@ object LaunchContract {
     /** 独立存档布尔（供宿主日志/诊断用；路径以 [XS4_SAVE_DIR] 为准）。 */
     const val XS4_SCOPED_SAVE_DIR = "xs4_scoped_save_dir"
 
-    /** 文本编码：`sjis`（默认）| `gbk`，映射为 `--encoding`；非白名单值由宿主回落 `sjis`。 */
+    /** 文本编码 `sjis` / `gbk`；缺省由游戏配置决定。 */
     const val XS4_ENCODING = "xs4_encoding"
 
     /** 自定义 gothic 字体**绝对路径**（仅用户导入时下发；宿主校验失败回落内置映射）。 */
@@ -258,8 +258,18 @@ object LaunchContract {
     /** 手柄：`auto`（默认，不传 `--joypad`）| `on` | `off`。 */
     const val XS4_JOYPAD = "xs4_joypad"
 
-    /** 跳字延迟（int 毫秒；0 = 引擎默认，不传 `--msgskip-delay`）。 */
+    /** 跳字延迟（int 毫秒；缺省使用游戏配置，0 表示不延迟）。 */
     const val XS4_MSGSKIP_DELAY = "xs4_msgskip_delay"
+
+    const val XS4_ENTRY = "xs4_entry"
+    const val XS4_FNL_PATH = "xs4_fnl_path"
+    const val XS4_GOTHIC_INDEX = "xs4_gothic_index"
+    const val XS4_MINCHO_INDEX = "xs4_mincho_index"
+    const val XS4_FONT_SCALE = "xs4_font_scale"
+    const val XS4_PROPORTIONAL = "xs4_proportional"
+    const val XS4_SAVE_FORMAT = "xs4_save_format"
+    const val XS4_ECHO_MESSAGE = "xs4_echo_message"
+
 
     // ---------- framebuffer 引擎（RealLive / AVG32 / UK2） ----------
 

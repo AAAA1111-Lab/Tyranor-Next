@@ -1822,15 +1822,15 @@ private fun LazyListPlaceholder(
                 )
                 FontPreference(
                     label = stringResource(R.string.engine_settings_xsys4_font_gothic_title),
-                    value = xs4FontGothic.ifBlank { stringResource(R.string.engine_settings_builtin_font) },
-                    followLabel = stringResource(R.string.engine_settings_use_builtin_font),
+                    value = xs4FontGothic.ifBlank { stringResource(R.string.engine_settings_xsys4_game_config) },
+                    followLabel = stringResource(R.string.engine_settings_xsys4_game_config),
                     onFollow = onXs4FontGothicFollow,
                     onPick = onXs4FontGothicPick,
                 )
                 FontPreference(
                     label = stringResource(R.string.engine_settings_xsys4_font_mincho_title),
-                    value = xs4FontMincho.ifBlank { stringResource(R.string.engine_settings_builtin_font) },
-                    followLabel = stringResource(R.string.engine_settings_use_builtin_font),
+                    value = xs4FontMincho.ifBlank { stringResource(R.string.engine_settings_xsys4_game_config) },
+                    followLabel = stringResource(R.string.engine_settings_xsys4_game_config),
                     onFollow = onXs4FontMinchoFollow,
                     onPick = onXs4FontMinchoPick,
                 )

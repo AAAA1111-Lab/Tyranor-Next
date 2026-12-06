@@ -13,7 +13,7 @@
 #
 # 步骤（幂等可重跑；依赖以 staging 前缀 stamp 判定是否跳过）
 #   1) 源码：`--src` 指向本地 xsystem4 checkout（只读复用，克隆一份到构建目录）；缺省 clone fork；
-#      两种情况都检出目标 commit（`--ref`，缺省固定基线），并拉取 libsys4 / libsndfile(xsystem4 分支) 固定 commit；
+#      两种情况都检出目标 commit（`--ref`，缺省固定基线），在固定基线上应用宿主补丁，再拉取固定依赖；
 #   2) 依赖下载：§2.2 全表 + cglm；SHA1/SHA256 校验，失败即退出；SDL2 仅取头文件；
 #      `libSDL2x.so` 必须与 `engine/xsystem35/BUILD.md` 记录的入库产物 SHA-256 一致；
 #   3) staging 构建：ogg / vorbis / freetype / libjpeg-turbo / libwebp / libpng / libdeflate /
@@ -56,10 +56,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 XSYS4_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${XSYS4_DIR}/../.." && pwd)"
 HOST_CMAKE_DIR="${XSYS4_DIR}/android-host/cmake"
+HOST_PATCH="${XSYS4_DIR}/patches/0001-android-host-options.patch"
 
 # ---- 固定基线（与 BUILD.md §1 一致） ---------------------------------------
 FORK_URL="https://github.com/Weiss-UltimateSavior/xsystem4"
-FORK_COMMIT="46f7c253d63d7b513516f42af027419314cbf047"
+FORK_COMMIT="4caecfd7a524e3edc6412b962b4c28ebdaabf929"
 LIBSYS4_URL="https://github.com/Weiss-UltimateSavior/libsys4"
 LIBSYS4_COMMIT="e2bf438d0156a2ca70fc6018fddf7c870794a2ca"
 LIBSNDFILE_URL="https://github.com/Weiss-UltimateSavior/libsndfile"
@@ -304,6 +305,14 @@ else
         git clone -q "${FORK_URL}" "${XS4_SRC}"
     fi
 fi
+# 构建目录可复用。还原上次应用的补丁，随后拒绝使用含其它未提交源码改动的克隆。
+if [ "$(git -C "${XS4_SRC}" rev-parse HEAD)" = "${FORK_COMMIT}" ] &&
+   ! git -C "${XS4_SRC}" diff --quiet --ignore-submodules=all HEAD &&
+   git -C "${XS4_SRC}" apply --reverse --check "${HOST_PATCH}" 2>/dev/null; then
+    git -C "${XS4_SRC}" apply --reverse "${HOST_PATCH}"
+fi
+git -C "${XS4_SRC}" diff --quiet --ignore-submodules=all HEAD ||
+    die "构建克隆含源码改动，请改用新的 --build-dir：${XS4_SRC}"
 # 解析目标 commit：--ref 可给短哈希 / 分支 / tag，在克隆内解析成完整 40 位；
 # 克隆里没有的对象先 fetch（默认 clone 的 origin 是 fork）。
 if ! XS4_TARGET="$(git -C "${XS4_SRC}" rev-parse --verify --quiet "${XS4_REF}^{commit}")"; then
@@ -317,6 +326,10 @@ if [ "$(git -C "${XS4_SRC}" rev-parse HEAD 2>/dev/null || echo none)" != "${XS4_
 fi
 [ "$(git -C "${XS4_SRC}" rev-parse HEAD)" = "${XS4_TARGET}" ] || die "xsystem4 checkout 不在目标 commit ${XS4_TARGET}"
 log "xsystem4 目标 commit：${XS4_TARGET}（--ref ${XS4_REF}）"
+if [ "${XS4_TARGET}" = "${FORK_COMMIT}" ]; then
+    log "应用 Android 宿主补丁：${HOST_PATCH}"
+    git -C "${XS4_SRC}" apply "${HOST_PATCH}"
+fi
 
 # libsys4 子模块：不依赖 git submodule update，不改 .gitmodules（方案 §5.4-0）
 LIBSYS4_DIR="${XS4_SRC}/subprojects/libsys4"

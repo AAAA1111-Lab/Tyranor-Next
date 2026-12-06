@@ -1148,7 +1148,7 @@
     <string name="launch_error_xs4_save_path_not_directory">セーブパスがフォルダではありません：%1$s</string>
     <string name="launch_error_xs4_save_dir_unavailable">セーブフォルダを作成できません：%1$s</string>
     <string name="launch_error_xs4_external_unavailable">外部ストレージが利用できないため、専用セーブフォルダを使用できません</string>
-    <string name="launch_error_xs4_ini_missing">System40.ini / AliceStart.ini が見つからないため System4 ゲームを起動できません</string>
+    <string name="launch_error_xs4_ini_missing">System4 の起動ファイルが見つかりません。「起動ファイル」から INI または AIN を選択してください。</string>
     <string name="launch_error_xs4_gles3_required">OpenGL ES 3.0 対応デバイスが必要です</string>
 
     <string name="archive_title">解凍 / 圧縮</string>

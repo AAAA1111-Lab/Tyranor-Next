@@ -1148,7 +1148,7 @@
     <string name="launch_error_xs4_save_path_not_directory">Save path exists but is not a directory: %1$s</string>
     <string name="launch_error_xs4_save_dir_unavailable">Cannot create save directory: %1$s</string>
     <string name="launch_error_xs4_external_unavailable">External storage unavailable; cannot use the scoped save directory</string>
-    <string name="launch_error_xs4_ini_missing">System40.ini / AliceStart.ini not found; cannot start this System4 game</string>
+    <string name="launch_error_xs4_ini_missing">No usable System4 entry was found. Choose an INI or AIN from Launch file.</string>
     <string name="launch_error_xs4_gles3_required">A device with OpenGL ES 3.0 support is required</string>
 
     <string name="archive_title">Unpack / Pack</string>
