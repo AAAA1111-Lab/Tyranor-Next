@@ -899,6 +899,8 @@
     <string name="engine_settings_age_no_mods">纯净模式（禁用模组）</string>
     <string name="engine_settings_age_allow_bmp_as_agf">允许 BMP 作为 AGF 贴图</string>
     <string name="engine_settings_age_touch_controls">触控按键</string>
+    <string name="engine_settings_age_card">AGE 外置模块</string>
+    <string name="engine_settings_age_module_description">AGE 引擎由独立的 Tyranor Next AGE 宿主 APK 运行（基于 OpenMaidEngine，与内置 System4 相互独立），以下设置默认跟随全局；存档位于该宿主的私有数据目录，本应用无法管理。</string>
     <string name="external_yuris_module_name">YU-RIS</string>
     <string name="external_rpgm_resolve_dir_failed">无法解析 RPGM 游戏目录真实路径，外置 RPGM 模块无法启动</string>
 

@@ -899,6 +899,8 @@
     <string name="engine_settings_age_no_mods">Clean mode (disable mods)</string>
     <string name="engine_settings_age_allow_bmp_as_agf">Allow BMP as AGF textures</string>
     <string name="engine_settings_age_touch_controls">Touch controls</string>
+    <string name="engine_settings_age_card">AGE external module</string>
+    <string name="engine_settings_age_module_description">AGE games run in the standalone Tyranor Next AGE host APK (powered by OpenMaidEngine, separate from built-in System4). Settings below follow global defaults; saves live inside the host APK private storage and are managed by the host.</string>
     <string name="external_yuris_module_name">YU-RIS</string>
     <string name="external_rpgm_resolve_dir_failed">Unable to resolve the real path for the RPGM game directory, so the external RPGM module cannot start</string>
 

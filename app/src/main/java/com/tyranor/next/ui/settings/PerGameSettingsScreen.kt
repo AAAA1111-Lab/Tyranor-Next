@@ -2240,6 +2240,12 @@ private fun PerGameSettingsView(
                         val global = remember { EngineSettingsStore.loadAge(ctx) }
                         SectionCard(stringResource(R.string.engine_settings_age_title)) {
                             AgeSettingsRows(age, global) { age = it }
+                            Text(
+                                stringResource(R.string.engine_settings_age_module_description),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
                         }
                     }
                     EngineType.EASYRPG -> item {

@@ -899,6 +899,8 @@
     <string name="engine_settings_age_no_mods">クリーンモード（MOD 無効）</string>
     <string name="engine_settings_age_allow_bmp_as_agf">BMP を AGF 画像として読み込む</string>
     <string name="engine_settings_age_touch_controls">タッチ操作</string>
+    <string name="engine_settings_age_card">AGE 外部モジュール</string>
+    <string name="engine_settings_age_module_description">AGE エンジンは独立した Tyranor Next AGE ホスト APK（OpenMaidEngine ベース、内蔵 System4 とは別系統）で動作します。下の設定は通常グローバル設定を引き継ぎ、セーブデータはホスト側の専用領域で管理されます。</string>
     <string name="external_yuris_module_name">YU-RIS</string>
     <string name="external_rpgm_resolve_dir_failed">RPGM ゲームフォルダ実パスを解析できないため、外部 RPGM モジュールを起動できません</string>
 
