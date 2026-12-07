@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 接入 AGE（OpenMaidEngine）外置 APK 引擎模块（#267）：支持读取宿主 `tyn/profiles.json`（回退内置 13 作品身份表）与 `SYS4INI.BIN`（`S4IC` 文件头 + `.alf` 回退）识别并保持与 `XSYS4` 互斥；引擎页 GAL 分类新增卡片横幅、下载与 `ExternalEngineUpdateChecker` 版本更新检查；提供渲染后端、中文文本模式、语言、禁用 Mod、BMP 作为 AGF 与虚拟按键的全局/单游戏覆盖设置。
+
 - 工具页新增「游戏图片资源隐藏」，可为已入库的游戏目录批量写入 `.nomedia`，并提示开始和处理结果（#263）。
 
 - Android CI 与 Beta 发版构建时拉取上游 siglus_rs 的最新 `main`，编译 Siglus、RealLive、AVG32 和 UK2 共用的运行库。构建验证两套 JNI 桥需要的函数类型和符号导出，Beta 随 APK 附上实际源码提交与运行库校验值。

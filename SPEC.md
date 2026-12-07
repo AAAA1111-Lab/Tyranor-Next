@@ -129,6 +129,7 @@
 | Ruffle / Flash | 顶层 `.swf`；根 `index.html/index.htm` + 唯一 SWF 的叶子目录 | 外置 Ruffle APK；一 SWF 一条记录 |
 | MAGES.（impacto） | 按精确大小写的条目命中 profile，恰好一个（或同一语言变体族）全命中才识别；规则优先从已安装的宿主读取（`tyn/profiles.json`），否则用内置目录表：上游 profile（`chlcc`、`cclcc`、`cclcc-switch`、`mo6tw`、`dash`、`rne`；其中 `mo6tw` 是 PS3 版数据、`cclcc` 是 PS4 版、`cclcc-switch` 是 Switch 版）看根目录条目名；Windows／Steam 版《秋之回忆6》（`mo6tw-pc*`）为根目录 `game.exe` + `data/` 内的 `script.cpk`、`mes00.cpk`；Steam 版 STEINS;GATE（`sg-pc`）为 `Game.exe` + `USRDIR/` 内的 `script.mpk`、`system.mpk`，且没有 `USRDIR/mpk_bg.lst`；Steam 版 STEINS;GATE 0（`sg0-pc`）在此基础上有 `USRDIR/mpk_bg.lst`。像 MAGES. 但没有 profile 的目录列为「暂不支持」，可尝试运行 | 外置 Impacto 宿主 APK（宿主仓库固定上游 impacto 并应用其补丁系列；`mo6tw-pc*` 需宿主 0.2.0、`sg-pc` 需 0.3.0 及以上、`sg0-pc` 需 versionCode 11 及以上） |
 | ShiinaRio | 根目录 `RIO.INI` + 至少一个有 WARC 1.0–1.7 文件头的 `.war`，文件名不区分大小写 | 外置 OpenShiina 宿主 APK，Android 11+ |
+| AGE | 根目录存在有效 `SYS4INI.BIN`（至少 264 字节且前 4 字节为 `S4IC`；须先排除 AliceSoft System4 `System40.ini` / `AliceStart.ini`），优先按已安装宿主 `tyn/profiles.json`（回退内置 13 个身份）精确匹配 `(catalogRevision, title)`；未命中时同目录须另有 `.alf` 才按 `DIR` 占位识别 | 外置 OpenMaidEngine 宿主 APK（`SIRENA-Core/Tyranor-Next-AGE`，包名 `com.tyranor.next.age`） |
 | 第三方运行时模块 | 已安装的 `com.tyranor.runtime.*` APK + 模块 `res/raw` 扫描描述 | 显式组件交棒游戏文件夹，模块自行运行 |
 | YU-RIS | YPF/DLL/配置组合 | 外置宿主 APK（`SIRENA-Core/Tyranor-Next-YU-RIS`，内核 yuris-kernel） |
 | CatSystem2 | INT/CST/HG3 等组合 | 外置 Winlator |
@@ -212,6 +213,14 @@ MAGES. 引擎（经开源重新实现项目 impacto）由外置 Impacto 宿主 A
 - 根目录需要 `RIO.INI` 和至少一个匹配 WARC 1.0–1.7 文件头的 `.war` 文件。安装宿主后，扫描从其 APK 资产 `tyn/games.json` 读取已登记的入口映射，唯一方案命中时优先记录对应的 `.exe`，其次记录 `.war`。未安装、目录表不可用或命中多个方案时，仍按游戏目录入库，由宿主解析方案。启动目录型记录时重新读取宿主目录表，可补上安装前未解析的入口。
 - 引擎页 GAL 分类提供宿主下载和正式版本更新提示。使用 `com.tyranor.next.action.LAUNCH_SHIINARIO` 显式启动 `com.tyranor.next.shiinario.ShiinaRioLaunchActivity`，下发协议版本 1、游戏绝对路径、标题、应用语言及生效设置，需要对应应用取得共享存储访问权限。宿主最低版本为 0.1.1（versionCode 2），该版本修复了旧宿主的 AppCompat 启动崩溃。
 - 全局设置与单游戏覆盖影响渲染后端、缩放滤镜、FSR 锐化、帧节奏、文件缓存、x86 指令转译、后台暂停、手柄与触控输入、帧率显示、主题及播放器语言。启动时以 `SETTINGS_JSON` 交给宿主。宿主按方案与目录生成游戏键，在其专属目录内管理设置与存档，主 App 不提供 ShiinaRio 的文件存档管理或 WebDAV 同步。
+
+### AGE 外置 APK 引擎模块
+
+- 扫描与消歧：游戏根目录需存在至少 264 字节且前 4 字节为 `S4IC` 魔数的 `SYS4INI.BIN`（8 字节 ASCII revision + 256 字节 CP932/Shift_JIS NUL 结尾标题）。扫描时先计算候选结果并在 `RUFFLE` / `WEB_OTHER` 处阻断（防止附带 `index.html` 或 `.swf` 的 AGE 游戏误落入网页/Flash），最终返回顺序排在 `KIRIKIRI`、`ONS`、`XSYS4` 等既有内置引擎之后以保留正向特征优先级。规则优先读取已安装宿主 `com.tyranor.next.age` 的 `tyn/profiles.json`，未安装或解析失败时回退内置的 13 个 Eushully profile 身份表；按 `(catalogRevision, title)` 精确匹配 `launchTarget = profileId` 与别名 `internal.age`。未命中登记表但根目录至少存在一个 `.alf` 封包文件时，以 `launchTarget = "DIR"` 占位入库；无 `.alf` 且未命中登记表时不识别（从而继续向下扫描子目录）。
+- 获取与更新：引擎页 GAL 分类展示 AGE 卡片，安装链接指向 `https://github.com/SIRENA-Core/Tyranor-Next-AGE/releases/latest/download/Tyranor-Next-AGE.apk`（最低宿主版本 `versionCode 1`），并通过 `ExternalEngineUpdateChecker` 检查 GitHub `v` 前缀正式发布以提示版本更新。
+- 启动协议与路径校验：显式拉起 `com.tyranor.next.age` / `com.tyranor.next.age.AgeLaunchActivity`（Action `com.tyranor.next.action.LAUNCH_AGE`，协议版本 `1`），下发 `GAME_ID`、`GAME_NAME`、`GAME_KEY`（`profileOrTarget + "\n" + normalizedDir` 的 SHA-256；`normalizeGameDirectory` 仅剥离非根目录末尾 `/` 和 `\`，保留目录名末尾空格）、`GAME_DIR`、`SETTINGS_JSON` 和 `LOCALE`；若入库目标为 `"DIR"`，启动前再尝试按宿主目录表解析具体 `profileId`，未解析出明确 `profileId` 时省略 `EXTRA_LAUNCH_TARGET`。路径校验拒绝空路径、非本地绝对路径（如 `content://`）、`.`/`..` 遍历，并按路径段拒绝任何 `Android/obb` 路径及非宿主包名直属的 `Android/data` 路径。
+- 设置与存档边界：支持全局设置与单游戏逐项覆盖，含渲染后端（`gl` / `software`，默认 `gl`）、中文脚本模式（`auto` / `on` / `off`，默认 `auto`）、语言覆盖（跟随 TYN 语言 / `zh-hans` / `zh-hant` / `ja` / `en`，默认空串跟随）、禁用 Mod（`noMods`，默认开）、允许 BMP 作为 AGF（`allowBmpAsAgf`，默认关）及虚拟按键（`touchControls`，默认开）。存档完全由宿主在私有目录管理，主 App 不提供文件存档管理或 WebDAV 同步。
+- 验证状态：已在 MuMu Android 15 x86_64 模拟器完成扫描（`arterial` / `bg0` / `verita` 真实数据）、设置页与从主 App 启动《創刻のアテリアル》至标题画面的验证，并在荣耀手机安装测试包。浅色主题、平板双栏、卡片新横幅截图及真机完整存读档流程尚未补充实机验证，关键解析、排他与序列化行为由 JVM 单测覆盖。
 
 ### 第三方 APK 运行时模块
 
