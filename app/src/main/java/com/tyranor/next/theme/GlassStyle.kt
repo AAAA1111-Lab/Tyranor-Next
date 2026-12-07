@@ -205,6 +205,7 @@ fun Modifier.glassEdgeStroke(
 ): Modifier =
     this.drawWithContent {
         drawContent()
+        if (size.width <= 0f || size.height <= 0f) return@drawWithContent
         drawOutline(
             outline = shape.createOutline(size, layoutDirection, this),
             color = color,
@@ -233,6 +234,7 @@ fun Modifier.glassBorder(
     } else {
         this.drawWithContent {
             drawContent()
+            if (size.width <= 0f || size.height <= 0f) return@drawWithContent
             drawOutline(
                 outline = shape.createOutline(size, layoutDirection, this),
                 color = color,
