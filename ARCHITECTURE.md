@@ -93,7 +93,9 @@ Schema 导出到 `app/schemas/`。v1→v2 及降级仍允许破坏性恢复并�
 
 [ShiinaRioGameCatalog](app/src/main/java/com/tyranor/next/core/game/scan/ShiinaRioGameCatalog.kt) 从宿主 APK 只读加载 `tyn/games.json` 中的入口映射。扫描会话共用目录表快照，WARC 文件头与 `RIO.INI` 提供独立的目录识别依据。[ShiinaRioExternalEngineModule](app/src/main/java/com/tyranor/next/core/engine/external/ShiinaRioExternalEngineModule.kt) 通过固定组件交接给 OpenShiina 宿主。宿主计算游戏键、管理运行配置与私有存档。引擎运行库由独立宿主仓库构建和发布。
 
-外置 APK 引擎模块可声明 `updateSource` 接入 [ExternalEngineUpdateChecker](app/src/main/java/com/tyranor/next/core/engine/external/ExternalEngineUpdateChecker.kt)，MAGES.、EasyRPG、ShiinaRio 与 YU-RIS 使用这条链路。检查器使用已安装 APK 的版本名和 GitHub 正式发布标签判断更新，按发布源在进程内共享结果并合并并发查询。游戏操作抽屉和引擎页消费同一个类型化结果，使用 `ExternalEngineLauncher.openInstallPage` 打开项目的 Releases 页面。
+[AgeGameCatalog](app/src/main/java/com/tyranor/next/core/game/scan/AgeGameCatalog.kt) 优先从已安装的 AGE 外置宿主 APK 只读加载 `tyn/profiles.json`（宿主未安装时回退内置 13 部作品身份表），配合根目录 `SYS4INI.BIN`（264 字节 `S4IC` 魔数与 CP932 标题）及伴生数据文件完成通用识别，并与内置 `XSYS4` 保持完全隔离。[AgeExternalEngineModule](app/src/main/java/com/tyranor/next/core/engine/external/AgeExternalEngineModule.kt) 通过 `com.tyranor.next.action.LAUNCH_AGE` 显式启动 `com.tyranor.next.age.AgeLaunchActivity`，并将 `AgeSettings` 与按 `SHA-256("<profileOrTarget>\n<canonicalDir>")` 计算的 `GAME_KEY` 下发给宿主。
+
+外置 APK 引擎模块可声明 `updateSource` 接入 [ExternalEngineUpdateChecker](app/src/main/java/com/tyranor/next/core/engine/external/ExternalEngineUpdateChecker.kt)，MAGES.、EasyRPG、ShiinaRio、AGE 与 YU-RIS 使用这条链路。检查器使用已安装 APK 的版本名和 GitHub 正式发布标签判断更新，按发布源在进程内共享结果并合并并发查询。游戏操作抽屉和引擎页消费同一个类型化结果，使用 `ExternalEngineLauncher.openInstallPage` 打开项目的 Releases 页面。
 
 [RenPy86ExternalEngineModule](app/src/main/java/com/tyranor/next/core/engine/external/RenPy86ExternalEngineModule.kt) 是登记在内置注册表里的 Ren'Py 8.6 运行时。它的 APK 同时符合第三方 APK 运行时模块的发现条件，启动沿用 `RuntimeModuleContract` 的 v1 action 与 extras（限定包名，不走 `RuntimeModuleLauncher`），设置来自 `EngineSettingsResolver` 的 `renpy86` 分区。不声明 `updateSource`，更新由运行时自己检查。`ExternalEngineModuleRegistry.isRegisteredPackage` 让第三方模块发现排除这类包，同一个 APK 只有内置身份。版本路由由 `ExternalEngineModuleRegistry.resolveRenpyModule` 决定，`EngineLauncher` 启动前用 `RenPyVersionDetector.detectFromScriptVersion` 修正扫描记录。
 

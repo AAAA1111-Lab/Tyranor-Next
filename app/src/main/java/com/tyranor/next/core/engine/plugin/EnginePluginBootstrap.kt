@@ -112,6 +112,7 @@ object EnginePluginBootstrap {
             EngineType.IMPACTO,
             EngineType.EASYRPG,
             EngineType.SHIINARIO,
+            EngineType.AGE,
             EngineType.PSP,
             EngineType.NINTENDO_SWITCH,
             EngineType.RUNTIME_MODULE,

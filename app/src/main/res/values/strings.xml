@@ -884,6 +884,21 @@
     <string name="engine_settings_shiinario_theme_white">白色</string>
     <string name="engine_settings_shiinario_language">播放器语言</string>
     <string name="engine_settings_shiinario_follow_app">跟随应用语言</string>
+    <string name="external_age_module_name">AGE</string>
+    <string name="engine_settings_age_title">AGE 引擎设置</string>
+    <string name="engine_settings_age_runtime">运行时设置</string>
+    <string name="engine_settings_age_renderer_software">软件渲染</string>
+    <string name="engine_settings_age_chinese_text">中文文本解码</string>
+    <string name="engine_settings_age_chinese_auto">自动识别</string>
+    <string name="engine_settings_age_chinese_on">强制启用</string>
+    <string name="engine_settings_age_chinese_off">关闭</string>
+    <string name="engine_settings_age_language">文本语言</string>
+    <string name="engine_settings_age_follow_app">跟随应用语言</string>
+    <string name="engine_settings_age_lang_zh_hans">简体中文</string>
+    <string name="engine_settings_age_lang_zh_hant">繁體中文</string>
+    <string name="engine_settings_age_no_mods">纯净模式（禁用模组）</string>
+    <string name="engine_settings_age_allow_bmp_as_agf">允许 BMP 作为 AGF 贴图</string>
+    <string name="engine_settings_age_touch_controls">触控按键</string>
     <string name="external_yuris_module_name">YU-RIS</string>
     <string name="external_rpgm_resolve_dir_failed">无法解析 RPGM 游戏目录真实路径，外置 RPGM 模块无法启动</string>
 

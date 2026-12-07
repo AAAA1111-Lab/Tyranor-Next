@@ -884,6 +884,21 @@
     <string name="engine_settings_shiinario_theme_white">White</string>
     <string name="engine_settings_shiinario_language">Player language</string>
     <string name="engine_settings_shiinario_follow_app">Follow app language</string>
+    <string name="external_age_module_name">AGE</string>
+    <string name="engine_settings_age_title">AGE engine settings</string>
+    <string name="engine_settings_age_runtime">Runtime settings</string>
+    <string name="engine_settings_age_renderer_software">Software</string>
+    <string name="engine_settings_age_chinese_text">Chinese text decoding</string>
+    <string name="engine_settings_age_chinese_auto">Auto-detect</string>
+    <string name="engine_settings_age_chinese_on">Always on</string>
+    <string name="engine_settings_age_chinese_off">Off</string>
+    <string name="engine_settings_age_language">Language</string>
+    <string name="engine_settings_age_follow_app">Follow app language</string>
+    <string name="engine_settings_age_lang_zh_hans">Simplified Chinese</string>
+    <string name="engine_settings_age_lang_zh_hant">Traditional Chinese</string>
+    <string name="engine_settings_age_no_mods">Clean mode (disable mods)</string>
+    <string name="engine_settings_age_allow_bmp_as_agf">Allow BMP as AGF textures</string>
+    <string name="engine_settings_age_touch_controls">Touch controls</string>
     <string name="external_yuris_module_name">YU-RIS</string>
     <string name="external_rpgm_resolve_dir_failed">Unable to resolve the real path for the RPGM game directory, so the external RPGM module cannot start</string>
 
