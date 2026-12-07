@@ -42,8 +42,8 @@ object GamePathUtils {
         }
     }
 
-    /** 含 provider 查询的路径解析。文件或目录是否可读由调用方验证。 */
-    internal fun resolveLocalPath(context: Context, uriText: String): String? {
+    /** 含 provider 查询的路径解析。写操作可关闭对其他 provider 的 `_data` 回退。 */
+    internal fun resolveLocalPath(context: Context, uriText: String, allowOtherProviders: Boolean = true): String? {
         safUriToPath(uriText)?.takeIf { it.startsWith('/') }?.let { return it }
         val uri = Uri.parse(uriText)
         if (uri.scheme != "content") return null
@@ -56,7 +56,7 @@ object GamePathUtils {
                 queryDataPath(context, ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, mediaId))
             }
         }
-        return queryDataPath(context, uri)
+        return if (allowOtherProviders) queryDataPath(context, uri) else null
     }
 
     /** 启动与存档共用实际目录判断，可移动存储上的 Kirikiri 可通过 SAF 镜像访问。 */

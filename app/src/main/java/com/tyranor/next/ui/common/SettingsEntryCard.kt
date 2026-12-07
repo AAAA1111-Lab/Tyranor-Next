@@ -44,6 +44,7 @@ internal fun SettingsEntryCard(
     /** 该入口对应的操作正在进行（如检查更新）：图标呼吸并在开始 / 结束时弹一下。 */
     busy: Boolean = false,
     enabled: Boolean = true,
+    showArrow: Boolean = true,
     onClick: () -> Unit,
 ) {
     MiuixCard(
@@ -55,6 +56,7 @@ internal fun SettingsEntryCard(
                 title = title,
                 startAction = { SettingsItemIcon(iconRes, showBadge = showBadge, busy = busy) },
                 enabled = enabled,
+                showArrow = showArrow,
                 onClick = if (enabled) onClick else null,
             )
         }

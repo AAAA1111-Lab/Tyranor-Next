@@ -87,6 +87,12 @@
     <string name="side_panel_title">Miaomiao Tools</string>
     <string name="side_panel_kr2_native_title">Launch kr2 Native</string>
     <string name="side_panel_archive_tool_title">Unpack / Pack Tool</string>
+    <string name="tools_hide_game_images">Hide Game Images</string>
+    <string name="tools_hide_game_images_running">Writing media exclusion files…</string>
+    <string name="tools_hide_game_images_done">Finished hiding all game images</string>
+    <string name="tools_hide_game_images_incomplete">Image hiding finished with write failures (%1$d)</string>
+    <string name="tools_hide_game_images_empty">No game folders to process</string>
+    <string name="tools_hide_game_images_failed">Couldn’t read the game library. Try again.</string>
     <string name="side_panel_input_tool_title">Input &amp; gamepad</string>
     <string name="settings_invalid_theme_color">Transparent, black, white, or gray colors are not supported</string>
 

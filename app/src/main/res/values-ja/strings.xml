@@ -87,6 +87,12 @@
     <string name="side_panel_title">妙妙ツール</string>
     <string name="side_panel_kr2_native_title">kr2 ネイティブを起動</string>
     <string name="side_panel_archive_tool_title">解凍 / 圧縮ツール</string>
+    <string name="tools_hide_game_images">ゲーム画像を非表示</string>
+    <string name="tools_hide_game_images_running">非表示用ファイルを一括作成しています</string>
+    <string name="tools_hide_game_images_done">すべてのゲーム画像の非表示処理が完了しました</string>
+    <string name="tools_hide_game_images_incomplete">一括処理が完了しました。%1$d 個のゲームフォルダに非表示用ファイルを書き込めませんでした</string>
+    <string name="tools_hide_game_images_empty">処理対象のゲームフォルダはありません</string>
+    <string name="tools_hide_game_images_failed">ゲームライブラリを読み込めませんでした。もう一度お試しください</string>
     <string name="side_panel_input_tool_title">入力とゲームパッド</string>
     <string name="settings_invalid_theme_color">透明色、白黒、グレーは使用できません</string>
 
