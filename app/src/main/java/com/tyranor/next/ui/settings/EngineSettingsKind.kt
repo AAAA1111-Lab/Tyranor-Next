@@ -17,6 +17,7 @@ enum class EngineSettingsKind(@param:StringRes val titleRes: Int) {
     IMPACTO(R.string.engine_settings_impacto_title),
     EASYRPG(R.string.engine_settings_easyrpg_title),
     SHIINARIO(R.string.engine_settings_shiinario_title),
+    AGE(R.string.engine_settings_age_title),
     YURIS(R.string.engine_settings_yuris_title),
     SIGLUS(R.string.engine_settings_siglus_title),
     FRAMEBUFFER(R.string.engine_settings_framebuffer_title),
@@ -50,6 +51,7 @@ internal fun engineSettingsKindOf(engine: EngineType): EngineSettingsKind? = whe
     EngineType.IMPACTO -> EngineSettingsKind.IMPACTO
     EngineType.EASYRPG -> EngineSettingsKind.EASYRPG
     EngineType.SHIINARIO -> EngineSettingsKind.SHIINARIO
+    EngineType.AGE -> EngineSettingsKind.AGE
     EngineType.SIGLUS -> EngineSettingsKind.SIGLUS
     EngineType.REALLIVE, EngineType.AVG32, EngineType.UK2 -> EngineSettingsKind.FRAMEBUFFER
     EngineType.FVP -> EngineSettingsKind.FVP
@@ -97,6 +99,7 @@ internal fun EngineSettingsKind.graphicsFamily(): GraphicsFamily? = when (this) 
     EngineSettingsKind.IMPACTO,
     EngineSettingsKind.EASYRPG,
     EngineSettingsKind.SHIINARIO,
+    EngineSettingsKind.AGE,
     EngineSettingsKind.FVP,
     EngineSettingsKind.ETHORNELL,
     EngineSettingsKind.CMVS,

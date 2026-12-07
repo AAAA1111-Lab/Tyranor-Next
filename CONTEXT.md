@@ -73,6 +73,10 @@ _Avoid_: 未识别游戏、未知引擎游戏
 使用 WARC 封包的视觉小说引擎，由独立的 OpenShiina 宿主 APK 在 Tyranor Next 中承载。
 _Avoid_: 把 OpenShiina 当作引擎名
 
+**AGE 引擎（EngineType.AGE）**:
+Eushully（エウシュリー）的 System4 / AGE 引擎系列（根目录含 `SYS4INI.BIN` `S4IC` 目录与 `.ALF` 封包）；由独立外置宿主 APK `com.tyranor.next.age`（`SIRENA-Core/Tyranor-Next-AGE` 承载 `OpenMaidEngine`）运行，并与内置 AliceSoft 的 `System4`（`EngineType.XSYS4`）完全独立。
+_Avoid_: 与 AliceSoft System4（`XSYS4`）混淆、把 OpenMaidEngine 直接当作终端显示名
+
 **第三方 APK 运行时模块（Third-party APK Runtime Module）**:
 用户自行安装、以 `com.tyranor.runtime.` 包名前缀并声明 `com.tyranor.runtime.action.LAUNCH` 的独立 APK，接收游戏文件夹路径自行运行游戏。主 App 负责发现、启用、扫描与交棒，并按模块可选声明提供单游戏配置及游戏目录内的统一存档管理。
 _Avoid_: 插件、外置引擎（指 JoiPlay 时）、外置 APK 引擎模块（指 JoiPlay 注册表体系时）

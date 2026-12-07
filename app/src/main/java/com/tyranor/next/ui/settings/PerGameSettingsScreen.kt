@@ -76,6 +76,7 @@ import com.tyranor.next.core.settings.EngineSettingsStore
 import com.tyranor.next.core.settings.EffectiveEngineSettings
 import com.tyranor.next.core.settings.PerGameSettingsStore
 import com.tyranor.next.core.settings.GodotSettings
+import com.tyranor.next.core.settings.AgeSettings
 import com.tyranor.next.core.settings.ShiinaRioSettings
 import com.tyranor.next.core.game.scan.ImpactoGameCatalog
 import com.tyranor.next.core.settings.EasyRpgOverride
@@ -385,6 +386,15 @@ private fun PerGameSettingsView(
                 PerGameSettingsStore.toShiinaRioOverride(overrideBlob)
             } else {
                 ShiinaRioSettings()
+            },
+        )
+    }
+    var age by remember(gid, game.engine) {
+        mutableStateOf(
+            if (game.engine == EngineType.AGE) {
+                PerGameSettingsStore.toAgeOverride(overrideBlob)
+            } else {
+                AgeSettings()
             },
         )
     }
@@ -951,6 +961,10 @@ private fun PerGameSettingsView(
         if (game.engine == EngineType.RENPY) {
             PerGameSettingsStore.setRenPyOverrides(ctx, gid, renpyVersion, renpy)
             PerGameSettingsStore.setRenPy86Overrides(ctx, gid, renpy86)
+            return
+        }
+        if (game.engine == EngineType.AGE) {
+            PerGameSettingsStore.setAgeOverride(ctx, gid, age)
             return
         }
         if (systemNnn) {
@@ -2220,6 +2234,18 @@ private fun PerGameSettingsView(
                         val global = remember { EngineSettingsStore.loadShiinaRio(ctx) }
                         SectionCard(stringResource(R.string.engine_settings_shiinario_title)) {
                             ShiinaRioSettingsRows(shiinaRio, global) { shiinaRio = it }
+                        }
+                    }
+                    EngineType.AGE -> item {
+                        val global = remember { EngineSettingsStore.loadAge(ctx) }
+                        SectionCard(stringResource(R.string.engine_settings_age_title)) {
+                            AgeSettingsRows(age, global) { age = it }
+                            Text(
+                                stringResource(R.string.engine_settings_age_module_description),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
                         }
                     }
                     EngineType.EASYRPG -> item {

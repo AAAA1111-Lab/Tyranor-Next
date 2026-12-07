@@ -1648,6 +1648,16 @@ object EngineSettingsStore {
         prefs(context).edit().putString(KEY_SHIINARIO_SETTINGS, settings.toJson().toString()).apply()
     }
 
+    private const val KEY_AGE_SETTINGS = "age_settings"
+
+    fun loadAge(context: Context): AgeSettings =
+        AgeSettings.fromStoredJson(prefs(context).getString(KEY_AGE_SETTINGS, null))
+            .withFallback(AgeSettings.Defaults)
+
+    fun saveAge(context: Context, settings: AgeSettings) {
+        prefs(context).edit().putString(KEY_AGE_SETTINGS, settings.toJson().toString()).apply()
+    }
+
     // ---------- MAGES.（impacto）外置宿主 ----------
 
     /**

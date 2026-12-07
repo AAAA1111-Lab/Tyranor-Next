@@ -395,6 +395,11 @@ object EngineSettingsResolver {
             } else {
                 ShiinaRioSettings.Defaults
             },
+            age = if (game.engine == EngineType.AGE) {
+                PerGameSettingsStore.toAgeOverride(override).withFallback(EngineSettingsStore.loadAge(app))
+            } else {
+                AgeSettings.Defaults
+            },
             easyRpg = EffectiveEngineSettings.mergeEasyRpg(
                 EngineSettingsStore.loadEasyRpg(app),
                 PerGameSettingsStore.toEasyRpgOverride(override),
@@ -556,6 +561,7 @@ data class ResolvedEngineSettings(
     val systemNnnExeAnalysis: Boolean = SystemNnnHost.DEFAULT_EXE_ANALYSIS,
     val systemNnnDebugMode: Boolean = SystemNnnHost.DEFAULT_DEBUG_MODE,
     val shiinaRio: ShiinaRioSettings = ShiinaRioSettings.Defaults,
+    val age: AgeSettings = AgeSettings.Defaults,
     val godot: GodotSettings = GodotSettings.Defaults,
 )
 
