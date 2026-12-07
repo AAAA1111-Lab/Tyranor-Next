@@ -60,7 +60,6 @@ object EngineScanner {
     /** AVG32 散装场景 `SEEN###.TXT`（三位数）与 RealLive `SEEN####.TXT`（四位数）。 */
     private val SEEN_SCENE_AVG32_RE = Regex("""^seen\d{3}\.txt$""")
     private val SEEN_SCENE_REALLIVE_RE = Regex("""^seen\d{4}\.txt$""")
-    private val AGE_SCRIPT_BIN_RE = Regex("""^sc\d{4}\.bin$""")
 
     /** UK2 MES 文件头（`<< UK2 TEXT Ver1.00 >>`）。 */
     private val UK2_MES_MAGIC = "<< UK2 TEXT Ver1.00 >>".toByteArray(Charsets.US_ASCII)
@@ -1260,7 +1259,7 @@ object EngineScanner {
         val shiinaRioArchives = mutableListOf<T>()
         val shiinaRioTargetNames = mutableListOf<String>()
         var sys4IniNode: T? = null
-        var hasAgePayload = false
+        var hasAgeAlf = false
         // Impacto 按精确大小写匹配条目名（上游 Android 路径区分大小写），故另存原名：根目录条目名，
         // 以及识别规则里出现的子目录（如 Windows／Steam 版的 `data/`、`USRDIR/`）里的文件，记为 `目录名/文件名`
         val impactoEntries = HashSet<String>()
@@ -1362,14 +1361,8 @@ object EngineScanner {
                 if (lower.endsWith(".war")) shiinaRioArchives.add(entry)
                 if (ShiinaRioGameCatalog.isLaunchTarget(nameOf(entry))) shiinaRioTargetNames.add(nameOf(entry))
                 if (lower == "sys4ini.bin" && sys4IniNode == null) sys4IniNode = entry
-                if (lower.endsWith(".alf") ||
-                    lower.endsWith(".aai") ||
-                    lower == "system4.bin" ||
-                    lower == "age.exe" ||
-                    lower == "agerc.dll" ||
-                    AGE_SCRIPT_BIN_RE.matches(lower)
-                ) {
-                    hasAgePayload = true
+                if (lower.endsWith(".alf")) {
+                    hasAgeAlf = true
                 }
             }
             when {
@@ -1649,27 +1642,31 @@ object EngineScanner {
             // Ren'Py 版本由单游戏设置选择，扫描不写死版本别名（避免误导为固定 8.5 模块）
             return Detection(EngineType.RENPY, confidence, LAUNCH_TARGET_GAME_DIR)
         }
-        // AGE（OpenMaidEngine）：置于 Ruffle 与通用 HTML index 判定之前构建护栏，避免附带网页说明书或 Flash 的
-        // AGE 目录被误判为 WEB_OTHER / RUFFLE。根目录 SYS4INI.BIN 头部含完整 264 字节 S4IC<版本>：
+        // AGE（OpenMaidEngine）：先计算候选结果用于在 RUFFLE 与通用 HTML index 判定处构建护栏（避免附带网页
+        // 说明书或 Flash 的 AGE 目录误判为 WEB_OTHER / RUFFLE）；最终返回排在 KIRIKIRI / ONS / XSYS4 之后，确保
+        // 既有内置引擎的正向特征不被混合目录里的 AGE 文件覆盖。根目录 SYS4INI.BIN 头部含完整 264 字节 S4IC<版本>：
         // - 若 (catalogRevision, title) 命中目录表，直接匹配具体 profileId；
-        // - 否则要求同级目录至少存在一件 AGE/SYS4 数据文件（*.alf/*.aai/SYSTEM4.BIN/SCxxxx.BIN/AGE.EXE），
-        //   避免孤立的同名或残留文件造成误识别。
-        val ageDetection = sys4IniNode?.let { node ->
-            AgeGameCatalog.parseCatalogHeader(headOf(node))?.let { header ->
-                val matchedProfile = ageCatalog.match(header)
-                if (matchedProfile != null || hasAgePayload) {
-                    val titleHint = header.title.takeIf { it.isNotBlank() }
-                    Detection(
-                        EngineType.AGE,
-                        if (matchedProfile != null) 96 else 90,
-                        matchedProfile ?: LAUNCH_TARGET_GAME_DIR,
-                        AGE_MODULE_ALIAS,
-                        titleHint = titleHint,
-                    )
-                } else {
-                    null
+        // - 否则要求同级目录至少存在一个 `.alf` 封包文件，避免孤立的同名或残留文件造成误识别。
+        val ageDetection = if (!isSystem4) {
+            sys4IniNode?.let { node ->
+                AgeGameCatalog.parseCatalogHeader(headOf(node))?.let { header ->
+                    val matchedProfile = ageCatalog.match(header)
+                    if (matchedProfile != null || hasAgeAlf) {
+                        val titleHint = header.title.takeIf { it.isNotBlank() }
+                        Detection(
+                            EngineType.AGE,
+                            if (matchedProfile != null) 96 else 90,
+                            matchedProfile ?: LAUNCH_TARGET_GAME_DIR,
+                            AGE_MODULE_ALIAS,
+                            titleHint = titleHint,
+                        )
+                    } else {
+                        null
+                    }
                 }
             }
+        } else {
+            null
         }
         // Flash 包装目录：根目录 index.html/htm + 叶子目录（无子目录）+ 唯一顶层 SWF。
         // 必须排在通用 hasIndex -> WEB_OTHER 之前，但不得覆盖 Tyrano/RPGM/VN/Node 等既有判定，
@@ -1696,8 +1693,7 @@ object EngineScanner {
             val launchTarget = shiinaRioCatalog.launchTargetFor(shiinaRioTargetNames) ?: LAUNCH_TARGET_GAME_DIR
             return Detection(EngineType.SHIINARIO, 95, launchTarget, SHIINARIO_MODULE_ALIAS)
         }
-        if (ageDetection != null) return ageDetection
-        if (hasIndex && !hasSystemNnnEntry) {
+        if (hasIndex && !hasSystemNnnEntry && ageDetection == null) {
             return Detection(EngineType.WEB_OTHER, 70, LAUNCH_TARGET_GAME_DIR)
         }
         if (xp3Files.isNotEmpty() || hasStartupTjs || hasConfigTjs) {
@@ -1717,6 +1713,9 @@ object EngineScanner {
         }
         if (isSystem4) {
             return Detection(EngineType.XSYS4, 90, LAUNCH_TARGET_GAME_DIR, titleHint = system4Title())
+        }
+        if (ageDetection != null) {
+            return ageDetection
         }
         if (hasSystemNnnEntry) {
             return Detection(EngineType.SYSTEMNNN, 96, LAUNCH_TARGET_GAME_DIR)

@@ -9,6 +9,7 @@ import com.tyranor.next.ui.settings.engineSettingsKindOf
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -61,15 +62,38 @@ class AgeExternalEngineModuleTest {
     }
 
     @Test
+    fun normalizeGameDirectoryPreservesTrailingSpacesAndRoots() {
+        assertEquals(
+            "/storage/emulated/0/Games/bg0 ",
+            AgeExternalEngineModule.normalizeGameDirectory("/storage/emulated/0/Games/bg0 ///"),
+        )
+        assertEquals("/", AgeExternalEngineModule.normalizeGameDirectory("///"))
+        assertEquals("C:\\", AgeExternalEngineModule.normalizeGameDirectory("C:\\\\\\"))
+        assertEquals(
+            AgeExternalEngineModule.gameKeyFor("/storage/emulated/0/Games/bg0 ", "bg0"),
+            AgeExternalEngineModule.gameKeyFor("/storage/emulated/0/Games/bg0 ///", "bg0"),
+        )
+        assertNotEquals(
+            AgeExternalEngineModule.gameKeyFor("/storage/emulated/0/Games/bg0", "bg0"),
+            AgeExternalEngineModule.gameKeyFor("/storage/emulated/0/Games/bg0 ", "bg0"),
+        )
+    }
+
+    @Test
     fun validatesSharedAbsolutePathAndRejectsTraversalAndForeignAppData() {
         val module = AgeExternalEngineModule
         assertTrue(module.isValidGameDirectory("/storage/emulated/0/Games/創刻のアテリアル"))
         assertTrue(module.isValidGameDirectory("/storage/emulated/0/Android/data/com.tyranor.next.age/files/games/bg0"))
+        assertTrue(module.isValidGameDirectory("/storage/emulated/0/Android/data/com.tyranor.next.age"))
         assertFalse(module.isValidGameDirectory(""))
         assertFalse(module.isValidGameDirectory("content://example/tree/path"))
         assertFalse(module.isValidGameDirectory("/storage/emulated/0/../game"))
         assertFalse(module.isValidGameDirectory("/storage/emulated/0/game\u0000"))
+        assertFalse(module.isValidGameDirectory("/storage/emulated/0/Android/data"))
         assertFalse(module.isValidGameDirectory("/storage/emulated/0/Android/data/com.other.app/files"))
+        assertFalse(module.isValidGameDirectory("/storage/emulated/0/Android/data/com.other.app/files/Android/data/com.tyranor.next.age/files"))
+        assertFalse(module.isValidGameDirectory("/storage/emulated/0/Android/obb"))
+        assertFalse(module.isValidGameDirectory("/storage/emulated/0/Android/obb/"))
         assertFalse(module.isValidGameDirectory("/storage/emulated/0/Android/obb/com.tyranor.next.age"))
     }
 

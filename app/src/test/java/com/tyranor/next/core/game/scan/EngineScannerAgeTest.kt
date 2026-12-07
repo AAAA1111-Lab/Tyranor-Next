@@ -80,6 +80,32 @@ class EngineScannerAgeTest {
         val xs4Root = temporaryFolder.newFolder("xs4")
         xs4Root.resolve("System40.ini").writeText("GameName = \"Rance\"\n")
         assertEquals(EngineType.XSYS4, EngineScanner.detectEngine(xs4Root).engine)
+
+        val coexistingXs4AndAge = temporaryFolder.newFolder("xs4_with_sys4ini")
+        coexistingXs4AndAge.resolve("System40.ini").writeText("GameName = \"Rance\"\n")
+        coexistingXs4AndAge.resolve("SYS4INI.BIN").writeBytes(buildSys4IniHeader("S4IC415", "戦女神ZERO"))
+        coexistingXs4AndAge.resolve("DATA1.ALF").writeText("alf")
+        assertEquals(EngineType.XSYS4, EngineScanner.detectEngine(coexistingXs4AndAge).engine)
+
+        val coexistingKrkrAndAge = temporaryFolder.newFolder("krkr_with_sys4ini")
+        coexistingKrkrAndAge.resolve("data.xp3").writeText("xp3")
+        coexistingKrkrAndAge.resolve("SYS4INI.BIN").writeBytes(buildSys4IniHeader("S4IC415", "戦女神ZERO"))
+        coexistingKrkrAndAge.resolve("DATA1.ALF").writeText("alf")
+        assertEquals(EngineType.KIRIKIRI, EngineScanner.detectEngine(coexistingKrkrAndAge).engine)
+
+        val coexistingOnsAndAge = temporaryFolder.newFolder("ons_with_sys4ini")
+        coexistingOnsAndAge.resolve("0.txt").writeText("*define\n")
+        coexistingOnsAndAge.resolve("SYS4INI.BIN").writeBytes(buildSys4IniHeader("S4IC415", "戦女神ZERO"))
+        coexistingOnsAndAge.resolve("DATA1.ALF").writeText("alf")
+        assertEquals(EngineType.ONS, EngineScanner.detectEngine(coexistingOnsAndAge).engine)
+
+        val unregisteredWithoutAlf = temporaryFolder.newFolder("unregistered_exe_only")
+        unregisteredWithoutAlf.resolve("SYS4INI.BIN").writeBytes(buildSys4IniHeader("S4IC499", "試作ゲーム"))
+        unregisteredWithoutAlf.resolve("AGE.EXE").writeText("exe")
+        val nestedOns = unregisteredWithoutAlf.resolve("InstalledGame").apply { mkdir() }
+        nestedOns.resolve("0.txt").writeText("*define\n")
+        assertEquals(EngineType.UNKNOWN, EngineScanner.detectEngine(unregisteredWithoutAlf).engine)
+        assertEquals(EngineType.ONS, EngineScanner.detectEngine(nestedOns).engine)
     }
 
     @Test

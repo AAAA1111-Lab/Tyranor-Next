@@ -40,7 +40,7 @@ object AgeExternalEngineModule : ExternalEngineModule {
         request: ExternalEngineLaunchRequest,
     ): ExternalEngineLaunchResult? {
         val folder = normalizeGameDirectory(request.gameDirectoryPath)
-        if (!isValidGameDirectory(folder) || !File(folder).isDirectory) {
+        if (folder.isBlank() || !isValidGameDirectory(folder) || !File(folder).isDirectory) {
             return ExternalEngineLaunchResult.failure(
                 ExternalEngineErrorCode.INVALID_GAME_PATH,
                 engineName = displayName,
@@ -96,27 +96,30 @@ object AgeExternalEngineModule : ExternalEngineModule {
         if (!isAbsoluteUnix && !isAbsoluteWindows) return false
         val segments = folder.split('/', '\\')
         if (segments.any { it == "." || it == ".." }) return false
-        val lower = folder.lowercase(Locale.ROOT).replace('\\', '/')
-        if ((lower.contains("/android/data/") || lower.contains("/android/obb/")) &&
-            !lower.contains("/android/data/${AgeHostContract.PACKAGE}/")
-        ) {
-            return false
+        val normalizedSegments = segments.filter { it.isNotEmpty() }.map { it.lowercase(Locale.ROOT) }
+        val hostPkgLower = AgeHostContract.PACKAGE.lowercase(Locale.ROOT)
+        for (i in 0 until normalizedSegments.size - 1) {
+            if (normalizedSegments[i] == "android") {
+                when (normalizedSegments[i + 1]) {
+                    "obb" -> return false
+                    "data" -> if (normalizedSegments.getOrNull(i + 2) != hostPkgLower) return false
+                }
+            }
         }
         return true
     }
 
     internal fun normalizeGameDirectory(raw: String): String {
-        var trimmed = raw.trim()
-        val isWindowsRoot = trimmed.length == 3 &&
-            trimmed[0].isLetter() &&
-            trimmed[1] == ':' &&
-            (trimmed[2] == '/' || trimmed[2] == '\\')
-        while (trimmed.length > 1 && (trimmed.endsWith('/') || trimmed.endsWith('\\'))) {
-            if (trimmed.length == 3 && trimmed[0].isLetter() && trimmed[1] == ':' && isWindowsRoot) break
-            if (trimmed.length == 3 && trimmed[0].isLetter() && trimmed[1] == ':') break
-            trimmed = trimmed.substring(0, trimmed.length - 1)
+        var normalized = raw
+        val isWindowsRoot = normalized.length >= 3 &&
+            normalized[0].isLetter() &&
+            normalized[1] == ':' &&
+            (normalized[2] == '/' || normalized[2] == '\\')
+        while (normalized.length > 1 && (normalized.endsWith('/') || normalized.endsWith('\\'))) {
+            if (isWindowsRoot && normalized.length == 3) break
+            normalized = normalized.substring(0, normalized.length - 1)
         }
-        return trimmed
+        return normalized
     }
 
     /** 与宿主 `AgeRequest.computeGameKey(canonicalDir, profileOrTarget)` 完全对齐。 */

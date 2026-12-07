@@ -887,6 +887,7 @@
     <string name="external_age_module_name">AGE</string>
     <string name="engine_settings_age_title">AGE 引擎设置</string>
     <string name="engine_settings_age_runtime">运行时设置</string>
+    <string name="engine_settings_age_renderer_gl">OpenGL ES 3</string>
     <string name="engine_settings_age_renderer_software">软件渲染</string>
     <string name="engine_settings_age_chinese_text">中文文本解码</string>
     <string name="engine_settings_age_chinese_auto">自动识别</string>

@@ -224,7 +224,7 @@ internal fun AgeSettingsRows(
         R.string.engine_settings_renderer,
         AgeSettings.RENDER_BACKENDS.zip(
             listOf(
-                "OpenGL ES 3",
+                stringResource(R.string.engine_settings_age_renderer_gl),
                 stringResource(R.string.engine_settings_age_renderer_software),
             ),
         ),
