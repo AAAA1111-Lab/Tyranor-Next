@@ -126,7 +126,7 @@ suspend fun ComponentActivity.awaitRpgSaveFormatChoice(
 }
 
 /**
- * 便捷入口：把待转化检测结果转成弹窗参数；`standardCount` 为可转化标准存档数。
+ * 便捷入口：把待转化检测结果转成弹窗参数；`standardCount` 为可转化**存档位数**（同槽位副本不重复计）。
  * 与 [RpgSaveFormat.Detection] 解耦，避免 UI 直接依赖 core 的检测类型。
  */
 internal fun RpgSaveFormat.Detection.dialogArgs(): Pair<Int, Int> =
@@ -136,6 +136,9 @@ internal fun RpgSaveFormat.Detection.dialogArgs(): Pair<Int, Int> =
  * 转化结果文案：非空结果不代表全部成功——[RpgSaveFormat.ConvertResult.failed] > 0 时必须
  * 如实报告，避免把「部分失败」显示为成功（`op == null` 表示转化过程整体抛错；
  * [EngineLauncher.RpgSaveOpResult.Busy] 表示游戏仍在运行，未触碰存档）。
+ *
+ * 没有转化产物时（`converted == 0 && failed == 0`：全部槽位目标已存在，或检测后源文件已消失）
+ * 显示 [nothingToConvertMessage]，不能落到失败文案：那只表示「没有需要转化的东西」，不是转化失败。
  */
 internal fun rpgConvertResultMessage(
     op: EngineLauncher.RpgSaveOpResult<RpgSaveFormat.ConvertResult>?,
@@ -143,13 +146,15 @@ internal fun rpgConvertResultMessage(
     withFailuresFormat: String,
     failedMessage: String,
     busyMessage: String,
+    nothingToConvertMessage: String,
 ): String = when (op) {
     null -> failedMessage
     EngineLauncher.RpgSaveOpResult.Busy -> busyMessage
     EngineLauncher.RpgSaveOpResult.SaveDirUnavailable -> failedMessage
     is EngineLauncher.RpgSaveOpResult.Done -> when {
-        op.value.failed == 0 -> convertedFormat.format(op.value.converted)
+        op.value.failed == 0 && op.value.converted > 0 -> convertedFormat.format(op.value.converted)
         op.value.converted > 0 -> withFailuresFormat.format(op.value.converted, op.value.failed)
-        else -> failedMessage
+        op.value.failed > 0 -> failedMessage
+        else -> nothingToConvertMessage
     }
 }

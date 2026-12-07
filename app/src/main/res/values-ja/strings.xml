@@ -610,9 +610,10 @@
     <string name="save_format_convert_hashed_note">他に %1$d 個のハッシュセーブ（key_sha256）は変換されません</string>
     <string name="save_format_convert_confirm">Tyranor 形式に変換</string>
     <string name="save_format_convert_keep">そのまま起動</string>
-    <string name="save_format_converted_count">%1$d 個のセーブファイルを変換しました</string>
-    <string name="save_format_converted_with_failures">%1$d 個を変換、%2$d 個失敗</string>
+    <string name="save_format_converted_count">%1$d 個のセーブ枠を変換しました</string>
+    <string name="save_format_converted_with_failures">%1$d 個のセーブ枠を変換、%2$d 個のファイルで失敗</string>
     <string name="save_format_convert_failed">セーブ形式の変換に失敗しました</string>
+    <string name="save_format_convert_noop">変換が必要なセーブデータはありません</string>
     <string name="save_export_format_title">書き出す形式を選択</string>
     <string name="save_export_format_standard">標準モード</string>
     <string name="save_export_format_standard_summary">JoiPlay/PC 互換形式</string>

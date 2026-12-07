@@ -14,10 +14,12 @@ import java.security.MessageDigest
  * 标准侧始终保留，供 JoiPlay/PC 使用。
  *
  * 判定规则（逐槽位，槽位 = `global`/`config`/`fileN`，MV 备份 `.bak`）：
+ * - 槽位代表文件：**规范名优先**；没有规范名时按修改时间取较新的 `_N` 副本。规范名是
+ *   PC/JoiPlay 实际读写的名字，副本只是历史/恢复副本，不能仅凭 mtime 压过用户可见的存档。
  * - 两侧都有：修改时间不同则**较新者覆盖较旧者**（复制后把目标 mtime 设为源 mtime，保证下一轮幂等）；
  *   相同则必须内容哈希一致才跳过（mtime 可被外部改写，不能只信时间戳）。
  * - 仅标准侧有：清单显示该槽位曾在 Tyranor 存在 ⇒ 判为「Tyranor 侧已删除」→
- *   把标准文件移入 `<标准侧>/deleted/`；否则视为新 PC 存档 → 导入 Tyranor。
+ *   把该槽位在标准侧的**全部副本**移入各自目录的 `<标准侧>/deleted/`；否则视为新 PC 存档 → 导入 Tyranor。
  * - 仅 Tyranor 侧有：清单显示标准侧曾存在 ⇒（外部删除标准档）按既定策略**保留 Tyranor 并重新导出**，
  *   不删手机存档；否则视为 Tyranor 新存档 → 导出标准侧。
  *
@@ -30,6 +32,12 @@ import java.security.MessageDigest
  * 常规双向同步的判定与计数语义完全不受此标记影响。
  *
  * 两侧都不存在的槽位不记录，避免「删档后被再次导入」。
+ *
+ * 同槽位 `_N` 副本（`file1_1.rpgsave` 等）按同一槽位参与同步：**同一目录内**按「规范名优先、
+ * 只有副本时较新者优先」排序取代表，同目录内内容不同的副本保留原位（不隔离），
+ * 只有跨目录冲突才隔离进 `deleted/`；`preferTyranor` 对齐时仍会把同目录副本刷新为选中内容
+ * 并留底（该模式的目的就是压过标准侧旧内容）。标准侧只剩副本时，同步后会补一份规范名，
+ * 供 JoiPlay/PC 按引擎固定名读取。
  */
 object RpgSaveSync {
 
@@ -209,7 +217,7 @@ object RpgSaveSync {
                         // 同槽位在 save/ 与 Save/ 里的所有副本都要一并对齐：只刷新首选目录那份，
                         // 另一份留在原地会在后续轮次被选中并把用户刚否定的旧内容带回（复活）。
                         val copies = standardScan.copies[slot].orEmpty().ifEmpty { listOf(std) }
-                        if (alignStandardCopies(tyr, copies, preferredStandardDir) > 0) {
+                        if (alignStandardCopies(tyr, copies, preferredStandardDir, engine) > 0) {
                             toStandard++
                         } else {
                             skipped++
@@ -249,7 +257,10 @@ object RpgSaveSync {
                                     slot = slot,
                                     tyranorDir = tyranorDir,
                                     engine = engine,
-                                    mustPreserveTarget = !hadPrevious,
+                                    // 代表是副本时必然留底：副本常来自 original/ 恢复，mtime 可能被
+                                    // 复制操作刷新成「较新」，不能据此无备份覆盖手机侧的真实进度
+                                    mustPreserveTarget = !hadPrevious ||
+                                        RpgSaveFormat.standardCopyIndex(std.name, engine) != 0,
                                 )
                                 toTyranor++; tyrMtime = s; tyrExistsNow = true
                             }
@@ -260,6 +271,7 @@ object RpgSaveSync {
                                     loserDir = std.parentFile ?: preferredStandardDir,
                                     preserveLoserSide = true,
                                     mustPreserve = !hadPrevious,
+                                    engine = engine,
                                 )
                                 toStandard++; stdMtime = t
                             }
@@ -273,25 +285,31 @@ object RpgSaveSync {
                             // 「标准侧这一份不要」的明示。同槽位的所有副本都要移走——漏掉任何一份，
                             // 它下一轮都会被当成「新 PC 存档」导回 Tyranor，把已删槽位复活。
                             val copies = standardScan.copies[slot].orEmpty().ifEmpty { listOf(std) }
-                            val moved = copies.count { candidate ->
-                                candidate.isFile &&
-                                    moveToDeleted(candidate, candidate.parentFile ?: preferredStandardDir)
-                            }
-                            if (moved == copies.size) {
-                                movedToDeleted += moved
+                            val deleted = moveCopiesToDeleted(copies, preferredStandardDir, engine)
+                            movedToDeleted += deleted.moved
+                            if (deleted.failures == 0) {
                                 stdMtime = 0L
                                 stdExistsNow = false
                             } else {
-                                failed++
+                                failed += deleted.failures
                                 record = false
                                 keepPrevious(slot)
                             }
                         } else if (existedOnTyranor) {
-                            // Tyranor 侧已删除该槽位 → 标准文件归入 deleted/，不再导回
-                            if (moveToDeleted(std, std.parentFile ?: preferredStandardDir)) {
-                                movedToDeleted++; stdMtime = 0L; stdExistsNow = false
+                            // Tyranor 侧已删除该槽位 → 标准侧该槽位的**所有副本**都归入 deleted/，
+                            // 不再导回。只移走被选中那一份会留下同槽位的其它副本，下一轮它会被当成
+                            // 「新 PC 存档」导入，把用户已删除的槽位复活。
+                            val copies = standardScan.copies[slot].orEmpty().ifEmpty { listOf(std) }
+                            val deleted = moveCopiesToDeleted(copies, preferredStandardDir, engine)
+                            movedToDeleted += deleted.moved
+                            if (deleted.failures == 0) {
+                                stdMtime = 0L
+                                stdExistsNow = false
                             } else {
-                                failed++; record = false; keepPrevious(slot)
+                                failed += deleted.failures
+                                // 有残留就保留清单历史：否则下一轮会把残留副本当新存档导入
+                                record = false
+                                keepPrevious(slot)
                             }
                         } else {
                             if (RpgSaveFormat.tyranorNameForSlot(slot, engine) == null) {
@@ -336,6 +354,12 @@ object RpgSaveSync {
                 keepPrevious(slot)
             }
             if (record) {
+                // 标准侧代表是 `_N` 副本且没有规范名时补一份规范名：PC/JoiPlay 只按规范名读档，
+                // 否则「只剩副本」的标准目录在互通开启后永远不可读。补写失败不回滚同步结果
+                // （Tyranor 侧已同步成功），下一轮会再次尝试。
+                if (std != null && stdExistsNow) {
+                    ensureCanonicalStandard(std, preferredStandardDir, engine)
+                }
                 // 两侧都不存在的槽位不记录，避免「删档后被再次导入」
                 if (stdExistsNow || tyrExistsNow) {
                     nextState[slot] = slotState(stdMtime, tyrMtime, stdExistsNow, tyrExistsNow)
@@ -362,10 +386,15 @@ object RpgSaveSync {
     /**
      * 枚举多个标准侧目录（`save`/`Save`）。
      *
-     * 同一槽位出现在多个目录时不再静默取先者：内容一致视为等价副本（任取其一）；
-     * 内容不一致则把**未选中的副本**隔离进其所在目录的 `deleted/`（保留数据、避免旧副本
-     * 长期分叉），再以首选目录的文件为同步源。返回值第二项为隔离数量（映射到结果里的
-     * movedToDeleted）；隔离失败则保留原位、以首选目录为准继续同步。
+     * 同一槽位出现在多个目录时按 [RpgSaveFormat.standardCandidateComparator] 选代表：规范名优先
+     * （可来自次选目录），都没有规范名时取较新副本；内容一致视为等价副本。只有两个目录的
+     * **规范名**内容冲突才把未选中的那份隔离进其所在目录的 `deleted/`（保留数据、避免旧副本
+     * 长期分叉）；副本之间或副本与规范名的内容差异保留原位（与同目录副本一致）。
+     * 返回值第二项为隔离数量（映射到结果里的 movedToDeleted）；隔离失败则保留原位、以代表为准继续同步。
+     *
+     * 目录内也按同一比较器排序（规范名优先，只有副本时较新者优先），因此同槽位的 `_N` 副本
+     * 也是可识别的候选；同目录内内容不同的副本**不隔离**——它们不是「两个标准目录各自分叉」，
+     * 只是转化/同步留底留下的历史副本。
      */
     private fun collectStandard(dirs: List<File>, engine: EngineType): StandardScan {
         val out = mutableMapOf<String, File>()
@@ -375,32 +404,55 @@ object RpgSaveSync {
         var quarantined = 0
         dirs.forEach { dir ->
             if (!dir.isDirectory) return@forEach
-            dir.listFiles().orEmpty().forEach { file ->
-                if (!file.isFile) return@forEach
-                val slot = RpgSaveFormat.standardSlot(file.name, engine) ?: return@forEach
-                val copies = all.getOrPut(slot) { mutableListOf() }
-                val existing = out[slot]
-                if (existing == null) {
-                    // 首选目录在前：先出现者胜
-                    out[slot] = file
-                    copies += file
-                    return@forEach
+            dir.listFiles().orEmpty()
+                .filter { it.isFile }
+                .sortedWith(RpgSaveFormat.standardCandidateComparator(engine))
+                .forEach { file ->
+                    val slot = RpgSaveFormat.standardSlot(file.name, engine) ?: return@forEach
+                    val copies = all.getOrPut(slot) { mutableListOf() }
+                    val existing = out[slot]
+                    if (existing == null) {
+                        // 首选目录在前：先出现者胜；目录内先出现的是较新或规范名
+                        out[slot] = file
+                        copies += file
+                        return@forEach
+                    }
+                    // 同一文件（大小写不敏感 FS 上 save==Save）不算重复
+                    if (samePath(existing, file)) return@forEach
+                    val existingCopy = RpgSaveFormat.standardCopyIndex(existing.name, engine) ?: Int.MAX_VALUE
+                    val fileCopy = RpgSaveFormat.standardCopyIndex(file.name, engine) ?: Int.MAX_VALUE
+                    // 代表选择与转化层同一规则：规范名优先（可来自次选目录）；都没有规范名时
+                    // 按比较器取较新副本——否则会出现「开互通导入旧副本、关互通转化新副本」。
+                    // 被换下的文件仍留在 copies 中，供删除归置与手动选择对齐。
+                    if ((fileCopy == 0 && existingCopy != 0) ||
+                        (fileCopy != 0 && existingCopy != 0 &&
+                            RpgSaveFormat.standardCandidateComparator(engine).compare(file, existing) < 0)
+                    ) {
+                        out[slot] = file
+                        copies += file
+                        return@forEach
+                    }
+                    if (sameContent(existing, file)) {
+                        // 等价副本：不算冲突、不隔离，但仍要登记，供手动选择模式一并刷新/移入 deleted/
+                        copies += file
+                        return@forEach
+                    }
+                    if (sameParent(existing, file)) {
+                        // 同目录内的 `_N` 历史副本：不是标准目录分叉，保留原位并登记对齐；
+                        // 不自动移入 deleted/（那会把用户自己的备份挪走）
+                        copies += file
+                        return@forEach
+                    }
+                    // 只有两个目录的**规范名**内容冲突才隔离；副本冲突保留原位（与同目录副本一致）
+                    if (fileCopy == 0 && existingCopy == 0 &&
+                        moveToDeleted(file, file.parentFile ?: dir, engine)
+                    ) {
+                        quarantined++
+                    } else {
+                        // 未隔离：副本仍在原位，同样登记为待对齐对象
+                        copies += file
+                    }
                 }
-                // 同一文件（大小写不敏感 FS 上 save==Save）不算重复
-                if (samePath(existing, file)) return@forEach
-                if (sameContent(existing, file)) {
-                    // 等价副本：不算冲突、不隔离，但仍要登记，供手动选择模式一并刷新/移入 deleted/
-                    copies += file
-                    return@forEach
-                }
-                // 冲突副本：隔离到 deleted/ 留证，同步以首选目录文件为准
-                if (moveToDeleted(file, file.parentFile ?: dir)) {
-                    quarantined++
-                } else {
-                    // 隔离失败：副本仍在原位，同样登记为待对齐对象（下一轮还会重试隔离）
-                    copies += file
-                }
-            }
         }
         return StandardScan(out, all.mapValues { it.value.toList() }, quarantined)
     }
@@ -408,8 +460,9 @@ object RpgSaveSync {
     /**
      * 标准侧扫描结果。
      *
-     * [selected] 沿用「首选目录先出现者胜」的同步源；[copies] 给出同槽位的全部存活副本，
-     * 仅手动选择模式（`preferTyranor`）需要逐份处理；[quarantined] 为内容冲突副本被隔离的数量。
+     * [selected] 为每个槽位的代表文件：规范名优先（可来自次选目录），否则取首选目录内排序后的
+     * 第一个文件；[copies] 给出同槽位的全部存活副本，供删除归置、手动选择对齐与规范名补写使用；
+     * [quarantined] 为跨目录内容冲突被隔离的副本数量。
      */
     private data class StandardScan(
         val selected: Map<String, File>,
@@ -422,6 +475,17 @@ object RpgSaveSync {
         a.canonicalPath == b.canonicalPath
     } catch (_: Throwable) {
         a.absolutePath.equals(b.absolutePath, ignoreCase = true)
+    }
+
+    /** 两个文件是否位于同一目录：同目录的 `_N` 副本不按「跨目录冲突」隔离。 */
+    private fun sameParent(a: File, b: File): Boolean {
+        val first = a.parentFile ?: return false
+        val second = b.parentFile ?: return false
+        return try {
+            first.canonicalPath == second.canonicalPath
+        } catch (_: Throwable) {
+            first.absolutePath.equals(second.absolutePath, ignoreCase = true)
+        }
     }
 
     /**
@@ -445,6 +509,7 @@ object RpgSaveSync {
         winner: File,
         copies: List<File>,
         preferredStandardDir: File,
+        engine: EngineType,
     ): Int {
         val winnerMtime = winner.lastModified()
         var rewritten = 0
@@ -461,6 +526,7 @@ object RpgSaveSync {
                 loserDir = copy.parentFile ?: preferredStandardDir,
                 preserveLoserSide = true,
                 mustPreserve = true,
+                engine = engine,
             )
             rewritten++
         }
@@ -558,10 +624,10 @@ object RpgSaveSync {
         var targetBackup: File? = null
         try {
             if (legacy != null) {
-                legacyBackup = preserveLoser(legacy, tyranorDir, standardSide = false)
+                legacyBackup = preserveLoser(legacy, tyranorDir, standardSide = false, engine = engine)
             }
             if (target.exists() && (mustPreserveTarget || legacy != null)) {
-                targetBackup = preserveLoser(target, tyranorDir, standardSide = false)
+                targetBackup = preserveLoser(target, tyranorDir, standardSide = false, engine = engine)
             }
             replaceAtomically(tmp, target, winner)
         } catch (t: Throwable) {
@@ -605,12 +671,17 @@ object RpgSaveSync {
         loserDir: File,
         preserveLoserSide: Boolean,
         mustPreserve: Boolean,
+        engine: EngineType,
     ) {
         // 1. 先写临时文件（此刻还未碰输家与目标）
         val tmp = writeTmpCopy(winner, loser)
         try {
             // 2. 留底输家（失败且必须留底时中止，目标原样保留）
-            val backup = if (mustPreserve) preserveLoser(loser, loserDir, standardSide = preserveLoserSide) else null
+            val backup = if (mustPreserve) {
+                preserveLoser(loser, loserDir, standardSide = preserveLoserSide, engine = engine)
+            } else {
+                null
+            }
             try {
                 // 3. 原子替换（绝不先删目标）
                 replaceAtomically(tmp, loser, winner)
@@ -700,6 +771,44 @@ object RpgSaveSync {
         }
     }
 
+    /** 槽位全部副本归入 `deleted/` 的结果；`moved` 只计实际移动的文件。 */
+    private data class DeletedCopies(val moved: Int, val failures: Int)
+
+    /**
+     * 把槽位在标准侧的全部存活副本移入各自目录的 `deleted/`。
+     * 扫描后已消失的文件不移动也不计失败（已不在活动目录）。
+     */
+    private fun moveCopiesToDeleted(copies: List<File>, fallbackDir: File, engine: EngineType): DeletedCopies {
+        var moved = 0
+        var failures = 0
+        copies.forEach { candidate ->
+            if (!candidate.exists()) return@forEach
+            if (candidate.isFile && moveToDeleted(candidate, candidate.parentFile ?: fallbackDir, engine)) {
+                moved++
+            } else {
+                failures++
+            }
+        }
+        return DeletedCopies(moved, failures)
+    }
+
+    /**
+     * 标准侧该槽位只剩 `_N` 副本时，[preferredStandardDir] 里补一份规范名（内容取同步后的
+     * 代表文件），让 JoiPlay/PC 能按引擎固定名读到。规范名已存在或代表本身是规范名时不动。
+     * 尽力而为：失败只影响 PC 侧可见性，不回滚本轮同步（下一轮会重试）。
+     */
+    private fun ensureCanonicalStandard(source: File, dir: File, engine: EngineType) {
+        if (RpgSaveFormat.standardCopyIndex(source.name, engine) == 0) return
+        val slot = RpgSaveFormat.standardSlot(source.name, engine) ?: return
+        val name = RpgSaveFormat.standardNameForSlot(slot, engine) ?: return
+        val target = File(dir, name)
+        if (target.exists() || !source.isFile) return
+        runCatching {
+            if (!dir.isDirectory) dir.mkdirs()
+            copyOverwrite(source, target)
+        }
+    }
+
     /**
      * 首次同步某槽位、需要覆盖较旧一方前，把较旧文件留底，避免因标准侧 mtime 被复制/导入
      * 刷新成「较新」而误删唯一的手机存档。standardSide=true 归入 `<标准侧>/deleted/`，
@@ -709,20 +818,21 @@ object RpgSaveSync {
      *   留底失败抛 [IOException]，由调用方中止覆盖——绝不覆盖未留底的较旧副本。
      */
     @Throws(IOException::class)
-    private fun preserveLoser(loser: File, sideDir: File, standardSide: Boolean): File? {
+    private fun preserveLoser(
+        loser: File,
+        sideDir: File,
+        standardSide: Boolean,
+        engine: EngineType,
+    ): File? {
         if (!loser.exists()) return null
         val dir = if (standardSide) File(sideDir, DELETED_DIR) else File(sideDir, RpgSaveFormat.ORIGINAL_DIR)
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) {
             throw IOException("cannot create backup dir ${dir.absolutePath}")
         }
-        var target = File(dir, loser.name)
-        var index = 1
-        while (target.exists()) {
-            val name = loser.name
-            val dot = name.lastIndexOf('.')
-            target = File(dir, if (dot > 0) name.substring(0, dot) + "_" + index + name.substring(dot) else name + "_" + index)
-            index++
-        }
+        // 标准侧留底与转化同一条命名规则：副本先收敛回规范名再连续编号，
+        // 从 deleted/ 恢复回活动目录时仍能被识别；Tyranor 侧（key_*.bin）保持原名。
+        val target = RpgSaveFormat.uniqueBackupTarget(dir, loser.name, engine, canonicalize = standardSide)
+            ?: throw IOException("cannot allocate backup name for ${loser.absolutePath}")
         if (loser.renameTo(target)) return target
         // 跨设备/被占用时退回复制；必须确认副本完整落盘（存在且字节数一致）且源已移走才算成功
         val copied = runCatching {
@@ -736,23 +846,14 @@ object RpgSaveSync {
         return target
     }
 
-    /** 把标准文件移入 `<standardDir>/deleted/`；重名追加 `_1`/`_2`…。仅当源确实已移走才算成功。 */
-    private fun moveToDeleted(source: File, standardDir: File): Boolean {
+    /**
+     * 把标准文件移入 `<standardDir>/deleted/`；命名规则与 `original/` 留底一致
+     * （副本先收敛回规范名再连续编号）。仅当源确实已移走才算成功。
+     */
+    private fun moveToDeleted(source: File, standardDir: File, engine: EngineType): Boolean {
         val dir = File(standardDir, DELETED_DIR)
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return false
-        var target = File(dir, source.name)
-        var index = 1
-        while (target.exists()) {
-            val name = source.name
-            val dot = name.lastIndexOf('.')
-            val candidate = if (dot > 0) {
-                name.substring(0, dot) + "_" + index + name.substring(dot)
-            } else {
-                name + "_" + index
-            }
-            target = File(dir, candidate)
-            index++
-        }
+        val target = RpgSaveFormat.uniqueBackupTarget(dir, source.name, engine, canonicalize = true) ?: return false
         if (source.renameTo(target)) return true
         // 跨设备/被占用时退回复制；必须确认源已删除，否则视为失败（避免「已删」误判后复活）
         runCatching {

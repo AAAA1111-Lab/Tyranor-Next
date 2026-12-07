@@ -610,9 +610,10 @@
     <string name="save_format_convert_hashed_note">另有 %1$d 个哈希存档（key_sha256）不会转化</string>
     <string name="save_format_convert_confirm">转换为 Tyranor 格式</string>
     <string name="save_format_convert_keep">保持原样启动</string>
-    <string name="save_format_converted_count">已转换 %1$d 个存档文件</string>
-    <string name="save_format_converted_with_failures">已转换 %1$d 个，%2$d 个失败</string>
+    <string name="save_format_converted_count">已转换 %1$d 个存档位</string>
+    <string name="save_format_converted_with_failures">已转换 %1$d 个存档位，%2$d 个文件失败</string>
     <string name="save_format_convert_failed">存档格式转化失败</string>
+    <string name="save_format_convert_noop">没有需要转化的存档</string>
     <string name="save_export_format_title">选择导出格式</string>
     <string name="save_export_format_standard">标准模式</string>
     <string name="save_export_format_standard_summary">JoiPlay/PC 兼容格式</string>

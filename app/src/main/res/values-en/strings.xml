@@ -606,13 +606,14 @@
     <string name="save_delete_message">This will delete the currently manageable save files for “%1$s”. This cannot be undone.</string>
     <string name="save_deleted_count">Deleted %1$d save files</string>
     <string name="save_format_convert_title">Current save format is incompatible</string>
-    <string name="save_format_convert_message">Found %1$d JoiPlay/PC standard-format save files. Convert them to Tyranor format?</string>
+    <string name="save_format_convert_message">Found %1$d JoiPlay/PC standard-format saves. Convert them to Tyranor format?</string>
     <string name="save_format_convert_hashed_note">%1$d hashed saves (key_sha256) will not be converted</string>
     <string name="save_format_convert_confirm">Convert to Tyranor format</string>
     <string name="save_format_convert_keep">Launch as-is</string>
-    <string name="save_format_converted_count">Converted %1$d save files</string>
-    <string name="save_format_converted_with_failures">Converted %1$d, %2$d failed</string>
+    <string name="save_format_converted_count">Converted %1$d save slots</string>
+    <string name="save_format_converted_with_failures">Converted %1$d save slots, %2$d files failed</string>
     <string name="save_format_convert_failed">Save format conversion failed</string>
+    <string name="save_format_convert_noop">Nothing to convert</string>
     <string name="save_export_format_title">Choose export format</string>
     <string name="save_export_format_standard">Standard mode</string>
     <string name="save_export_format_standard_summary">JoiPlay/PC compatible</string>

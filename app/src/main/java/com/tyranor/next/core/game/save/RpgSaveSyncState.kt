@@ -522,11 +522,18 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
 
     companion object {
         /**
-         * 存档互通全局互斥：[RpgSaveSync.sync] 与清单读写共用同一把锁，串行化可能并发的
-         * 同步入口（启动前 / 前台兜底 / 存档页手动）与删除游戏时的清单清理。可重入，
-         * 故 sync 持锁期间调用 load/save 不会死锁。
+         * 存档互通全局互斥：[RpgSaveSync.sync]、清单读写、手动选择标记，以及存档管理的导入/删除
+         * 与格式转化共用同一把锁，串行化可能并发的同步入口（启动前 / 前台兜底 / 存档页手动）与
+         * 会搬动标准侧文件的转化。可重入，故 sync 持锁期间调用 load/save 不会死锁。
+         * 锁序固定为 `perGameLock / importLock → INTEROP_LOCK`，不得反向获取。
          */
         internal val INTEROP_LOCK = Any()
+
+        /**
+         * 在存档互通全局互斥内执行 [block]；供 save 域之外的调用方（如启动器转化）使用，
+         * 避免外部直接持有 [INTEROP_LOCK] 而把锁归属散到别处。
+         */
+        internal inline fun <T> withInteropLock(block: () -> T): T = synchronized(INTEROP_LOCK) { block() }
 
         private const val KEY_SLOTS = "slots"
         private const val KEY_STANDARD = "std"

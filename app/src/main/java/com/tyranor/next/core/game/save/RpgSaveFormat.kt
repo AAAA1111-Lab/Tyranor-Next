@@ -32,6 +32,14 @@ import java.util.zip.Inflater
  * 其中 `RPG *.bin`（不带 key_ 前缀）是原 Tyranor 的 legacy 名，引擎读取时优先 legacy、
  * 否则回退哈希名；两种名字引擎都能读，本模块的转化与互通统一写入哈希名（见 [tyranorAppliedName]）。
  *
+ * **副本名（`_N` 后缀）**：`file1_1.rpgsave` / `global_2.rpgsave` / `config_1.rpgsave.bak`
+ * 是应用留底时采用的同槽位副本编号形式（`original/`、`deleted/` 内的留底，以及用户从留底
+ * 恢复或外部存档包带出的文件都可能出现这种名字）。它们一旦出现在活动存档目录，就是**同一
+ * 存档位**的副本，不是新的存档位：检测/转化/同步都必须识别，并按「规范名优先、只有副本时
+ * 取修改时间较新者」选定代表文件。转化时其余副本移入 `original/` 留底；常规双向同步保留
+ * 原位（手动选择版本的对齐除外）。
+ * 不识别它们会出现「标准存档只转化了一部分、剩下的永远留在标准目录」。
+ *
  * MZ（键为 `global`/`config`/`fileN`，纯 ASCII 命中 directFileKey，核心不带备份）：
  * | global.bin / config.bin / fileN.bin | global.rmmzsave / config.rmmzsave / fileN.rmmzsave |
  * MZ 不能改哈希名——引擎固定读写原名，改了就永远读不到。
@@ -43,24 +51,32 @@ object RpgSaveFormat {
 
     /** 标准存档扫描结果。 */
     data class Detection(
-        /** 可转化的标准存档文件（含 `.bak`），绝对路径。 */
+        /** 可转化的标准存档文件（含 `.bak` 与同槽位 `_N` 副本），绝对路径。 */
         val standardFiles: List<File>,
         /** 检测到但不可转化的哈希存档数量（key_<sha256>.bin）。 */
         val hashedCount: Int,
-    ) {
-        val convertibleCount: Int get() = standardFiles.size
-    }
+        /**
+         * 去重后的可转化**槽位数**（`global`/`config`/`fileN`，MV 另含 `.bak`）。
+         * 同槽位的 `_N` 副本只算一个：弹窗按「有几个存档位要转化」展示，副本由转化一并归置。
+         */
+        val convertibleCount: Int,
+    )
 
-    /** 转化结果计数。 */
+    /**
+     * 转化结果计数。**槽位与文件两种单位并存，字段注释即口径**：
+     * MV 每个槽位可能有多份 `_N` 副本，一次转化只写一个引擎可读的目标文件，其余副本只是留底。
+     */
     data class ConvertResult(
-        /** 成功改名为 Tyranor 格式的文件数。 */
+        /** 成功转化的**存档位数**（每个槽位写一个引擎可读的代表文件）。 */
         val converted: Int,
-        /** 目标已存在而跳过（不覆盖）的文件数。 */
+        /** 目标已存在、未覆盖的**存档位数**（该槽位的源文件仍被留底归置）。 */
         val skipped: Int,
-        /** 处理失败的文件数（源文件原样保留）。 */
+        /** 处理失败的**源文件数**（源文件原样保留，不计入 converted/skipped）。 */
         val failed: Int,
         /** 检测到但未转化的哈希存档数量（仅报告）。 */
         val hashedCount: Int,
+        /** 作为同槽位非代表副本留底归置的**源文件数**（含目标已存在时归置的副本，不计入 [converted]/[skipped]）。 */
+        val duplicates: Int = 0,
     )
 
     /** 转化时源文件留底的子目录名（位于源存档目录内，不参与列表/导出/删除）。 */
@@ -75,6 +91,23 @@ object RpgSaveFormat {
     /** MZ 的 Tyranor 文件名：`global.bin` / `file1.bin` 等。 */
     private val MZ_TYRANOR_NAME = Regex("^(global|config|file(\\d+))(bak)?\\.bin$", RegexOption.IGNORE_CASE)
 
+    /** 槽位文法（`global` / `config` / `fileN`）：名称解析与槽位键校验共用同一份定义。 */
+    private const val SLOT_BASE_PATTERN = "global|config|file\\d+"
+
+    /**
+     * 标准存档名的槽位部分（去掉扩展名与 `.bak` 之后）：
+     * - `global` / `config` / `fileN` 为规范名（副本序号 0）；
+     * - 追加 `_N`（N ≥ 1）为同槽位副本名，如 `file1_1`、`global_2`。
+     *
+     * 槽位号与副本序号以下划线分隔，因此 `file12` 整体是槽位号 12，`file1_2` 才是
+     * 槽位 1 的副本 2；不需要依赖正则回溯。副本序号必须落在 Int 范围内——超出范围的名字
+     * （如用户自制的时间戳备份 `file1_20240101120000`）按非标准名忽略，不做自动转化，
+     * 避免把外部备份误当成应用自己的留底副本搬走。
+     */
+    private val STANDARD_STEM_PATTERN = Regex("^($SLOT_BASE_PATTERN)(?:_([1-9]\\d*))?$")
+
+    /** 规范槽位名（不含副本序号）；与 [STANDARD_STEM_PATTERN] 共用同一份槽位文法。 */
+    private val SLOT_STEM_PATTERN = Regex("^($SLOT_BASE_PATTERN)$")
 
     private const val MV_EXT = ".rpgsave"
     private const val MZ_EXT = ".rmmzsave"
@@ -273,7 +306,7 @@ object RpgSaveFormat {
      * 第一个目录应为引擎生效的存档目录（独立存档开关决定），其余为兼容扫描目录。
      */
     fun detectInDirs(dirs: List<File>, engine: EngineType): Detection {
-        if (standardExtension(engine) == null) return Detection(emptyList(), 0)
+        if (standardExtension(engine) == null) return Detection(emptyList(), 0, 0)
         val seen = mutableSetOf<String>()
         val files = mutableListOf<File>()
         var hashed = 0
@@ -284,12 +317,13 @@ object RpgSaveFormat {
             hashed += detection.hashedCount
         }
         files.sortBy { it.absolutePath.lowercase(Locale.ROOT) }
-        return Detection(files, hashed)
+        // `_N` 副本与规范名是同一槽位：按槽位去重，弹窗才不会被副本数放大
+        return Detection(files, hashed, countSlots(files, engine))
     }
 
     /** 在单个目录直接子文件中检测标准格式存档与哈希存档。 */
     fun detectIn(saveDir: File, engine: EngineType): Detection {
-        if (standardExtension(engine) == null || !saveDir.isDirectory) return Detection(emptyList(), 0)
+        if (standardExtension(engine) == null || !saveDir.isDirectory) return Detection(emptyList(), 0, 0)
         val standard = mutableListOf<File>()
         var hashed = 0
         saveDir.listFiles().orEmpty().forEach { child ->
@@ -300,29 +334,37 @@ object RpgSaveFormat {
             }
         }
         standard.sortBy { it.name.lowercase(Locale.ROOT) }
-        return Detection(standard, hashed)
+        return Detection(standard, hashed, countSlots(standard, engine))
+    }
+
+    /** 检测结果中的可转化槽位数（同一槽位的 `_N` 副本只计一次）。 */
+    private fun countSlots(files: List<File>, engine: EngineType): Int =
+        standardSlots(files, engine).size
+
+    /**
+     * 按槽位分组（保持输入顺序；非标准名忽略）。检测计数与转化分组共用同一实现，
+     * 避免两处各自解析文件名后再漂移。
+     */
+    internal fun standardSlots(files: List<File>, engine: EngineType): Map<String, List<File>> {
+        val grouped = LinkedHashMap<String, MutableList<File>>()
+        files.forEach { file ->
+            val slot = standardSlot(file.name, engine) ?: return@forEach
+            grouped.getOrPut(slot) { mutableListOf() } += file
+        }
+        return grouped
     }
 
     // ===== 名称映射 =====
 
-    /** 标准文件名判定（`global|config|fileN` + 引擎扩展名 + MV 可带 `.bak`）。 */
-    fun isStandardName(name: String, engine: EngineType): Boolean {
-        val ext = standardExtension(engine) ?: return false
-        val lower = name.lowercase(Locale.ROOT)
-        val backupSuffix = "$ext.bak"
-        if (lower.endsWith(backupSuffix)) {
-            if (!supportsBackup(engine)) return false
-            return isStandardStem(lower.removeSuffix(backupSuffix))
-        }
-        if (!lower.endsWith(ext)) return false
-        return isStandardStem(lower.removeSuffix(ext))
-    }
+    /** 标准存档名解析结果：真正槽位 + 副本序号（0 = 规范名）+ 是否备份。 */
+    private data class StandardName(
+        val base: String,
+        val copyIndex: Int,
+        val isBackup: Boolean,
+    )
 
-    private fun isStandardStem(stem: String): Boolean =
-        stem == "global" || stem == "config" || Regex("^file\\d+$").matches(stem)
-
-    /** 标准文件名 → Tyranor 文件名；不匹配返回 null。 */
-    fun standardToTyranor(name: String, engine: EngineType): String? {
+    /** 解析标准存档名（含扩展名与可选的 `.bak`）；不是标准名返回 null。 */
+    private fun parseStandardName(name: String, engine: EngineType): StandardName? {
         val ext = standardExtension(engine) ?: return null
         val lower = name.lowercase(Locale.ROOT)
         val backupSuffix = "$ext.bak"
@@ -333,9 +375,101 @@ object RpgSaveFormat {
             lower.endsWith(ext) -> lower.removeSuffix(ext)
             else -> return null
         }
-        if (!isStandardStem(stem)) return null
-        val base = tyranorBase(stem, engine) ?: return null
-        return base + (if (isBackup) "bak" else "") + ".bin"
+        val match = STANDARD_STEM_PATTERN.matchEntire(stem) ?: return null
+        val copy = match.groupValues[2]
+        return StandardName(
+            base = match.groupValues[1],
+            // 名字解析必须是全函数：超长数字（如时间戳备份名）超出 Int 时按非标准名拒绝，
+            // 绝不能从检测/同步/导出路径抛出 NumberFormatException。
+            copyIndex = if (copy.isEmpty()) 0 else (copy.toIntOrNull() ?: return null),
+            isBackup = isBackup,
+        )
+    }
+
+    /** 标准文件名判定（`global|config|fileN` + 引擎扩展名 + MV 可带 `.bak`，可带 `_N` 副本序号）。 */
+    fun isStandardName(name: String, engine: EngineType): Boolean =
+        standardSlot(name, engine) != null
+
+    /**
+     * `_N` 副本序号：规范名返回 0，同槽位副本返回 N（≥1）；不是标准名返回 null。
+     * 规范名恒优先于副本；副本之间才比较修改时间，再按副本序号（见 [standardCandidateComparator]）。
+     */
+    internal fun standardCopyIndex(name: String, engine: EngineType): Int? =
+        parseStandardName(name, engine)?.copyIndex
+
+    /**
+     * 标准名（含 `_N` 副本）→ 规范标准名（去掉副本序号）；不是标准名返回 null。
+     * 转化与同步的留底用它把副本收敛回 `fileN.rpgsave` / `fileN.rpgsave.bak` 的编号序列。
+     */
+    internal fun canonicalStandardName(name: String, engine: EngineType): String? =
+        standardSlot(name, engine)?.let { standardNameForSlot(it, engine) }
+
+    /**
+     * 规范标准名 + 副本序号 → `base_N.ext`（MV 备份为 `base_N.rpgsave.bak`）。
+     * 入参已是副本名时按同槽位重算，不叠加后缀；序号 ≤ 0 或非标准名返回 null。
+     */
+    internal fun standardNameWithCopyIndex(name: String, index: Int, engine: EngineType): String? {
+        if (index <= 0) return null
+        val parsed = parseStandardName(name, engine) ?: return null
+        val ext = standardExtension(engine) ?: return null
+        return parsed.base + "_" + index + ext + (if (parsed.isBackup) ".bak" else "")
+    }
+
+    /**
+     * 在 [dir] 里为留底文件 [name] 选一个不冲突的名字（转化与同步共用，避免两套编号规则漂移）：
+     * - `canonicalize = true` 且 [name] 是标准存档名：先收敛回规范名，再顺延 `_1`/`_2`，
+     *   从 `deleted/`/`original/` 恢复后仍能被识别为同槽位副本；
+     * - 否则（Tyranor 侧 `key_*.bin` 或非标准名）：沿用「最后一个点前追加 `_N`」，绝不覆盖。
+     */
+    internal fun uniqueBackupTarget(
+        dir: File,
+        name: String,
+        engine: EngineType,
+        canonicalize: Boolean,
+    ): File? {
+        val canonical = if (canonicalize) canonicalStandardName(name, engine) else null
+        if (canonical != null) {
+            var target = File(dir, canonical)
+            var index = 1
+            while (target.exists()) {
+                val next = standardNameWithCopyIndex(canonical, index, engine) ?: return null
+                target = File(dir, next)
+                index++
+            }
+            return target
+        }
+        var target = File(dir, name)
+        var index = 1
+        while (target.exists()) {
+            val dot = name.lastIndexOf('.')
+            target = File(
+                dir,
+                if (dot > 0) name.substring(0, dot) + "_" + index + name.substring(dot) else name + "_" + index,
+            )
+            index++
+        }
+        return target
+    }
+
+    /**
+     * 同槽位代表文件的优先顺序：**无后缀规范名优先**（那是引擎/PC 实际读写的名字，
+     * 只有它能被 JoiPlay/PC 读到）；只有副本时取修改时间较新者，避免把刷新过 mtime 的
+     * 旧留底当成最新进度。时间相同再按副本序号、文件名，保证跨文件系统枚举顺序稳定。
+     *
+     * 只比较同一槽位的候选；调用方先用 [standardSlots] 分组（对整目录排序也不影响同槽位内
+     * 的相对顺序，但跨槽位顺序无意义）。
+     */
+    internal fun standardCandidateComparator(engine: EngineType): Comparator<File> =
+        compareBy<File> { if (standardCopyIndex(it.name, engine) == 0) 0 else 1 }
+            .thenByDescending { it.lastModified() }
+            .thenBy { standardCopyIndex(it.name, engine) ?: Int.MAX_VALUE }
+            .thenBy { it.name.lowercase(Locale.ROOT) }
+
+    /** 标准文件名 → Tyranor 文件名（`_N` 副本按其槽位的规范名）；不匹配返回 null。 */
+    fun standardToTyranor(name: String, engine: EngineType): String? {
+        val parsed = parseStandardName(name, engine) ?: return null
+        val base = tyranorBase(parsed.base, engine) ?: return null
+        return base + (if (parsed.isBackup) "bak" else "") + ".bin"
     }
 
     /** Tyranor 文件名 → 标准文件名；不匹配返回 null。 */
@@ -355,15 +489,16 @@ object RpgSaveFormat {
     }
 
     private fun tyranorBase(standardStem: String, engine: EngineType): String? {
+        // 槽位文法只有一份（SLOT_BASE_PATTERN）：`filex` 这类非法键不得进入映射
+        val stem = normalizeSlotStem(standardStem) ?: return null
         val mv = engine == EngineType.RPG_MV
         return when {
-            standardStem == "global" -> if (mv) "RPG Global" else "global"
-            standardStem == "config" -> if (mv) "RPG Config" else "config"
-            standardStem.startsWith("file") -> {
-                val id = standardStem.removePrefix("file")
+            stem == "global" -> if (mv) "RPG Global" else "global"
+            stem == "config" -> if (mv) "RPG Config" else "config"
+            else -> {
+                val id = stem.removePrefix("file")
                 if (mv) "RPG File$id" else "file$id"
             }
-            else -> null
         }
     }
 
@@ -385,7 +520,7 @@ object RpgSaveFormat {
         return RpgSaveKeyMapping.canonicalFileName(clean, ".bin")
     }
 
-    /** 标准文件名 → 转化后实际落盘的 Tyranor 文件名；不匹配返回 null。 */
+    /** 标准文件名（含 `_N` 副本，按其槽位规范名）→ 转化后实际落盘的 Tyranor 文件名；不匹配返回 null。 */
     fun tyranorFileNameForStandard(standardName: String, engine: EngineType): String? {
         val legacy = standardToTyranor(standardName, engine) ?: return null
         return tyranorAppliedName(legacy, engine)
@@ -396,22 +531,12 @@ object RpgSaveFormat {
     // 两侧文件名都可映射到同一槽位键，便于判断「同一个存档位」是否两边都存在。
 
     private fun normalizeSlotStem(stem: String): String? =
-        if (stem == "global" || stem == "config" || Regex("^file\\d+$").matches(stem)) stem else null
+        stem.takeIf { SLOT_STEM_PATTERN.matches(it) }
 
-    /** 标准文件名 → 槽位键；不匹配返回 null。 */
+    /** 标准文件名（含 `_N` 副本）→ 槽位键；不匹配返回 null。 */
     fun standardSlot(name: String, engine: EngineType): String? {
-        val ext = standardExtension(engine) ?: return null
-        val lower = name.lowercase(Locale.ROOT)
-        val backupSuffix = "$ext.bak"
-        val isBackup = lower.endsWith(backupSuffix)
-        if (isBackup && !supportsBackup(engine)) return null
-        val stem = when {
-            isBackup -> lower.removeSuffix(backupSuffix)
-            lower.endsWith(ext) -> lower.removeSuffix(ext)
-            else -> return null
-        }
-        if (normalizeSlotStem(stem) == null) return null
-        return stem + (if (isBackup) ".bak" else "")
+        val parsed = parseStandardName(name, engine) ?: return null
+        return parsed.base + (if (parsed.isBackup) ".bak" else "")
     }
 
     /** Tyranor 文件名（含哈希名反解）→ 槽位键；无法还原返回 null。 */

@@ -224,4 +224,221 @@ class RpgSaveFormatConverterTest {
         assertTrue(legacy.resolve("original/file1.rpgsave").isFile)
         assertFalse(gameRoot.resolve("Savedata/file1.rpgsave").exists())
     }
+
+    // ===== `_N` 副本（同一槽位的多份标准存档）=====
+
+    @Test
+    fun convertsCopySuffixedSavesAsOneSlotAndPreservesEveryCopy() {
+        val gameRoot = mvGameRoot("Copies")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        listOf("file1.rpgsave", "file1_1.rpgsave", "file1_2.rpgsave").forEach { name ->
+            standard.resolve(name).writeText("FILE1")
+            standard.resolve(name).setLastModified(5_000)
+        }
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MV,
+        )
+
+        // 一个槽位只写一个引擎可读的代表文件，副本全部留底——不能「只转化一部分」
+        assertEquals(1, result.converted)
+        assertEquals(0, result.skipped)
+        assertEquals(2, result.duplicates)
+        assertEquals(0, result.failed)
+        assertEquals("FILE1", savedata.resolve(mvFile1).readText())
+        assertFalse(standard.resolve("file1.rpgsave").exists())
+        assertEquals(
+            setOf("file1.rpgsave", "file1_1.rpgsave", "file1_2.rpgsave"),
+            standard.resolve("original").listFiles().orEmpty().map { it.name }.toSet(),
+        )
+    }
+
+    @Test
+    fun onlyCopySuffixedSavesAreConvertedAndOriginalsKeepNumbering() {
+        // 复现用户场景：标准目录只剩 `file1_1.rpgsave`，original/ 里已有 base/_1/_2 留底
+        val gameRoot = mvGameRoot("OnlyCopies")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        val original = standard.resolve("original").apply { mkdirs() }
+        original.resolve("file1.rpgsave").writeText("OLD0")
+        original.resolve("file1_1.rpgsave").writeText("OLD1")
+        original.resolve("file1_2.rpgsave").writeText("OLD2")
+        standard.resolve("file1_1.rpgsave").writeText("LIVE")
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MV,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals(0, result.skipped)
+        assertEquals(0, result.failed)
+        assertEquals("LIVE", savedata.resolve(mvFile1).readText())
+        assertFalse(standard.resolve("file1_1.rpgsave").exists())
+        // 副本名先收敛回规范名再找空位：不会出现 file1_1_1.rpgsave
+        assertTrue(standard.resolve("original/file1_3.rpgsave").isFile)
+        assertEquals("LIVE", standard.resolve("original/file1_3.rpgsave").readText())
+    }
+
+    @Test
+    fun canonicalNameWinsOverCopyEvenIfCopyIsNewer() {
+        // 规范名是 PC/JoiPlay 实际读写的名字；副本即使 mtime 更新也可能只是恢复出来的旧留底，
+        // 不能让它覆盖当前槽位
+        val gameRoot = mvGameRoot("CanonicalCopy")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        standard.resolve("file1.rpgsave").writeText("CANONICAL")
+        standard.resolve("file1.rpgsave").setLastModified(1_000)
+        standard.resolve("file1_1.rpgsave").writeText("COPY")
+        standard.resolve("file1_1.rpgsave").setLastModified(9_000)
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MV,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals(0, result.skipped)
+        assertEquals(1, result.duplicates)
+        assertEquals("CANONICAL", savedata.resolve(mvFile1).readText())
+        assertEquals("CANONICAL", standard.resolve("original/file1.rpgsave").readText())
+        assertEquals("COPY", standard.resolve("original/file1_1.rpgsave").readText())
+    }
+
+    @Test
+    fun newestCopyWinsWhenNoCanonicalNameExists() {
+        val gameRoot = mvGameRoot("OnlyCopiesNewest")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        standard.resolve("file1_1.rpgsave").writeText("OLD")
+        standard.resolve("file1_1.rpgsave").setLastModified(1_000)
+        standard.resolve("file1_2.rpgsave").writeText("NEW")
+        standard.resolve("file1_2.rpgsave").setLastModified(9_000)
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MV,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals(0, result.skipped)
+        assertEquals(1, result.duplicates)
+        assertEquals("NEW", savedata.resolve(mvFile1).readText())
+        // 代表文件先按规范名留底，其余副本顺延编号
+        assertEquals("NEW", standard.resolve("original/file1.rpgsave").readText())
+        assertEquals("OLD", standard.resolve("original/file1_1.rpgsave").readText())
+    }
+
+    @Test
+    fun existingTargetSkipsEveryCopyOfTheSlot() {
+        val gameRoot = mvGameRoot("TargetExists")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        savedata.resolve(mvFile1).writeText("TARGET")
+        listOf("file1.rpgsave", "file1_1.rpgsave", "file1_2.rpgsave").forEach { name ->
+            standard.resolve(name).writeText("STANDARD")
+        }
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MV,
+        )
+
+        assertEquals(0, result.converted)
+        assertEquals(1, result.skipped)
+        assertEquals(2, result.duplicates)
+        assertEquals(0, result.failed)
+        assertEquals("TARGET", savedata.resolve(mvFile1).readText())
+        assertTrue(standard.resolve("original/file1.rpgsave").isFile)
+        assertTrue(standard.resolve("original/file1_1.rpgsave").isFile)
+        assertTrue(standard.resolve("original/file1_2.rpgsave").isFile)
+    }
+
+    @Test
+    fun fallsBackToCopyWhenCanonicalPayloadIsCorrupt() {
+        // MZ：规范名坏档（非 deflate、非明文 JSON）不能让整槽位永远转不进去；
+        // 应回退到完好的同槽位副本，坏档同样留底
+        val gameRoot = mvGameRoot("Mz Fallback")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        val json = """{"title":"OK"}""".toByteArray()
+        standard.resolve("global.rmmzsave").writeBytes(byteArrayOf(0x01, 0x02, 0x03, 0x04))
+        standard.resolve("global.rmmzsave").setLastModified(9_000)
+        standard.resolve("global_1.rmmzsave").writeBytes(RpgSaveFormat.encodeMzPayload(json))
+        standard.resolve("global_1.rmmzsave").setLastModified(1_000)
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MZ,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals(1, result.duplicates)
+        assertEquals(0, result.failed)
+        assertArrayEquals(json, savedata.resolve("global.bin").readBytes())
+        assertTrue(standard.resolve("original/global.rmmzsave").isFile)
+        assertTrue(standard.resolve("original/global_1.rmmzsave").isFile)
+    }
+
+    @Test
+    fun convertsCopySuffixedBackupSavesWithContinuousNumbering() {
+        val gameRoot = mvGameRoot("BakCopy")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        val targetName = requireNotNull(
+            RpgSaveFormat.tyranorFileNameForStandard("file3.rpgsave.bak", EngineType.RPG_MV),
+        )
+        standard.resolve("file3.rpgsave.bak").writeText("CANONICAL-BAK")
+        standard.resolve("file3.rpgsave.bak").setLastModified(5_000)
+        standard.resolve("file3_2.rpgsave.bak").writeText("COPY-BAK")
+        standard.resolve("file3_2.rpgsave.bak").setLastModified(5_000)
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MV,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals(1, result.duplicates)
+        assertEquals(0, result.failed)
+        assertEquals("CANONICAL-BAK", savedata.resolve(targetName).readText())
+        assertEquals("CANONICAL-BAK", standard.resolve("original/file3.rpgsave.bak").readText())
+        assertEquals("COPY-BAK", standard.resolve("original/file3_1.rpgsave.bak").readText())
+    }
+
+    @Test
+    fun convertsMzCopySuffixedSavesAndTranscodesPayload() {
+        val gameRoot = mvGameRoot("Mz Copies")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        val globalJson = """[{"title":"MZ Global"}]""".toByteArray()
+        standard.resolve("global.rmmzsave").writeBytes(RpgSaveFormat.encodeMzPayload(globalJson))
+        standard.resolve("global_2.rmmzsave").writeBytes(RpgSaveFormat.encodeMzPayload(globalJson))
+        standard.resolve("global.rmmzsave").setLastModified(5_000)
+        standard.resolve("global_2.rmmzsave").setLastModified(5_000)
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MZ,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals(0, result.skipped)
+        assertEquals(1, result.duplicates)
+        assertEquals(0, result.failed)
+        assertArrayEquals(globalJson, savedata.resolve("global.bin").readBytes())
+        // 副本按规范名重新编号留底，不会保留 _2 这种原样后缀
+        assertTrue(standard.resolve("original/global.rmmzsave").isFile)
+        assertTrue(standard.resolve("original/global_1.rmmzsave").isFile)
+    }
 }

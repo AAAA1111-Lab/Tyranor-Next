@@ -865,9 +865,14 @@ object EngineLauncher {
                 }
                 val dirs = effectiveRpgSaveScanDirs(context, game, root.absolutePath)
                     ?: return@synchronized RpgSaveOpResult.SaveDirUnavailable
-                RpgSaveOpResult.Done(
-                    RpgSaveFormatConverter.convert(outputDir = dirs.first(), sourceDirs = dirs, engine = game.engine),
-                )
+                // 与存档管理的导入/删除共用存档互通互斥：转化会移动标准侧源文件并写生效目录，
+                // 与事务换目录交错会把源文件与目标写进已被替换的树。锁序 perGameLock → INTEROP_LOCK
+                // 与同步一致，无死锁环。
+                RpgSaveSyncState.withInteropLock {
+                    RpgSaveOpResult.Done(
+                        RpgSaveFormatConverter.convert(outputDir = dirs.first(), sourceDirs = dirs, engine = game.engine),
+                    )
+                }
             }
         }
 
