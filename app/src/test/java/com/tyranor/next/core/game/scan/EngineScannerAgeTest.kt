@@ -99,6 +99,20 @@ class EngineScannerAgeTest {
         coexistingOnsAndAge.resolve("DATA1.ALF").writeText("alf")
         assertEquals(EngineType.ONS, EngineScanner.detectEngine(coexistingOnsAndAge).engine)
 
+        val coexistingSystemNnnAndAge = temporaryFolder.newFolder("systemnnn_with_sys4ini")
+        coexistingSystemNnnAndAge.resolve("spt").apply { check(mkdir()) }.resolve("sys.spt").writeText("script")
+        coexistingSystemNnnAndAge.resolve("SYS4INI.BIN").writeBytes(buildSys4IniHeader("S4IC415", "戦女神ZERO"))
+        coexistingSystemNnnAndAge.resolve("DATA1.ALF").writeText("alf")
+        assertEquals(EngineType.SYSTEMNNN, EngineScanner.detectEngine(coexistingSystemNnnAndAge).engine)
+
+        val coexistingCmvsAndAge = temporaryFolder.newFolder("cmvs_with_sys4ini")
+        val cmvsPack = coexistingCmvsAndAge.resolve("data/pack").apply { check(mkdirs()) }
+        cmvsPack.resolve("script.cpz").writeBytes(byteArrayOf(1, 2, 3))
+        cmvsPack.resolve("start.ps3").writeBytes(byteArrayOf(0x50, 0x53, 0x32, 0x41, 0, 0, 0))
+        coexistingCmvsAndAge.resolve("SYS4INI.BIN").writeBytes(buildSys4IniHeader("S4IC415", "戦女神ZERO"))
+        coexistingCmvsAndAge.resolve("DATA1.ALF").writeText("alf")
+        assertEquals(EngineType.CMVS, EngineScanner.detectEngine(coexistingCmvsAndAge).engine)
+
         val unregisteredWithoutAlf = temporaryFolder.newFolder("unregistered_exe_only")
         unregisteredWithoutAlf.resolve("SYS4INI.BIN").writeBytes(buildSys4IniHeader("S4IC499", "試作ゲーム"))
         unregisteredWithoutAlf.resolve("AGE.EXE").writeText("exe")

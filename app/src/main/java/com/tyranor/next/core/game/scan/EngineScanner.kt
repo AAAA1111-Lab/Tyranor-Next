@@ -1643,8 +1643,8 @@ object EngineScanner {
             return Detection(EngineType.RENPY, confidence, LAUNCH_TARGET_GAME_DIR)
         }
         // AGE（OpenMaidEngine）：先计算候选结果用于在 RUFFLE 与通用 HTML index 判定处构建护栏（避免附带网页
-        // 说明书或 Flash 的 AGE 目录误判为 WEB_OTHER / RUFFLE）；最终返回排在 KIRIKIRI / ONS / XSYS4 之后，确保
-        // 既有内置引擎的正向特征不被混合目录里的 AGE 文件覆盖。根目录 SYS4INI.BIN 头部含完整 264 字节 S4IC<版本>：
+        // 说明书或 Flash 的 AGE 目录误判为 WEB_OTHER / RUFFLE）；最终返回排在 KIRIKIRI / ONS / XSYS4 / SYSTEMNNN / CMVS 之后，
+        // 确保既有内置引擎的正向特征不被混合目录里的 AGE 文件覆盖。根目录 SYS4INI.BIN 头部含完整 264 字节 S4IC<版本>：
         // - 若 (catalogRevision, title) 命中目录表，直接匹配具体 profileId；
         // - 否则要求同级目录至少存在一个 `.alf` 封包文件，避免孤立的同名或残留文件造成误识别。
         val ageDetection = if (!isSystem4) {
@@ -1714,9 +1714,6 @@ object EngineScanner {
         if (isSystem4) {
             return Detection(EngineType.XSYS4, 90, LAUNCH_TARGET_GAME_DIR, titleHint = system4Title())
         }
-        if (ageDetection != null) {
-            return ageDetection
-        }
         if (hasSystemNnnEntry) {
             return Detection(EngineType.SYSTEMNNN, 96, LAUNCH_TARGET_GAME_DIR)
         }
@@ -1729,6 +1726,9 @@ object EngineScanner {
         }
         if (hasCmvsExe) {
             return Detection(EngineType.CMVS, 82, LAUNCH_TARGET_GAME_DIR)
+        }
+        if (ageDetection != null) {
+            return ageDetection
         }
         // Impacto：排在所有既有引擎之后；launchTarget 保存 profile id（`-g` 参数）。
         // 同一份数据有多个语言变体（Windows／Steam 版）时，这里取默认变体并带上全部候选，由 scanLaunchTarget 按偏好选。
