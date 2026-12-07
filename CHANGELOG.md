@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 将 Artemis 自研内核更新至 artemis-compat `f5b0c73`，纳入普通窗口重建时的会话保留、音频暂停恢复、文本布局及脚本修复。自研内核可继续读取 ARCV v1 和受支持的官方存档，新存档使用 ARCV v2。
+
 - 工具页新增「游戏图片资源隐藏」，可为已入库的游戏目录批量写入 `.nomedia`，并提示开始和处理结果（#263）。
 
 - Android CI 与 Beta 发版构建时拉取上游 siglus_rs 的最新 `main`，编译 Siglus、RealLive、AVG32 和 UK2 共用的运行库。构建验证两套 JNI 桥需要的函数类型和符号导出，Beta 随 APK 附上实际源码提交与运行库校验值。

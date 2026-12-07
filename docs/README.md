@@ -18,6 +18,7 @@
 - [Artemis 自动引擎识别优化计划方案](Artemis自动引擎识别优化计划方案.md)
 - [Artemis「添加基础补丁 / 添加Windows环境补丁」逆向分析](Artemis基础补丁与Windows环境补丁逆向分析.md)
 - [Artemis Ogg 音频兼容修复（Issue #111）](Artemis-Ogg音频兼容修复.md)
+- [Artemis 自研内核宿主功能与构建核对](Artemis自研内核宿主核对.md)
 - [BGI 存档读取修复实施计划](BGI宿主存档读取修复实施计划.md)
 - [CMVS（cmvs-rs）引擎接入方案](CMVS-cmvs-rs引擎接入方案.md)
 - [Ethornell / BGI（ethornell-rs）Android 化与内置引擎接入计划](Ethornell-BGI-Android化移植计划方案.md)
