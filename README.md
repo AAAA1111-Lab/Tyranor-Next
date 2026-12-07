@@ -129,6 +129,8 @@
 
 ## 构建
 
+本地打包 APK 或运行 App lint 前，按 [Siglus 运行库说明](engine/patches/siglus/README.md) 准备运行库产物。Android CI 与 Beta 发版在构建时从上游 `main` 编译 Siglus 运行库。
+
 ```bash
 # 编译 Debug APK
 ./gradlew assembleDebug --no-daemon
@@ -136,7 +138,7 @@
 
 产物位于 `app/build/outputs/apk/debug/`。需要 Android SDK（本地平台 `android-37.0`）环境。
 
-CI 使用 JDK 17；还需 engine 的 Android 36 平台、Build Tools 37.0.0、NDK 28.0.13004108 与 CMake 3.22.1。Windows 使用 `./gradlew.bat`。JVM 回归运行 `./gradlew testDebugUnitTest --no-daemon`，完整检查命令与设备验收边界见 [AGENTS.md](AGENTS.md#构建)。普通 Gradle 构建使用已提交的运行库，不自动重编所有原生引擎。
+CI 使用 JDK 17；还需 engine 的 Android 36 平台、Build Tools 37.0.0、NDK 28.0.13004108 与 CMake 3.22.1。Windows 使用 `./gradlew.bat`。JVM 回归运行 `./gradlew testDebugUnitTest --no-daemon`，完整检查命令与设备验收边界见 [AGENTS.md](AGENTS.md#构建)。其余随包运行库使用仓库内的预编译文件。
 
 ## 目录结构
 
@@ -173,7 +175,7 @@ docs/、.archify/                     专题方案、审查记录与可视化
 
 | 运行库 | 上游 | 许可证 | 溯源与许可文本 |
 | --- | --- | --- | --- |
-| Siglus / RealLive / AVG32 / UK2 | [siglus_rs](https://github.com/xmoezzz/siglus_rs) | MPL-2.0 | [`88f9cee` 构建来源与校验值](engine/patches/siglus-bundled.json)、[许可文本](engine/src/main/assets/siglus-stage-size/LICENSE.MPL-2.0.txt) |
+| Siglus / RealLive / AVG32 / UK2 | [siglus_rs](https://github.com/xmoezzz/siglus_rs) | MPL-2.0 | [CI 构建来源与校验](engine/patches/siglus/README.md)、[许可文本](engine/src/main/assets/siglus-stage-size/LICENSE.MPL-2.0.txt) |
 | FVP | [rfvp](https://github.com/xmoezzz/rfvp) | MPL-2.0 | [`1f0c279` 构建来源与校验值](engine/src/main/assets/licenses/fvp/upstream-source.txt)、[许可文本](engine/src/main/assets/licenses/fvp/MPL-2.0.txt) |
 | Ethornell / BGI | [ethornell-rs](https://github.com/xmoezzz/ethornell-rs) | MPL-2.0 | [源码来源及许可](engine/src/main/assets/licenses/ethornell/upstream-source.txt)、[本地补丁](tools/ethornell/patches/README.md) |
 | SoftPAL | [sena-rs](https://github.com/Weiss-UltimateSavior/sena-rs) | MPL-2.0 | [构建来源与校验值](engine/src/main/jniLibs/arm64-v8a/libsena.provenance.json)、[本地补丁](tools/sena/patches/0001-audio-master-mute.patch) |

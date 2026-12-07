@@ -104,9 +104,16 @@ jobs:
     permissions:
       contents: read
 
+  siglus-native:
+    needs: detect-version-change
+    if: needs.detect-version-change.outputs.changed == 'true'
+    uses: ./.github/workflows/siglus-native.yml
+    permissions:
+      contents: read
+
   release-beta:
     name: Release Beta APK
-    needs: [detect-version-change, ethornell-native]
+    needs: [detect-version-change, ethornell-native, siglus-native]
     if: needs.detect-version-change.outputs.changed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -156,6 +163,12 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Download verified Siglus runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.siglus-native.outputs.artifact-name }}
+          path: build/siglus-runtime
+
       - name: Decode Android signing key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -192,6 +205,9 @@ jobs:
 
       - name: Verify CMVS runtime provenance
         run: python3 tools/cmvs/verify_provenance.py
+
+      - name: Verify packaged Siglus runtime
+        run: python3 tools/siglus/build_runtime.py verify-apks app/build/outputs/apk/release/*.apk
 
       - name: Verify SoftPAL runtime provenance, ELF contract and APK pack
         run: |
@@ -300,10 +316,16 @@ jobs:
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           APK_PATH: ${{ steps.meta.outputs.apk }}
         run: |
-          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
-            gh release upload "${TAG_NAME}" "${APK_PATH}" --clobber
+          provenance=build/siglus-runtime/siglus-provenance.json
+          if draft=$(gh release view "${TAG_NAME}" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$draft" == 'true' ]]; then
+              gh release upload "${TAG_NAME}" "${APK_PATH}" "$provenance" --clobber
+              gh release edit "${TAG_NAME}" --draft=false
+            else
+              echo "Beta ${TAG_NAME} is already published. Keeping its APK and Siglus provenance."
+            fi
           else
-            gh release create "${TAG_NAME}" "${APK_PATH}" \
+            gh release create "${TAG_NAME}" "${APK_PATH}" "$provenance" \
               --target "${GITHUB_SHA}" \
               --title "Tyranor Next ${VERSION_NAME}" \
               --notes "Automated beta build from versionCode ${VERSION_CODE}, commit ${GITHUB_SHA}." \

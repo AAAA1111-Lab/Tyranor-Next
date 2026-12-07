@@ -173,7 +173,8 @@ WebView 数据目录另行隔离：API 28+ 主进程用 `home` 后缀，`:tyrano
 | `engine/src/main/assets/` | Web 注入脚本、字体与运行资源；选定的五个共享 JS 同步到 `app/build/generated/assets/engine/` |
 | `engine/src/main/nativeplugins/` + `app/src/main/nativeplugins/` | 合并共享 `.so` 与 App manifest，重名失败；先打未压缩 zip 容器，再压成 `app/build/generated/assets/nativeplugins/{kirikiroid2,ons,artemis}.zip.xz`（LZMA2 共享字典，运行时解压安装到私有目录） |
 | `app/src/main/assets/` | App 自有资源，当前主要为 `rtp/`；不在此手工保存生成插件 zip |
-| `engine/src/main/jniLibs/arm64-v8a/` | 随 APK 分发的预编译运行库；`libsiglus.so`、`librfvp.so`、`libethornell.so`、`libkrkrsdl3.so`、`libcmvs_android.so`、IJK 三件套、System35/4（含 `libSDL2x.so`）、`libsystemnnn.so` 与 `libsena.so` 只作为运行库包源，打进 `app/build/generated/assets/engine-runtime/{siglus,fvp,ethornell,krkrsdl3,cmvs,ijk,xsystem,systemnnn,sena}.zip.xz`（CMVS 另有 `libcmvs_loader.so` 留在 `lib/`，由 NativeActivity `lib_name` 加载并转发），不再进 APK 的 `lib/`（首次启动该引擎时由 `NativeRuntimePack` 解压到 `files/engine_runtime/<pack>/`，JNI 桥按绝对路径 dlopen） |
+| `engine/src/main/jniLibs/arm64-v8a/` | 随 APK 分发的预编译运行库。FVP、Ethornell、krkrsdl3、CMVS、IJK、System35/4、SystemNNN 与 SoftPAL 的运行库包从这里取库。CMVS 另有 `libcmvs_loader.so` 留在 `lib/`，由 NativeActivity `lib_name` 加载并转发。 |
+| `build/siglus-runtime/` | Siglus 与 Framebuffer 共用的 `libsiglus.so` 和 `siglus-provenance.json`，由 CI 或本地构建生成，供 Gradle 生成 `assets/engine-runtime/siglus.zip.xz`。 |
 | `engine/src/main/cpp/` | CMake 现场编译 JNI/图形桥，动态连接既有运行库 |
 | `engine/src/main/graphicsfilters/*.json`、`engine/patches/*.json` | 描述滤镜贡献与固定来源；buildSrc 生成目录并校验资源、许可与相关库哈希。滤镜资产按描述符声明顶左/底左行序契约（见 docs/graphics-filter-coordinates.md）；`asset: null` 的条目为纯重采样节点（Bilinear/Bicubic/Lanczos），不加载卷积着色器 |
 
@@ -181,7 +182,7 @@ WebView 数据目录另行隔离：API 28+ 主进程用 `home` 后缀，`:tyrano
 
 - XP3 源码与固定依赖在 [engine/rust](engine/rust/Cargo.toml)；`build-archives.sh` 先运行宿主测试，再用 cargo-ndk 生成 `libarchive_xp3_core.so`。JNI panic 防护依赖 unwind，不改为 `panic=abort`。
 - System35/4 的固定来源构建脚本位于 `engine/xsystem35/scripts/`、`engine/xsystem4/scripts/`；共享 `libSDL2x.so` / `org.libsdl.app32`，与 ONS 的 `libSDL2.so` / `org.libsdl.app` 分开维护。
-- Siglus 与 Framebuffer 宿主共用由 `siglus_rs` 的 `game_launcher` 构建的 `libsiglus.so`。Gradle 校验固定库哈希和运行库包暂存容器中两个 JNI 桥解析的全部动态符号。来源、构建参数与许可见 [运行库说明](engine/patches/siglus/README.md)。普通构建与 CI 使用预编译库。
+- Siglus 与 Framebuffer 宿主共用由 `siglus_rs` 的 `game_launcher` 构建的 `libsiglus.so`。现有 Android CI 或 Beta 发版流程进入原生构建任务时拉取上游 `main`，记录本次提交并验证 JNI 函数类型、动态导出和 ELF。Gradle 核对暂存容器的库 SHA-256 和动态符号，CI 核对最终 APK 中的运行库字节。来源、构建参数与许可见 [运行库说明](engine/patches/siglus/README.md)。
 - FVP 宿主通过 `librfvp_bridge.so` 调用 rfvp 的 Android C ABI。运行库来源、构建参数及 SHA-256 随 APK 分发，见 [FVP 运行库来源](engine/src/main/assets/licenses/fvp/upstream-source.txt)。
 - SystemNNN 从 `assets/engine-runtime/systemnnn.zip.xz` 解压运行库。播放器和校验进程各自核对当前 APK 标记，再按绝对路径调用 `System.load`。CI 核对固定来源、大小、SHA-256、JNI 导出及实际 APK 的分包。Emberfall 自行生成默认碎裂网格，自有代码按 GPL-2.0-only 分发。 [运行库来源](engine/src/main/assets/licenses/systemnnn/ffmpeg-source.txt) · [归属与许可](engine/src/main/assets/licenses/systemnnn/upstream-source.txt)
 - Emberfall `2150bab` 的分包曾在 Android 11（API 30）`sdk_gphone_x86_64` 模拟器通过 ARM64 转译运行《死终Ω神盾》简体版开场并进入标题。该版设备 ZIP 测试确认有效全局进度可导入，损坏包被拒绝且原存档字节保持一致，主进程没有加载 SystemNNN 原生库。

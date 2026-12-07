@@ -37,7 +37,11 @@ class WorkflowPolicyTests(unittest.TestCase):
                          '--host-tag linux-x86_64', '--apk "$apk"', '--report '):
             self.assertIn(argument, loop)
         self.assertIn('zipalign" -c -P 16 -v 4 "$apk"', loop)
-        self.assertIn("needs: [detect-version-change, ethornell-native]", text)
+        release_job = text.split("\n  release-beta:\n", 1)[1]
+        needs = re.search(r"(?m)^    needs: \[([^\n]+)\]$", release_job)
+        self.assertIsNotNone(needs, "Missing Beta job dependencies")
+        dependencies = {name.strip() for name in needs.group(1).split(",")}
+        self.assertTrue({"detect-version-change", "ethornell-native"} <= dependencies)
         self.assertIn("No release APK for native acceptance", step)
         self.assertNotIn("continue-on-error", text)
 

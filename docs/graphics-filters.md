@@ -38,7 +38,7 @@
 
 ### Siglus
 
-使用 [运行库清单](../engine/patches/siglus-bundled.json) 固定的 `libsiglus.so`。启动时根据生效开关和解析后的有效
+使用随 APK 分发的 `libsiglus.so`。构建与校验见 [Siglus 运行库说明](../engine/patches/siglus/README.md)。启动时根据生效开关和解析后的有效
 滤镜链选定路径，同一游戏实例运行期间不迁移句柄或切换原生调用线程。
 
 - **关闭滤镜、空链或无效链**：恢复上游 SurfaceView 与主线程同步 JNI/Choreographer 逻辑。
@@ -166,9 +166,9 @@ python tools/prepare-filter-sources.py --repository ../FidelityFX-CAS --manifest
 python tools/generate-cas-filters.py --sources build/filter-sources/cas --check
 ```
 
-`prepare-filter-sources.py` 从完整提交读取原始 blob，不受检出换行转换影响；CAS 生成器固定 revision 并验证 blob。普通构建的 `verifyGraphicsResources` 核对各贡献本地 SHA-256、Anime4K 补充资源、CAS 生成资源及许可、Siglus 原库及配置读取器的来源许可。它不下载上游，不替代生成器重建；原 Anime4K GLSL 全部采用字节保留属性。Android CI 执行 app / engine JVM 回归和普通原库哈希校验，不再重建 Siglus Rust 运行库；CAS 的来源生成复核仍按下方命令独立执行。
+`prepare-filter-sources.py` 从完整提交读取原始 blob，不受检出换行转换影响；CAS 生成器固定 revision 并验证 blob。普通构建的 `verifyGraphicsResources` 核对各贡献本地 SHA-256、Anime4K 补充资源、CAS 生成资源及许可、Siglus 配置读取器的来源许可。它不下载上游，不替代生成器重建；原 Anime4K GLSL 全部采用字节保留属性。Android CI 执行 app / engine JVM 回归。Siglus Rust 运行库由独立构建任务核对来源和 ABI。CAS 的来源生成复核仍按下方命令独立执行。
 
-描述符的 `asset` 必须是完整的相对 `.glsl` 路径（例如 `anime4k/Anime4K_Restore_CNN_S.glsl`），不能依赖目录或扩展名拼接。生成器中的路径规则同时生成到运行时目录，普通构建检查路径、文件存在性与来源记录；贡献所有权目录及其子目录内的未登记 GLSL 阻止构建；所有权由清单的 `assetDirectory` 或已校验 generated GLSL 的父目录确定，按 canonical 路径边界判断。独立引擎着色器仍作为任务输入，但无需登记为滤镜贡献；描述器实际引用的每份资源仍必须有来源记录。Android CI 的 `graphicsResourcesRegression` 直接调用生产校验逻辑，覆盖目录、描述器、来源路径与哈希回归，并拒绝同时携带 `haloPerPass>0` 与 `outputSized:true` 的滤镜定义（分块处理要求固定原生倍率输出几何，构建期拒绝含该组合的描述符；运行时规划器不对此类定义尝试分块，整帧超预算时以 `targetRetry.failed(false)` 记录拒绝并保持 `planValid=false` 与 `temporaryFailed=true`，此类确定性超预算会持续旁路而不会仅因等待而退避重试，直到帧几何/裁剪尺寸变化或管线重置；这区别于 `planValid=true` 下临时显存/句柄压力触发的退避重试）。该校验针对已提交滤镜资源及补丁清单，不是全仓文件清点。Siglus 当前安装库由 `siglus-bundled.json` 的 `librarySha256` 核验，文件与固定 TYN 上游提交保持一致；旧补丁库与 ABI 锚点已撤回。
+描述符的 `asset` 必须是完整的相对 `.glsl` 路径（例如 `anime4k/Anime4K_Restore_CNN_S.glsl`），不能依赖目录或扩展名拼接。生成器中的路径规则同时生成到运行时目录，普通构建检查路径、文件存在性与来源记录；贡献所有权目录及其子目录内的未登记 GLSL 阻止构建；所有权由清单的 `assetDirectory` 或已校验 generated GLSL 的父目录确定，按 canonical 路径边界判断。独立引擎着色器仍作为任务输入，但无需登记为滤镜贡献；描述器实际引用的每份资源仍必须有来源记录。Android CI 的 `graphicsResourcesRegression` 直接调用生产校验逻辑，覆盖目录、描述器、来源路径与哈希回归，并拒绝同时携带 `haloPerPass>0` 与 `outputSized:true` 的滤镜定义（分块处理要求固定原生倍率输出几何，构建期拒绝含该组合的描述符；运行时规划器不对此类定义尝试分块，整帧超预算时以 `targetRetry.failed(false)` 记录拒绝并保持 `planValid=false` 与 `temporaryFailed=true`，此类确定性超预算会持续旁路而不会仅因等待而退避重试，直到帧几何/裁剪尺寸变化或管线重置；这区别于 `planValid=true` 下临时显存/句柄压力触发的退避重试）。该校验针对已提交滤镜资源及补丁清单，不是全仓文件清点。Siglus 配置读取器的固定格式参考和许可证见 `siglus-bundled.json`。随包库的来源与 SHA-256 以本次构建的 `siglus-provenance.json` 为准。
 
 ## 验证边界
 

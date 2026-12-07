@@ -134,6 +134,8 @@
 | PC / 安卓游戏 | 手动添加目录+exe / 应用包名 | 外置 Winlator / 直接启动应用 |
 | PSP / Nintendo Switch | `.pbp/.cso/.iso/.chd` / `.nsp/.xci/.nca/.nro` | 外置 PPSSPP（标准/黄金）/ Eden，一 ROM 一条记录 |
 
+Siglus 与 RealLive / AVG32 / UK2 共用的运行库随 APK 内置。Android CI 或 Beta 发版执行时从上游 `siglus_rs` 的最新 `main` 编译，按本次构建记录追溯源码提交和库 SHA-256。
+
 System4 使用 xsystem4 `4caecfd` 与 Android 宿主补丁。游戏库的「启动文件」支持选择游戏根目录中的 INI 或 AIN。自动优先标准 INI，缺失时使用唯一通过文件头识别的 AIN。单游戏高级设置提供 TTC/OTC 字面、FNL 字库、字宽缩放、比例字宽、RSM/JSON、跳字延迟和文本日志。编码、字体及未指定的高级设置可由游戏的 `.xsys4rc` 决定，显式设置优先。原生 AIN 检查在独立进程显示指令与调用报告，退出后返回设置页。
 
 游戏手册显示 HTML 标题和返回按钮，允许游戏目录内的本地页面与资源，用户点按的 HTTP(S) 外链由系统浏览器打开。可读取的旧 Android 壳存档在启动前合并一次，也可从存档管理选择旧目录导入。同名现有档和源档均保留。旧壳私有目录无法访问时，可选择事先复制到共享存储的存档副本。PartsEngine `XPE` 新写入版本为 v9，含旧 LayoutBox sprite 的记录会报错，旧运行库拒绝读取 v9。详见[宿主接口与验收](engine/xsystem4/BUILD.md#12-android-宿主接口与验收)。
