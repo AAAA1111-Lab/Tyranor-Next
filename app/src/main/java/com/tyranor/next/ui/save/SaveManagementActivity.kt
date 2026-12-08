@@ -205,6 +205,7 @@ private fun SaveManagementContent(
     val saveSyncResultFormat = stringResource(R.string.save_sync_result)
     val saveSyncNoChangeMessage = stringResource(R.string.save_sync_result_no_change)
     val saveSyncFailedFormat = stringResource(R.string.save_sync_result_failed)
+        val saveSyncCanonicalizedFormat = stringResource(R.string.save_sync_result_canonicalized)
     val saveSyncUnmappedFormat = stringResource(R.string.save_sync_unmapped)
     // 独立存档目录不可用（scoped 目录返回 null）时的同步提示，与存档位置解析共用同一文案
     val saveDirUnavailableMessage = stringResource(R.string.save_error_tyrano_external_unavailable)
@@ -295,6 +296,9 @@ private fun SaveManagementContent(
         val base = when {
             result.failed > 0 -> saveSyncFailedFormat.format(result.failed)
             result.changed == 0 -> saveSyncNoChangeMessage
+            result.canonicalized > 0 &&
+                result.imported + result.exported + result.toTyranor + result.toStandard +
+                result.movedToDeleted == 0 -> saveSyncCanonicalizedFormat.format(result.canonicalized)
             else -> {
                 val overwritten = result.toTyranor + result.toStandard
                 saveSyncResultFormat.format(result.imported, result.exported, overwritten, result.movedToDeleted)

@@ -151,10 +151,10 @@ object RpgSaveFormat {
      * `jsonToZip`（`pako.deflate(json, {to:"string", level:1})`）落盘的是二进制流。
      * 互通因此不能只改名，必须在转换层补这一次压缩。
      *
-     * 幂等：入参若已是 deflate 流（首字节为 zlib 头或非 `{`），原样返回——避免把已经转码过的
-     * 文件再压一层（那会让 PC 版读出「压缩过的 JSON」而解析失败）。
+     * 幂等：入参为空、已是 deflate 流或不是首尾配对的明文 JSON 时原样返回——避免把已经
+     * 转码过的文件再压一层（那会让 PC 版读出「压缩过的 JSON」而解析失败）。
      *
-     * @return 转码后的字节；入参为空时返回空数组。
+     * @return 转码后的字节；空输入原样返回空数组。
      */
     fun encodeMzPayload(plainJson: ByteArray): ByteArray {
         if (plainJson.isEmpty() || !looksLikePlainJson(plainJson)) return plainJson
@@ -208,19 +208,10 @@ object RpgSaveFormat {
     }
 
     /**
-     * 是否为明文 JSON 载荷。
-     *
-     * 根节点可能是**对象或数组**：`global` 存档就是数组（MZ 的 `DataManager._globalInfo`
-     * 初始化为 `[]`，`saveGlobalInfo` 原样存它）。只认 `{` 会让数组根节点的 `global`
-     * 在导出时不被压缩、在导入时被当作坏载荷拒绝。
-     *
-     * 判据：zlib 容器首字节固定 `0x78`（CM=8, CINFO=7），raw deflate 首字节低 3 位为
-     * BFINAL+BTYPE（BTYPE ∈ 00/01/10），即首字节低 4 位恒为 8；而 `'{'` = 0x7B（mod 8 = 3）、
-     * `'['` = 0x5B（低 4 位 = 0xB），**都不可能** collide。因此只判首字节即可，无需尝试解压。
-     */
-    /**
-     * 是否为明文 JSON 载荷：根节点可能是对象或数组（`global` 存档就是数组），
-     * 且必须首尾配对——只看首字节会把截断的明文（`{"system":`）当成合法存档。
+     * 是否为明文 JSON 载荷：根节点可能是对象或数组（`global` 存档就是数组，MZ 的
+     * `DataManager._globalInfo` 初始化为 `[]`），且必须**首尾配对**——只看首字节会把截断的
+     * 明文（`{"system":`）当成合法存档。MZ 的 deflate 使用 zlib 容器（首字节 `0x78`），
+     * 与 `{`（0x7B）/`[`（0x5B）不会混淆，因此无需先尝试解压。
      */
     private fun looksLikePlainJson(payload: ByteArray): Boolean {
         val first = payload.firstOrNull { !it.isJsonWhitespace() }?.toInt() ?: return false
@@ -235,8 +226,8 @@ object RpgSaveFormat {
     // ===== 路径解析 =====
 
     /**
-     * Tyranor 侧存档目录（engine 宿主 resolveSaveDirectory 读写处）：`<游戏根>/savedata`。
-     * 检测、转化、导出、列表以本函数为唯一来源，避免多套路径漂移。
+     * Tyranor 侧默认存档目录（engine 宿主 resolveSaveDirectory 的默认值）：`<游戏根>/savedata`。
+     * 独立存档开启时检测/转化必须使用生效目录，本函数只是默认路径。
      */
     fun saveDirectory(gameRoot: File): File = File(gameRoot, "savedata")
 

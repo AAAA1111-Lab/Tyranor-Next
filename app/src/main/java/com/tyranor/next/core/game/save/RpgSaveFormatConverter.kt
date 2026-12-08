@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -21,14 +22,20 @@ import java.nio.file.StandardCopyOption
  * 历史 `Savedata/`，也可以是标准侧 `<内容根>/save`。转化按文件名映射生成 Tyranor 命名文件，
  * 源文件移入其所在目录的 `original/` 留底。
  *
+ * 并发：两个入口都会在内部获取 `RpgSaveSyncState.withInteropLock`（可重入），调用方不必
+ * 再手动加锁，也不会与同步/导入/删除交错写同一目录。
+ *
  * 规则：
  * - 按**槽位**处理：`global` / `config` / `fileN`（MV 另含 `.bak`）各自一个目标；同槽位的
  *   规范名与 `_N` 副本一起处理，只写一个引擎读到的代表文件。
  * - 「复制代表内容到目标名 → 全部源文件移入 `original/` 留底」，MV 字节级一致；MZ 解压后写出。
- *   代表文件优先取无后缀规范名；只有副本时取修改时间较新者
- *   （见 [RpgSaveFormat.standardCandidateComparator]）。
- * - 目标文件已存在时**跳过不覆盖**：该槽位全部源文件留底成功才计 skipped，部分留底失败计 failed。
- * - 单槽位失败只影响该槽位：源文件原样保留、清理半成品目标，计入 failed。
+ *   代表文件优先取无后缀规范名；只有副本时取修改时间较新者（`standardCandidateComparator`，
+ *   save 域内部 API）。两个标准目录都有同槽位规范名且内容不同时，转化取修改时间较新者，
+ *   而同步以首选目录为准（见 `RpgSaveSync` KDoc）。
+ * - 目标文件已存在且**引擎可读**时**跳过不覆盖**：该槽位全部源文件留底成功才计 skipped，
+ *   部分留底失败计 failed。目标不可读（0 字节、MZ deflate 流、空 legacy 名）时先留底再重写。
+ * - 单槽位失败只影响该槽位：源文件原样保留、清理半成品目标，计入 failed；若失败前已把
+ *   不可读目标留底，会先尝试移回原位。
  * - 同槽位其余副本只留底归置（计入 [RpgSaveFormat.ConvertResult.duplicates]；目标已存在时，
  *   被归置的副本同样计入该字段）。
  * - `key_<sha256>.bin` 哈希存档是 Tyranor 自身写入形态（引擎按确定性哈希名读写），只统计不处理。
@@ -39,9 +46,10 @@ object RpgSaveFormatConverter {
      * 把 [gameRoot] 下的标准存档转化为 Tyranor 格式（非独立存档布局的兼容入口）：
      * 扫描 `<游戏根>/savedata` 与历史 `Savedata/`，输出到引擎读写的 `savedata`。
      *
-     * 独立存档开启时引擎实际读写外部目录，调用方应改用 [convert] 传入生效目录。
+     * 不扫描标准侧 `<内容根>/save`；独立存档开启时引擎实际读写外部目录，调用方应改用
+     * [convert] 传入生效目录。
      *
-     * @throws IOException 存档目录无法创建时抛出（调用方据此提示启动失败）。
+     * @throws IOException 存档目录无法创建或无法枚举时抛出（调用方据此提示启动失败）。
      */
     @Throws(IOException::class)
     fun convert(gameRoot: File, engine: EngineType): RpgSaveFormat.ConvertResult =
@@ -53,21 +61,29 @@ object RpgSaveFormatConverter {
 
     /**
      * 把 [sourceDirs] 中检测到的标准存档转化为 Tyranor 格式，输出到 [outputDir]
-     * （引擎实际读写的生效存档目录，与同步侧一致）。
+     * （引擎实际读写的生效存档目录，与同步侧一致）。内部持有互通锁，可重入。
      *
      * 规则：
      * - 按槽位处理：同槽位的规范名与 `_N` 副本只转化一份代表文件，其余副本同样移入 `original/`。
      * - 代表文件「复制源内容到目标名 → 全部源文件移入其所在目录的 `original/` 留底」，
      *   MV 字节级一致；MZ 解压成明文 JSON 后写出。
-     * - 目标文件已存在时**跳过不覆盖**：该槽位全部源文件留底成功才计 skipped，部分留底失败计 failed。
+     * - 目标文件已存在且引擎可读时跳过不覆盖：该槽位全部源文件留底成功才计 skipped，
+     *   部分留底失败计 failed；不可读目标先留底再重写。
      * - 单槽位失败只影响该槽位：源文件原样保留、清理半成品目标，计入 failed。
      * - 其余同槽位副本计入 [RpgSaveFormat.ConvertResult.duplicates]，不影响 converted/skipped。
      * - `key_<sha256>.bin` 哈希存档是 Tyranor 自身写入形态（引擎按确定性哈希名读写），只统计不处理。
      *
-     * @throws IOException [outputDir] 无法创建时抛出（调用方据此提示启动失败）。
+     * @throws IOException [outputDir] 无法创建或无法枚举时抛出（调用方据此提示启动失败）。
      */
     @Throws(IOException::class)
-    fun convert(outputDir: File, sourceDirs: List<File>, engine: EngineType): RpgSaveFormat.ConvertResult {
+    fun convert(outputDir: File, sourceDirs: List<File>, engine: EngineType): RpgSaveFormat.ConvertResult =
+        RpgSaveSyncState.withInteropLock { convertLocked(outputDir, sourceDirs, engine) }
+
+    private fun convertLocked(
+        outputDir: File,
+        sourceDirs: List<File>,
+        engine: EngineType,
+    ): RpgSaveFormat.ConvertResult {
         if (!RpgSaveFormat.isRpgWebEngine(engine)) {
             return RpgSaveFormat.ConvertResult(0, 0, 0, 0)
         }
@@ -83,7 +99,7 @@ object RpgSaveFormatConverter {
         var failed = 0
         var duplicates = 0
         // 目标目录只枚举一次：既用于「目标已存在」判定，也避免每个槽位都 listFiles。
-        // 枚举失败不能当作「没有目标」继续写：那会用 rename 静默覆盖既有引擎存档。
+        // 枚举失败不能当作「没有目标」继续写：那会用原子替换静默覆盖既有引擎存档。
         val existingFiles = outputDir.listFiles()
             ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE, detail = outputDir.absolutePath)
         // 同槽位的规范名与 `_N` 副本必须一起处理：只转化其中一个，剩下的会永远留在标准目录，
@@ -99,18 +115,30 @@ object RpgSaveFormatConverter {
             // 该槽位是否已有 Tyranor 存档：不限于规范名——MV 引擎会**优先**读 legacy 名
             // （RPG *.bin），若只检查规范名就会再写一份哈希文件，形成同槽位两份且被 legacy
             // 遮蔽。先把引擎读不出的目标留底（MZ 同步/导入写进的 deflate 流、0 字节残留、
-            // 空 legacy 名——后者会遮蔽新写入的哈希目标），再判断是否还有可读目标。
+            // 空 legacy 名——后者会遮蔽新写入的哈希目标），再判断是否还有引擎实际读取的可读目标。
             val existingTargets = existingFiles.filter {
                 it.isFile && RpgSaveFormat.tyranorSlot(it.name, engine) == slot
             }
-            for (invalid in existingTargets.filterNot { isEngineReadableTarget(it, engine) }) {
-                if (!preserve(invalid, engine)) {
-                    // 留底失败必须中止整个槽位：否则随后的 REPLACE 会销毁未留底的引擎存档
+            val readableTargets = existingTargets.filter { isEngineReadableTarget(it, engine) }
+            // 引擎实际读取的名字：MV 是 legacy 名或确定性哈希名，MZ 只有 fileN.bin。
+            // 同槽位的其它别名（如 MZ 目录里的 key_*.bin）不算数。
+            val legacyName = RpgSaveFormat.standardNameForSlot(slot, engine)
+                ?.let { RpgSaveFormat.standardToTyranor(it, engine) }
+            val effectiveNames = setOfNotNull(targetName, legacyName)
+
+            val archived = mutableListOf<Pair<File, File>>()
+            for (invalid in existingTargets.filterNot { it in readableTargets }) {
+                val backup = moveToOriginal(invalid, engine)
+                if (backup == null) {
+                    // 留底失败必须中止整个槽位：否则随后的替换会销毁未留底的引擎存档。
+                    // 已经移走的不可读目标也要尽量放回，避免失败后引擎侧该档位凭空消失。
+                    archived.forEach { (source, target) -> restoreArchived(source, target) }
                     failed += ordered.size
                     return@slotLoop
                 }
+                archived += invalid to backup
             }
-            if (existingTargets.any { isEngineReadableTarget(it, engine) }) {
+            if (readableTargets.any { it.name in effectiveNames }) {
                 var slotFailures = 0
                 ordered.forEachIndexed { index, source ->
                     if (preserve(source, engine)) {
@@ -136,7 +164,8 @@ object RpgSaveFormatConverter {
             }
             val winner = selected
             if (winner == null) {
-                // 全部候选都不可用：源文件原样留在标准目录，下次重试
+                // 全部候选都不可用：源文件原样留在标准目录，下次重试；已移走的不可读目标放回
+                archived.forEach { (source, target) -> restoreArchived(source, target) }
                 failed += ordered.size
                 return@slotLoop
             }
@@ -151,21 +180,67 @@ object RpgSaveFormatConverter {
 
     /**
      * 该文件能否被引擎按 Tyranor 侧存档读取：MV 只要非空即可（引擎自己解 LZString）；
-     * MZ 引擎读明文 JSON，首字节是 `{`/`[` 才算可读——deflate 流（同步/导入按字节写进的
-     * PC 存档）与 0 字节残留都不可读，需要先留底再重写。
+     * MZ 引擎读明文 JSON，首个非空白字符为 `{`/`[` 且最后一个非空白字符与之配对才算可读——
+     * deflate 流（同步/导入按字节写进的 PC 存档）、被截断的明文与 0 字节残留都不可读，
+     * 需要先留底再重写。这是免全量解析的快速判据，不校验 JSON 内部结构。
      */
     private fun isEngineReadableTarget(file: File, engine: EngineType): Boolean {
         if (!file.isFile || file.length() == 0L) return false
         if (engine != EngineType.RPG_MZ) return true
-        val head = ByteArray(256)
-        val read = runCatching { file.inputStream().use { it.read(head) } }.getOrDefault(-1)
-        if (read <= 0) return false
-        val text = String(head, 0, read, Charsets.UTF_8).trimStart()
-        return text.startsWith("{") || text.startsWith("[")
+        val length = file.length()
+        if (length < 2L) return false
+        val headLength = minOf(length, READABLE_PROBE_BYTES.toLong()).toInt()
+        val tailStart = maxOf(0L, length - READABLE_PROBE_BYTES)
+        val head = readRange(file, 0L, headLength) ?: return false
+        val tail = readRange(file, tailStart, (length - tailStart).toInt()) ?: return false
+        val first = firstNonWhitespace(head, skipUtf8Bom = true) ?: return false
+        val last = lastNonWhitespace(tail) ?: return false
+        return (first == '{' && last == '}') || (first == '[' && last == ']')
     }
 
+    private fun readRange(file: File, offset: Long, count: Int): ByteArray? = try {
+        RandomAccessFile(file, "r").use { raf ->
+            if (offset > 0L) raf.seek(offset)
+            val bytes = ByteArray(count)
+            raf.readFully(bytes)
+            bytes
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun firstNonWhitespace(bytes: ByteArray, skipUtf8Bom: Boolean): Char? {
+        var index = 0
+        if (skipUtf8Bom && bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
+        ) {
+            index = 3
+        }
+        while (index < bytes.size) {
+            val char = bytes[index].toInt().toChar()
+            if (!char.isJsonWhitespace()) return char
+            index++
+        }
+        return null
+    }
+
+    private fun lastNonWhitespace(bytes: ByteArray): Char? {
+        for (index in bytes.indices.reversed()) {
+            val char = bytes[index].toInt().toChar()
+            if (!char.isJsonWhitespace()) return char
+        }
+        return null
+    }
+
+    private fun Char.isJsonWhitespace(): Boolean =
+        this == ' ' || this == '\n' || this == '\r' || this == '\t'
+
     /**
-     * 目标已存在时由调用方保证不进入；先写同目录临时文件再 rename，避免留下截断文件。
+     * 目标由调用方保证尚不存在（已存在且可读会跳过；不可读的已先留底移走）。
+     * 先写同目录临时文件再原子移动，避免留下截断文件；移动失败则抛错，绝不覆盖并发出现的
+     * 新目标（`Files.move` 不带 `REPLACE_EXISTING`）。
      *
      * **载荷转码**：MZ 的标准存档是 deflate 二进制流，而 Tyranor 引擎侧存的是明文 JSON
      * （hook 跳过了 `jsonToZip`）。这里对 MZ 做一次解压，写出引擎能直接读的 JSON；
@@ -193,35 +268,24 @@ object RpgSaveFormatConverter {
                 out.write(payload)
                 out.fd.sync()
             }
-            // 用 REPLACE_EXISTING：`File.renameTo` 在 Windows 上不会覆盖已存在目标，
-            // 而 0 字节残留目标需要被替换（调用方只把非空目标当「已存在」）。
-            var moved = false
+            // 目标在快照后可能被引擎进程新建：不带 REPLACE_EXISTING 的 move 会失败，
+            // 由调用方回退/计失败，源文件原样保留，不静默覆盖。
             try {
-                Files.move(
-                    tmp.toPath(),
-                    target.toPath(),
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING,
-                )
-                moved = true
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
             } catch (_: AtomicMoveNotSupportedException) {
-                // 文件系统不支持原子替换：退回下面的非原子替换
-            } catch (_: IOException) {
-                // 原子移动在部分平台/文件系统组合上直接失败：同样退回非原子替换
-            } catch (_: UnsupportedOperationException) {
-                // 个别 provider 对 ATOMIC_MOVE + REPLACE_EXISTING 组合直接拒绝
-            }
-            if (!moved) {
+                Files.move(tmp.toPath(), target.toPath())
+            } catch (failure: IOException) {
+                // 原子移动在部分平台/文件系统组合上直接失败：退回非原子移动；仍失败则放弃本文件。
+                // 直接向最终路径复制不是原子操作，进程中途被杀会留下半成品目标——下一轮会把它
+                // 当作「已存在」跳过，源文件被移入 original/ 后数据卡死。抛错则源文件原样保留
+                // 在活动目录，临时文件由 finally 清理，调用方可回退到同槽位的下一份副本。
                 try {
-                    Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                } catch (failure: IOException) {
-                    // 替换失败只能放弃本文件：直接向最终路径复制不是原子操作，进程中途被杀会留下
-                    // 半成品目标——下一轮会把它当作「已存在」跳过，源文件被移入 original/ 后数据卡死。
-                    // 抛错则源文件原样保留在活动目录，临时文件由 finally 清理，调用方可回退到下一份副本。
-                    throw IOException("cannot atomically replace ${target.absolutePath}", failure)
+                    Files.move(tmp.toPath(), target.toPath())
+                } catch (retry: IOException) {
+                    throw IOException("cannot move save payload to ${target.absolutePath}", retry)
                 }
             }
-            // rename 已成功：此后不得再抛异常，否则目标已落地却被当成候选失败。
+            // 移动已成功：此后不得再抛异常，否则目标已落地却被当成候选失败。
             runCatching { target.setLastModified(source.lastModified()) }
         } finally {
             if (tmp.exists()) tmp.delete()
@@ -233,6 +297,7 @@ object RpgSaveFormatConverter {
      * 由调用方回退到下一份同槽位副本。取消原样传播。
      */
     private fun copyAndPreserve(source: File, target: File, engine: EngineType): Boolean {
+        if (target.exists()) return false
         try {
             copyAtomically(source, target, engine)
         } catch (cancelled: CancellationException) {
@@ -251,7 +316,7 @@ object RpgSaveFormatConverter {
      * 逸出（否则单槽位失败会影响其它槽位）；取消原样传播（AGENTS：取消不得被吞掉）。
      */
     private fun preserve(source: File, engine: EngineType): Boolean = try {
-        moveToOriginal(source, engine)
+        moveToOriginal(source, engine) != null
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -259,29 +324,42 @@ object RpgSaveFormatConverter {
     }
 
     /**
-     * 源文件移入其所在目录的 `original/`；重名时在**规范名**上追加 `_1`/`_2`… 避免覆盖既有留底。
+     * 源文件移入其所在目录的 `original/`，返回留底文件；失败返回 null。
      *
-     * 副本名（`file1_1.rpgsave`）先收敛回规范名（`file1.rpgsave`）再找空位，因此同一槽位的
-     * 多轮留底始终是 `file1.rpgsave` / `file1_1.rpgsave` / `file1_2.rpgsave` 这一条序列，
-     * 不会累积成 `file1_1_1.rpgsave`。编号只表示处理顺序，不表示内容新旧。
-     *
-     * @return 源文件是否已成功留底（不在活动目录）。false 时调用方必须记为失败：
-     *   否则结果会报告成功、但标准源文件仍在活动目录，下次检测重复提示转化。
+     * 重名时在**规范名**上追加 `_1`/`_2`… 避免覆盖既有留底。副本名（`file1_1.rpgsave`）先
+     * 收敛回规范名（`file1.rpgsave`）再找空位，因此同一槽位的多轮留底始终是
+     * `file1.rpgsave` / `file1_1.rpgsave` / `file1_2.rpgsave` 这一条序列，不会累积成
+     * `file1_1_1.rpgsave`。编号只表示处理顺序，不表示内容新旧。
      */
-    private fun moveToOriginal(source: File, engine: EngineType): Boolean {
-        if (!source.exists()) return true
+    private fun moveToOriginal(source: File, engine: EngineType): File? {
+        if (!source.exists()) return null
         val originalDir = File(source.parentFile, RpgSaveFormat.ORIGINAL_DIR)
-        if (!originalDir.isDirectory && !originalDir.mkdirs() && !originalDir.isDirectory) return false
-        // 副本先收敛回规范名再找空位：同一槽位的多轮留底始终是一条连续编号序列，
-        // 不会累积成 file1_1_1.rpgsave。编号只表示处理顺序，不表示内容新旧。
+        if (!originalDir.isDirectory && !originalDir.mkdirs() && !originalDir.isDirectory) return null
         val target = RpgSaveFormat.uniqueBackupTarget(originalDir, source.name, engine, canonicalize = true)
-            ?: return false
-        if (source.renameTo(target)) return true
-        // rename 跨设备/被占用时退回复制+删除；必须确认源已移走才算成功
-        runCatching {
+            ?: return null
+        if (source.renameTo(target)) return target
+        // rename 跨设备/被占用时退回复制+删除；必须确认源已移走才算成功，失败清理半成品。
+        val copied = runCatching {
             source.copyTo(target, overwrite = false)
-            source.delete()
+            source.length() == target.length() && source.delete()
+        }.getOrDefault(false)
+        if (!copied) {
+            runCatching { target.delete() }
+            return null
         }
-        return !source.exists()
+        return target
     }
+
+    /** 失败回滚：把已留底的不可读目标放回原位；尽力而为，失败时数据仍留在 `original/`。 */
+    private fun restoreArchived(source: File, backup: File) {
+        if (source.exists()) return
+        runCatching {
+            if (!backup.renameTo(source)) {
+                backup.copyTo(source, overwrite = false)
+                backup.delete()
+            }
+        }
+    }
+
+    private const val READABLE_PROBE_BYTES = 256
 }

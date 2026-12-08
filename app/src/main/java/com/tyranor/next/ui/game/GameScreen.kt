@@ -1365,6 +1365,7 @@ internal fun GameActions(
     val saveFormatConvertedWithFailuresFormat = stringResource(R.string.save_format_converted_with_failures)
     val saveFormatConvertFailedMessage = stringResource(R.string.save_format_convert_failed)
     val saveFormatNothingToConvertMessage = stringResource(R.string.save_format_convert_noop)
+    val saveFormatConvertSkippedFormat = stringResource(R.string.save_format_convert_skipped)
     val saveBusyEngineRunningMessage = stringResource(R.string.save_busy_engine_running)
 
     val completion = systemNnnLaunch.completion?.takeIf { it.uri == game.uri }
@@ -1461,6 +1462,7 @@ internal fun GameActions(
                         saveFormatConvertedWithFailuresFormat,
                         saveFormatConvertFailedMessage,
                         saveBusyEngineRunningMessage,
+                        saveFormatConvertSkippedFormat,
                         saveFormatNothingToConvertMessage,
                     )
                     AppNotice.makeText(context, message, Toast.LENGTH_LONG, AppNotice.Kind.Info).show()

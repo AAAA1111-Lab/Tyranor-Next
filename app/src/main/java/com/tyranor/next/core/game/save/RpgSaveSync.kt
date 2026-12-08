@@ -58,23 +58,23 @@ object RpgSaveSync {
     private const val SYNC_HASH_BUFFER_BYTES = 64 * 1024
 
     data class Result(
-        /** 新 PC 存档导入到 Tyranor 的文件数。 */
+        /** 新 PC 存档导入到 Tyranor 的**槽位数**。 */
         val imported: Int = 0,
-        /** Tyranor 存档导出到标准侧的文件数。 */
+        /** Tyranor 存档导出到标准侧的**槽位数**。 */
         val exported: Int = 0,
-        /** 两侧都有、标准侧较新而覆盖 Tyranor 的文件数。 */
+        /** 两侧都有、标准侧较新而覆盖 Tyranor 的**槽位数**。 */
         val toTyranor: Int = 0,
-        /** 两侧都有、Tyranor 较新而覆盖标准侧的文件数。 */
+        /** 两侧都有、Tyranor 较新而覆盖标准侧的**槽位数**。 */
         val toStandard: Int = 0,
-        /** 标准侧文件归入 `deleted/` 的数量（含跨目录规范名冲突的隔离）。 */
+        /** 标准侧文件归入 `deleted/` 的**文件数**（含跨目录规范名冲突的隔离）。 */
         val movedToDeleted: Int = 0,
-        /** 两侧一致、无需处理的数量。 */
+        /** 两侧一致、无需处理的**槽位数**。 */
         val skipped: Int = 0,
         /** Tyranor 侧无法反解的哈希名数量（插件自定义键，保留原名，仅报告）。 */
         val unmapped: Int = 0,
-        /** 处理失败数（源文件保留，计入下次重试）。 */
+        /** 失败计数（槽位或文件，视分支而定；源文件保留，计入下次重试）。 */
         val failed: Int = 0,
-        /** 为标准侧补写规范名（PC/JoiPlay 可读名）的数量。 */
+        /** 为标准侧补写规范名（PC/JoiPlay 可读名）的**文件数**。 */
         val canonicalized: Int = 0,
     ) {
         val changed: Int
@@ -116,7 +116,8 @@ object RpgSaveSync {
 
     /**
      * @param standardDirs 标准侧候选目录，第一个为默认写入目录（兼容 `save` / `Save`）；
-     *   某个槽位若已存在于非首选目录，则就地更新，避免产生重复文件。
+     *   某个槽位若已存在于非首选目录，则就地更新；代表是次选目录的规范名且首选目录已存在时，
+     *   会向首选目录补一份同名文件（不新建目录）。
      * @param preferTyranor 见单目录重载：为真时本轮「以 Tyranor 侧为准」，标准侧一律服从 Tyranor 内容。
      */
     fun sync(
@@ -398,7 +399,8 @@ object RpgSaveSync {
      * （可来自次选目录），都没有规范名时取较新副本；内容一致视为等价副本。只有两个目录的
      * **规范名**内容冲突才把未选中的那份隔离进其所在目录的 `deleted/`（保留数据、避免旧副本
      * 长期分叉）；副本之间或副本与规范名的内容差异保留原位（与同目录副本一致）。
-     * 返回值第二项为隔离数量（映射到结果里的 movedToDeleted）；隔离失败则保留原位、以代表为准继续同步。
+     * 返回值里的 `quarantined` 为隔离数量（映射到结果里的 movedToDeleted）；
+     * 隔离失败则保留原位、以代表为准继续同步。
      *
      * 目录内也按同一比较器排序（规范名优先，只有副本时较新者优先），因此同槽位的 `_N` 副本
      * 也是可识别的候选；同目录内内容不同的副本**不隔离**——它们不是「两个标准目录各自分叉」，
@@ -410,11 +412,12 @@ object RpgSaveSync {
         // 否则留在次要目录里的旧副本会在后续轮次被选中，把用户已经否定的内容带回（复活）
         val all = linkedMapOf<String, MutableList<File>>()
         var quarantined = 0
+        val comparator = RpgSaveFormat.standardCandidateComparator(engine)
         dirs.forEach { dir ->
             if (!dir.isDirectory) return@forEach
             dir.listFiles().orEmpty()
                 .filter { it.isFile }
-                .sortedWith(RpgSaveFormat.standardCandidateComparator(engine))
+                .sortedWith(comparator)
                 .forEach { file ->
                     val slot = RpgSaveFormat.standardSlot(file.name, engine) ?: return@forEach
                     val copies = all.getOrPut(slot) { mutableListOf() }
@@ -434,7 +437,7 @@ object RpgSaveSync {
                     // 被换下的文件仍留在 copies 中，供删除归置与手动选择对齐。
                     if ((fileCopy == 0 && existingCopy != 0) ||
                         (fileCopy != 0 && existingCopy != 0 &&
-                            RpgSaveFormat.standardCandidateComparator(engine).compare(file, existing) < 0)
+                            comparator.compare(file, existing) < 0)
                     ) {
                         out[slot] = file
                         copies += file
@@ -469,7 +472,7 @@ object RpgSaveSync {
      * 标准侧扫描结果。
      *
      * [selected] 为每个槽位的代表文件：规范名优先（可来自次选目录），否则在全部目录的副本中
-     * 按比较器取较新者；[copies] 给出同槽位的全部存活副本，供删除归置、手动选择对齐与规范名补写使用；
+     * 按比较器取较新者；[copies] 给出同槽位的全部存活副本，供删除归置与手动选择对齐使用；
      * [quarantined] 为跨目录内容冲突被隔离的副本数量。
      */
     private data class StandardScan(
@@ -499,7 +502,7 @@ object RpgSaveSync {
     /**
      * 手动选择模式（`preferTyranor`）下将标准侧同槽位的**全部副本**对齐到 [winner]（Tyranor 侧内容）。
      *
-     * 为什么必须逐份处理：常规同步把内容一致的 `save`/`Save` 副本视为等价、只留一份在活动目录，
+     * 为什么必须逐份处理：常规同步把内容一致的 `save`/`Save` 副本视为等价、只把一份当作同步源，
      * 而本模式的目的正是「让用户选定的内容压过标准侧较新的 mtime」。只刷新首选目录那一份，另一份
      * 旧副本会在标记清除后的下一轮按 mtime 被选中，把用户已经否定的内容重新带回 Tyranor 侧（复活）。
      *
@@ -809,10 +812,11 @@ object RpgSaveSync {
     private fun ensureCanonicalStandard(source: File, dir: File, engine: EngineType): Boolean {
         val slot = RpgSaveFormat.standardSlot(source.name, engine) ?: return false
         val name = RpgSaveFormat.standardNameForSlot(slot, engine) ?: return false
-        val target = File(dir, name)
+        // 首选目录不存在时不要新建：保持「就地更新、不产生重复目录」的契约，回退到代表所在目录
+        val targetDir = if (dir.isDirectory) dir else source.parentFile ?: return false
+        val target = File(targetDir, name)
         if (samePath(source, target) || target.exists() || !source.isFile) return false
         return runCatching {
-            if (!dir.isDirectory) dir.mkdirs()
             copyOverwrite(source, target)
             true
         }.getOrDefault(false)
@@ -839,7 +843,7 @@ object RpgSaveSync {
             throw IOException("cannot create backup dir ${dir.absolutePath}")
         }
         // 标准侧留底与转化同一条命名规则：副本先收敛回规范名再连续编号，
-        // 从 deleted/ 恢复回活动目录时仍能被识别；Tyranor 侧（key_*.bin）保持原名。
+        // 从 deleted/ 恢复回活动目录时仍能被识别；Tyranor 侧（key_*.bin）保持 Tyranor 名，冲突时追加 `_N`。
         val target = RpgSaveFormat.uniqueBackupTarget(dir, loser.name, engine, canonicalize = standardSide)
             ?: throw IOException("cannot allocate backup name for ${loser.absolutePath}")
         if (loser.renameTo(target)) return target

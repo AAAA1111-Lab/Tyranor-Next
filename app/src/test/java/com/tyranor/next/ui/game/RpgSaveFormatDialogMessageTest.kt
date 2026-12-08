@@ -23,6 +23,7 @@ class RpgSaveFormatDialogMessageTest {
             withFailuresFormat = "%d converted / %d failed",
             failedMessage = "failed",
             busyMessage = "busy",
+            skippedFormat = "%d skipped",
             nothingToConvertMessage = "nothing",
         )
 
@@ -37,8 +38,9 @@ class RpgSaveFormatDialogMessageTest {
     }
 
     @Test
-    fun allSkippedIsNotReportedAsFailure() {
-        assertEquals("nothing", message(done(converted = 0, skipped = 3, failed = 0, duplicates = 4)))
+    fun allSkippedIsReportedAsSkippedNotFailure() {
+        // 目标已存在时源文件已移入 original/：必须说明跳过，而不是「没有需要转化的存档」
+        assertEquals("3 skipped", message(done(converted = 0, skipped = 3, failed = 0, duplicates = 4)))
     }
 
     @Test

@@ -663,6 +663,32 @@ class RpgSaveSyncTest {
     }
 
     @Test
+    fun canonicalFillDoesNotCreateMissingPreferredDir() {
+        // 首选目录不存在时不要新建：否则会凭空多出一个 save/，并在 Linux 上改变「就地更新」语义
+        val root = temporaryFolder.newFolder("no-create")
+        val missing = File(root, "missing_save")
+        val existing = File(root, "SaveDir").apply {
+            mkdirs()
+            writeAt("file1.rpgsave", "SAME", 1_000)
+        }
+        val tyranor = File(root, "savedata").apply { mkdirs() }
+        tyranor.writeAt(mvName("file1.rpgsave"), "SAME", 1_000)
+
+        val result = RpgSaveSync.sync(
+            listOf(missing, existing),
+            tyranor,
+            EngineType.RPG_MV,
+            store(),
+            "g",
+        )
+
+        assertEquals(1, result.skipped)
+        assertEquals(0, result.canonicalized)
+        assertFalse(missing.exists())
+        assertEquals("SAME", existing.resolve("file1.rpgsave").readText())
+    }
+
+    @Test
     fun preferTyranorBackupOfCopyUsesCanonicalName() {
         // 标准侧只剩副本时，手动选择版本仍按规范名留底，恢复回活动目录后能被重新识别
         val (standard, tyranor) = dirs()

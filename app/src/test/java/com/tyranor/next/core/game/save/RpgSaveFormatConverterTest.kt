@@ -518,6 +518,71 @@ class RpgSaveFormatConverterTest {
     }
 
     @Test
+    fun unreadableTargetIsKeptWhenAllCandidatesFail() {
+        // original/ 无法创建时不能先移走引擎目标再失败：目标与源文件都必须留在原处
+        val gameRoot = mvGameRoot("Restore Invalid")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        savedata.resolve(mvGlobal).writeBytes(ByteArray(0))
+        savedata.resolve("original").writeText("BLOCKER")
+        standard.resolve("global.rpgsave").writeText("STANDARD")
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MV,
+        )
+
+        assertEquals(0, result.converted)
+        assertEquals(1, result.failed)
+        assertEquals(0, savedata.resolve(mvGlobal).length())
+        assertTrue(standard.resolve("global.rpgsave").isFile)
+    }
+
+    @Test
+    fun truncatedPlainJsonTargetIsArchivedAndRewritten() {
+        // 首字节是 `{` 但尾部不闭合的截断明文同样不可读，必须留底后重写
+        val gameRoot = mvGameRoot("Truncated Target")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        val json = """{"title":"OK"}""".toByteArray()
+        savedata.resolve("global.bin").writeText("""{"title":""")
+        standard.resolve("global.rmmzsave").writeBytes(RpgSaveFormat.encodeMzPayload(json))
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MZ,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals(0, result.failed)
+        assertArrayEquals(json, savedata.resolve("global.bin").readBytes())
+        assertTrue(savedata.resolve("original/global.bin").isFile)
+    }
+
+    @Test
+    fun readablePlainJsonTargetIsSkipped() {
+        // 引擎可读的明文 JSON 目标不能被当成坏档重写：只跳过并把标准源留底
+        val gameRoot = mvGameRoot("Readable Target")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        standard.resolve("global.rmmzsave").writeBytes(RpgSaveFormat.encodeMzPayload("""{"new":1}""".toByteArray()))
+        savedata.resolve("global.bin").writeText("""{"old":1}""")
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MZ,
+        )
+
+        assertEquals(0, result.converted)
+        assertEquals(1, result.skipped)
+        assertEquals("""{"old":1}""", savedata.resolve("global.bin").readText())
+        assertTrue(standard.resolve("original/global.rmmzsave").isFile)
+    }
+
+    @Test
     fun convertsMzCopySuffixedSavesAndTranscodesPayload() {
         val gameRoot = mvGameRoot("Mz Copies")
         val savedata = gameRoot.resolve("savedata").apply { mkdirs() }

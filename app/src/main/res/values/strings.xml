@@ -510,6 +510,7 @@
     <string name="save_sync_result">同步完成：导入 %1$d，导出 %2$d，覆盖 %3$d，删除归置 %4$d</string>
     <string name="save_sync_result_no_change">同步完成：两侧存档已一致，无变化</string>
     <string name="save_sync_result_failed">同步完成，但有 %1$d 个存档处理失败</string>
+    <string name="save_sync_result_canonicalized">同步完成：已补写 %1$d 个 PC 可读存档名</string>
     <string name="save_sync_unmapped">另有 %1$d 个无法识别的存档未互通</string>
     <string name="save_busy_engine_running">游戏正在运行，请先退出游戏后再操作存档</string>
     <string name="engine_settings_engine_version_mv">引擎版本 - MV</string>
@@ -606,7 +607,7 @@
     <string name="save_delete_message">将删除“%1$s”当前可管理的存档文件。此操作不可撤销。</string>
     <string name="save_deleted_count">已删除 %1$d 个存档文件</string>
     <string name="save_format_convert_title">当前存档格式不兼容</string>
-    <string name="save_format_convert_message">检测到 %1$d 个 JoiPlay/PC 标准格式存档。是否转化为 Tyranor 格式？</string>
+    <string name="save_format_convert_message">检测到 %1$d 个 JoiPlay/PC 标准格式存档位。是否转化为 Tyranor 格式？</string>
     <string name="save_format_convert_hashed_note">另有 %1$d 个哈希存档（key_sha256）不会转化</string>
     <string name="save_format_convert_confirm">转换为 Tyranor 格式</string>
     <string name="save_format_convert_keep">保持原样启动</string>
@@ -614,6 +615,7 @@
     <string name="save_format_converted_with_failures">已转换 %1$d 个存档位，%2$d 个文件失败</string>
     <string name="save_format_convert_failed">存档格式转化失败</string>
     <string name="save_format_convert_noop">没有需要转化的存档</string>
+    <string name="save_format_convert_skipped">目标存档已存在，已跳过 %1$d 个存档位；源文件已留底</string>
     <string name="save_export_format_title">选择导出格式</string>
     <string name="save_export_format_standard">标准模式</string>
     <string name="save_export_format_standard_summary">JoiPlay/PC 兼容格式</string>
