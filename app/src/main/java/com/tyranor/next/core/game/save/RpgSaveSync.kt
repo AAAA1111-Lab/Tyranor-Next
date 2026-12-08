@@ -859,10 +859,32 @@ object RpgSaveSync {
         val targetDir = if (dir.isDirectory) dir else source.parentFile ?: return false
         val target = File(targetDir, name)
         if (samePath(source, target) || !source.isFile) return false
-        // 目标已存在且可用时不覆盖；已存在但为空/超限（引擎读不出）时删掉重建
+        // 目标已存在且可用时不覆盖；已存在但为空/超限（引擎读不出）时先留底再重建，
+        // 不能直接删除 PC 侧可能仍有价值的大档。
         if (target.exists()) {
             if (isSyncableSave(target, engine)) return false
-            if (!target.delete() && target.exists()) return false
+            val originalDir = File(targetDir, RpgSaveFormat.ORIGINAL_DIR)
+            if (!originalDir.isDirectory && !originalDir.mkdirs() && !originalDir.isDirectory) return false
+            val backup = RpgSaveFormat.uniqueBackupTarget(
+                originalDir,
+                target.name,
+                engine,
+                canonicalize = true,
+            ) ?: return false
+            val moved = runCatching {
+                if (target.renameTo(backup)) {
+                    true
+                } else {
+                    target.copyTo(backup, overwrite = false)
+                    if (target.length() != backup.length()) {
+                        backup.delete()
+                        false
+                    } else {
+                        target.delete()
+                    }
+                }
+            }.getOrDefault(false)
+            if (!moved) return false
         }
         return runCatching {
             // 用不带 REPLACE 的发布：检查后目标被并发创建时 move 失败，不会静默覆盖 PC 存档
