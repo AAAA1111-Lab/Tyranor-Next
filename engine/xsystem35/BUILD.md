@@ -17,6 +17,7 @@
 engine/xsystem35/
 ├── android-host/CMakeLists.txt  ← 本项目 Android 构建剧本（等价上游 android/app/jni/CMakeLists.txt）
 ├── patches/                     ← 对 SDL2 依赖的最小 patch（构建时对干净源顺序重放）
+├── source-patches/              ← 对 xsystem35 源码自身的补丁（本项目维护，上游不收，见 §3.5）
 ├── scripts/build-xsys35.sh      ← 一键可复现构建（依赖下载 + 源码 + patch + 构建 + 入库）
 ├── scripts/sync-app32-java.sh   ← 生成 org.libsdl.app32 Java 层
 ├── licenses/                    ← 随二进制分发的字体/编解码器许可文本
@@ -35,9 +36,10 @@ engine/xsystem35/
 | 引擎版本 | `XSYSTEM35_VERSION = "2.20.0"`（根 `CMakeLists.txt`） |
 | 许可 | GPL-2.0-or-later（`COPYING`，随 fork 提供） |
 
-> **修改声明**：App 侧对上游的所有改动都落在 `patches/`（SDL2 JNI 前缀 app32 化）与构建参数
-> （产物重命名 / 依赖裁剪 / libwebp 静态化，见 §5.4），fork 本身不承载修改；完整源码与修改声明
-> 见 fork 仓库对应 commit。
+> **修改声明**：App 侧对上游的改动分三处——
+> `patches/`（SDL2 依赖的 JNI 前缀 app32 化）、`source-patches/`（xsystem35 源码自身的健壮性与 GBK 支持，
+> 上游不收这类改动，由本项目维护，见 §3.5）、以及构建参数（产物重命名 / 依赖裁剪 / libwebp 静态化，
+> 见 §5.4）。fork 本身不承载修改（保持与上游该 commit 逐字一致）。
 
 ---
 
@@ -77,6 +79,11 @@ libwebp 由 `FETCHCONTENT_SOURCE_DIR_LIBWEBP` 指向本地目录，见 §5.4）�
 > 不用 `patch` 的「已应用」探测：macOS 自带 Apple patch 在批处理模式下会把不适用的方向
 > 自动翻转、`--dry-run` 也返回成功（实测），无法可靠判断源是否已打补丁；`git apply --check`
 > 无此问题（本流程实测会正确拒绝已应用/未应用的错误方向）。
+
+**补丁文件必须保持 LF**：两个补丁目录各有一份 `.gitattributes` 声明 `*.patch -text`。
+被打补丁的源（SDL2 解压 tar、xsystem35 checkout）都是 LF，工作区若被 `core.autocrlf` 转成 CRLF，
+`git apply` 会因上下文行尾不匹配而失败（Windows 上实测：`patch -p1` 会「Stripping trailing CRs」
+自行容错，`git apply` 不会）。
 
 ### 2.4 工具链
 
@@ -137,6 +144,34 @@ patch -p1 < <repo>/engine/xsystem35/patches/0002-sdl2-hidapi-jni-prefix-app32.pa
 - `libSDL2_mixer.so` → **`libSDL2_mixer_xs35.so`**：同法改 `OUTPUT_NAME`，实测 SONAME 一致。
 
 原因：APK 内 ONS 插件自带 SONAME `libSDL2.so`（2.26.3），同名会导致动态链接解析歧义。
+
+### 3.5 源码自身补丁（`source-patches/`，本项目维护）
+
+`patches/` 改的是 SDL2 依赖；`source-patches/` 改的是 **xsystem35 源码本身**。
+上游 `kichikuou/xsystem35-sdl2` 不接受这类改动（同生态的 Aether 与 AliceHub 也都各自维护补丁自用，
+先例见 `nunuhara/xsystem4#397`、`kichikuou/xsystem35-sdl2#85` 均因体量过大被关），
+所以补丁由本项目维护，构建时对固定 commit 重放，上游推进基线时由我们 rebase。
+
+`build-xsys35.sh` 在 checkout 固定 commit 之后、cmake 配置之前顺序应用 `source-patches/*.patch`：
+
+| patch | 作用 |
+| --- | --- |
+| `0001-scenario-page-bounds.patch` | 页边界成为权威：`sl_getc` 越界即致命并报 page/offset/size，`sl_jmpNear` 验界，`sl_jmpFar2` 越界夹回页入口，`*At` 防溢出、越界返回 0，`message()`/`strbuf` 按需增长，`sl_init` 处理 page 0 失败 |
+| `0002-fatal-error-logging.patch` | `sys_error()` 先写日志再弹框（Android 上弹框是 no-op，致命原因会彻底消失） |
+| `0003-ain-loader-bounds.patch` | `s39ain_init()` 全部读操作由带边界的游标完成；尾部 4 字节显式清零；`malloc` 判 NULL；失败时 `free` 并清零结构体 |
+| `0004-gbk-encoding.patch` | `CharacterEncoding` 增加 GBK；`gbk2utf`/`utf2gbk` 镜像 SJIS 那对；`codeconv` 任意两编码经 UTF-8 互转；`gbk_table.h` 单向码表、反向表首次使用时构建 |
+| `0005-gbk-integration.patch` | 三处探测点（`.ain` MSGI 表、首条执行的消息、窗口标题）接入编码判定，均在 `sys_isCharacterEncodingLocked()` 之下；`cmd_check.c` 游程解码增加 GBK 分支；字体侧优先选带简体覆盖的系统字体（以 `这` U+8FD9 判定） |
+
+**幂等**：脚本不靠「反向还原」判断已应用状态（补丁之间有先后依赖，判断不可靠），
+而是「先回到 pristine 再正向应用」——自动克隆的源码目录由脚本独占，直接 `git checkout -- .` +
+`git clean -fd` 回到固定 commit；`--src` 交来的目录不动它，发现未提交改动或未跟踪文件即拒绝并说明原因。
+
+**上游推进基线时**：把补丁 rebase 到新 commit，用新的 `--src` 干净 checkout 重跑
+`git apply --check`，然后按 §6 复核产物。补丁无法应用时脚本会在 `cmake` 之前失败并指明是哪一个，
+不会带着半套补丁继续构建。
+
+**来源**：`0004` / `0005` 的转码与探测实现取自 [AliceHub](https://github.com/TomorrowX6/AliceHub)
+的 xsystem35（GPL-2.0-or-later，与本项目一致），其余三个由本项目编写。详见 `source-patches/README.md`。
 
 ---
 
@@ -247,14 +282,20 @@ cp $BUILD/SDL2/libSDL2x.so \
 
 | 产物 | 体积（strip 后） | SHA-256 |
 | --- | --- | --- |
-| `libxsystem35.so` | 1 692 320 B（≈1.69 MB） | `63072b36f71a4e59bda3d5074ea9490b44bd94048fc823ba73d98d68fbc3bf81` |
+| `libxsystem35.so` | 1 766 056 B（≈1.77 MB） | `b30cea5f89a74c176d293b86a81dcbeaf008b40291cffcd2d01ad79e46c5ef27` |
 | `libSDL2x.so` | 1 476 240 B（≈1.48 MB） | `cee53fbc5fd41a895658ce98401cd6aa033ad6039b426d4401f9ac1b3caba0c1` |
 | `libSDL2_mixer_xs35.so` | 201 408 B（≈0.20 MB） | `45123e7945ec780a19c41aea102ff893ed700d417b2ea86cc3b736a587afc2fe` |
 
-合计 ≈ 3.37 MB（arm64，strip 后）。
+合计 ≈ 3.44 MB（arm64，strip 后）。
 
-> 入库产物为**本次重构前**的构建版本；重构后已用 `scripts/build-xsys35.sh` 新流程（fork 源码 +
-> 外部依赖目录）从零复现验证，具体实测见 §6.4。
+> `libxsystem35.so` 已按 §3.5 的源码补丁重建（2026-12-09，`--src` 指向 `18af9be` 的干净 checkout）。
+> 重建前后 `SDL2x` / `SDL2_mixer_xs35` 未变：同一份 SDL2 依赖与同一组 SDL2 patch，只是编译器
+> 布局略有差异时符号集合也保持一致（已核对 1232 个导出符号名逐字相同），但**入库仍保留原产物**，
+> 因为 `engine/xsystem4/scripts/build-xsys4.sh` 用 SHA-256 门禁固定了 `libSDL2x.so` 的字节
+> （`SDL2X_SO_SHA256`），换掉会连带 System4。新的 `libxsystem35.so` 对 SDL2 的 246 个未定义符号
+> 逐个核对，全部由这两个入库产物提供，无需同步替换。
+>
+> 重构后用 `scripts/build-xsys35.sh` 新流程（fork 源码 + 外部依赖目录）从零复现验证，具体实测见 §6.4。
 
 ### 6.1 `llvm-readelf -d`（SONAME / NEEDED）
 
@@ -278,6 +319,9 @@ libSDL2_mixer_xs35.so    SONAME libSDL2_mixer_xs35.so
 $NM -D engine/src/main/jniLibs/arm64-v8a/libSDL2x.so | grep -c org_libsdl_app32   # → 52
 $NM -D engine/src/main/jniLibs/arm64-v8a/libSDL2x.so | grep -c org_libsdl_app_    # → 0
 $NM -D engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep -w SDL_main        # → 00000000000b8830 T SDL_main
+# §3.5 的源码补丁是否进了产物
+$NM -D engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep -E 'gbk2utf|utf2gbk|cjk_looks_like_gbk'   # → 3 个符号
+$STRINGS engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep 'scenario jump out of range'            # → 1 行
 ```
 
 ### 6.3 改名面复核

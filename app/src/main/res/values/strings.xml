@@ -342,7 +342,7 @@
     <string name="engine_settings_xsys35_renderer_software">软件渲染</string>
     <string name="engine_settings_xsys35_integer_scale_title">整数倍缩放</string>
     <string name="engine_settings_xsys35_mute_unfocus_title">切后台静音</string>
-    <string name="engine_settings_xsys35_note">文本为 Shift-JIS；独立存档开启时存档位于应用存档目录，关闭时位于游戏目录 save/</string>
+    <string name="engine_settings_xsys35_note">文本自动识别 Shift-JIS / UTF-8 / GBK，游戏自己声明编码时以游戏为准；独立存档开启时存档位于应用存档目录，关闭时位于游戏目录 save/</string>
     <string name="engine_settings_xsys35_uninstall_hint">卸载或删除游戏会清除应用独立存档目录</string>
     <string name="engine_settings_xsys4_title">System4引擎设置</string>
     <string name="engine_settings_xsys4_encoding_title">文本编码</string>

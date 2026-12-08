@@ -23,6 +23,8 @@
 #   3) 源码：`--src <path>` 提供本地 xsystem35 checkout；缺省则 clone fork
 #      https://github.com/Weiss-UltimateSavior/xsystem35-sdl2 到
 #      `<build-dir>/xsystem35-src` 并 checkout 固定 commit（已存在则 fetch + checkout）；
+#      随后把 `engine/xsystem35/source-patches/*.patch` 顺序应用到这份源码（上游不收这类改动，
+#      由本项目自己维护；重跑时先反向还原上次应用，再重新应用）；
 #   4) cmake 配置：SDK CMake 3.31.1 + NDK r28（默认 ~/Library/Android/sdk 推导，
 #      可用 `--sdk` / `--cmake` / `--ndk` 覆盖），arm64-v8a / android-26 / c++_static / Release；
 #   5) 构建 + `llvm-strip --strip-unneeded` + 复制 3 个产物到 `--out`
@@ -55,6 +57,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 XSYS35_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${XSYS35_DIR}/../.." && pwd)"
 PATCH_DIR="${XSYS35_DIR}/patches"
+SOURCE_PATCH_DIR="${XSYS35_DIR}/source-patches"
 HOST_CMAKE_DIR="${XSYS35_DIR}/android-host"
 
 FORK_URL="https://github.com/Weiss-UltimateSavior/xsystem35-sdl2"
@@ -292,6 +295,7 @@ fi
 
 if [ -n "${SRC_DIR}" ]; then
     SRC_DIR="$(cd "${SRC_DIR}" && pwd)" || die "找不到 --src 目录"
+    SRC_DIR_EXTERNAL=1
     log "使用本地源码：${SRC_DIR}"
     if [ -f "${SRC_DIR}/.git/HEAD" ] || git -C "${SRC_DIR}" rev-parse --git-dir >/dev/null 2>&1; then
         head_commit="$(git -C "${SRC_DIR}" rev-parse HEAD 2>/dev/null || echo unknown)"
@@ -302,6 +306,7 @@ if [ -n "${SRC_DIR}" ]; then
     fi
 else
     SRC_DIR="${BUILD_DIR}/xsystem35-src"
+    SRC_DIR_EXTERNAL=""
     if [ -d "${SRC_DIR}/.git" ]; then
         log "更新已有源码 checkout：${SRC_DIR}"
         git -C "${SRC_DIR}" fetch origin --tags
@@ -314,6 +319,44 @@ else
     log "checkout 固定 commit：${FORK_COMMIT}"
 fi
 [ -f "${SRC_DIR}/CMakeLists.txt" ] || die "源码目录缺少 CMakeLists.txt：${SRC_DIR}"
+
+# ---- 3.5) xsystem35 自身补丁（本项目维护，上游不收） -------------------------
+#
+# 与 SDL2 那组补丁不同，这里改的是 xsystem35 源码本身。上游 kichikuou/xsystem35-sdl2 不接受
+# 这类改动（同生态的 Aether / AliceHub 也各自维护），所以补丁留在此仓、构建时对固定 commit
+# 重放；上游推进基线时由我们 rebase。
+#
+# 幂等靠「先回到 pristine 再正向应用」，不靠反向还原：补丁之间有先后依赖（0005 的上下文来自
+# 0004，0001 与 0003 改的是 0005 也碰的文件），能否反向应用取决于还剩哪些补丁没撤，判断不可靠。
+# 自动克隆的源码目录由我们独占，直接回到固定 commit 再清掉新增文件；`--src` 交来的目录不动它，
+# 要求本来就是干净的 checkout。
+if [ -d "${SOURCE_PATCH_DIR}" ]; then
+    source_patches=("${SOURCE_PATCH_DIR}"/*.patch)
+    if [ ${#source_patches[@]} -gt 0 ] && [ -e "${source_patches[0]}" ]; then
+        if ! command -v git >/dev/null 2>&1; then
+            die "缺少 git：应用 source-patches 需要它（无法可靠判断已应用状态）"
+        fi
+        if git -C "${SRC_DIR}" rev-parse --git-dir >/dev/null 2>&1; then
+            if [ -n "${SRC_DIR_EXTERNAL}" ]; then
+                leftovers="$(git -C "${SRC_DIR}" ls-files --others --exclude-standard | head -n 5)"
+                [ -z "${leftovers}" ] || die "源码目录有未跟踪文件，拒绝在其上打补丁：${SRC_DIR}
+（--src 要求是干净的 checkout。前几个：${leftovers//$'\n'/ }）"
+                git -C "${SRC_DIR}" diff --quiet --ignore-submodules=all HEAD \
+                    || die "源码目录含未提交改动，拒绝在其上打补丁：${SRC_DIR}（--src 要求是干净的 checkout）"
+            else
+                # 自动克隆的目录由我们独占：上一次应用的补丁（含新增文件）一并清掉，回到固定 commit
+                git -C "${SRC_DIR}" checkout -q -- . 2>/dev/null || true
+                git -C "${SRC_DIR}" clean -qfd
+            fi
+        fi
+        for p in "${source_patches[@]}"; do
+            git -C "${SRC_DIR}" apply --check "${p}" \
+                || die "源码补丁无法应用（基线已推进？需 rebase）：$(basename "${p}")"
+            git -C "${SRC_DIR}" apply "${p}"
+            log "应用源码补丁：$(basename "${p}")"
+        done
+    fi
+fi
 
 # ---- 4) 配置 + 构建 ---------------------------------------------------------
 

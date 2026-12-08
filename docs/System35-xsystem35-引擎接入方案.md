@@ -284,7 +284,7 @@ EngineType.XSYS35 -> 独立存档开（默认）：SaveLocation(File(File(getExt
 | 整数倍缩放 | `xsys35_integer_scale` | bool | `false`（上游默认） |
 | 失焦静音 | `xsys35_mute_unfocus` | bool | `false` |
 | （P2）自定义字体 | `xsys35_font` | 私有字体绝对路径 | 空（内置 `MTLc3m`/`mincho`） |
-| （占位）文本编码说明 | — | 一期固定 Shift-JIS（System3.x 原生），无设置项，仅在信息卡说明 | — |
+| 文本编码说明 | 信息卡文案 | 自动识别 Shift-JIS / UTF-8 / GBK（见 BUILD.md §3.5 的源码补丁）；游戏自己发过 `ZU` 时以游戏为准；无设置项，仅在信息卡说明 | — |
 
 - 音频缓冲（上游 profile `audio_buffer_size`）**不暴露**：需要写 `.xsys35rc` 才能生效，与「不注入 rc」决策冲突（§3.5-6），列为 P2；
 - 渲染后端真机异常时用户可用 `software` 兜底（SDL 软件渲染器，兼容性最稳）。
@@ -445,7 +445,7 @@ cp ... engine/src/main/jniLibs/arm64-v8a/
 
 - 默认字体必须存在于 assets（否则 `SYSERROR("Cannot open font …")` 终结）；
 - 自定义字体：`.xsys35rc` 的 `ttfont_gothic`/`ttfont_mincho` 相对 CWD（= 游戏目录）解析；一期不提供宿主级字体设置（P2 可接 `FontSettings` 先例）；
-- 汉化版兼容：System3.x 文本为 Shift-JIS，汉化多采用补丁式字体/文本替换，一期仅保证默认字体渲染 ⚠。
+- 汉化版兼容：System3.x 原文为 Shift-JIS；本项目维护的源码补丁支持 UTF-8（`ZU 1`）与 GBK 自动识别，因此「同一字节布局、只把文本换成 GBK」的汉化版可直接运行；字体侧在 GBK / UTF-8 时优先选带简体覆盖的系统字体（以 `这` U+8FD9 判定），内置 gothic/mincho 只含日文字形 ⚠。
 
 ### 6.5 存档（独立存档一期即做）
 
@@ -668,7 +668,7 @@ AliceSoft System 3.x 时代的游戏按 **CD-ROM 发行**，光盘内容分两�
 | `engine_settings_xsys35_renderer_software` | 软件渲染 | ソフトウェア | Software |
 | `engine_settings_xsys35_integer_scale_title` | 整数倍缩放 | 整数倍スケーリング | Integer scaling |
 | `engine_settings_xsys35_mute_unfocus_title` | 切后台静音 | 非フォーカス時にミュート | Mute when unfocused |
-| `engine_settings_xsys35_note` | 文本为 Shift-JIS；独立存档开启时存档位于应用存档目录，关闭时位于游戏目录 save/ | テキストは Shift-JIS。独立セーブ有効時はアプリのセーブフォルダ、無効時はゲームフォルダの save/ | Text is Shift-JIS; saves live in the app save dir when scoped saves are on, otherwise in the game's save/ |
+| `engine_settings_xsys35_note` | 文本自动识别 Shift-JIS / UTF-8 / GBK，游戏自己声明编码时以游戏为准；独立存档开启时存档位于应用存档目录，关闭时位于游戏目录 save/ | テキストは Shift-JIS / UTF-8 / GBK を自動判定（ゲームが自身で宣言した場合はそちらが優先）。独立セーブ有効時はアプリのセーブフォルダ、無効時はゲームフォルダの save/ | Text encoding is detected (Shift-JIS / UTF-8 / GBK); a game that declares its own encoding wins. Saves live in the app save dir when scoped saves are on, otherwise in the game's save/ |
 
 > engine 侧宿主 Toast 文案（`engine_xsys35_missing_game_dir` 等）在 `engine/src/main/res/values{,-en,-ja}/strings.xml` 三份同步；实际文案以项目三语言校对习惯为准，新增后必须通过 `python3 tools/check-hardcoded-ui-strings.py`。
 
