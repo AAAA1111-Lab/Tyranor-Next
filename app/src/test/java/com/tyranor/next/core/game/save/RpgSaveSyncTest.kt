@@ -834,6 +834,59 @@ class RpgSaveSyncTest {
         assertEquals(1, result.imported)
         assertEquals("COPY", tyranor.resolve(mvName("file1.rpgsave")).readText())
         assertEquals("COPY", standard.resolve("file1.rpgsave").readText())
+        // 坏规范名必须先进 original/，不能直接删除
+        assertTrue(standard.resolve("original/file1.rpgsave").isFile)
+    }
+
+    @Test
+    fun oversizedStandardDoesNotOverwriteTyranor() {
+        // 标准档超过引擎 8 MiB 上限、手机档可用：不能用超限档覆盖手机档
+        val (standard, tyranor) = dirs()
+        standard.resolve("file1.rpgsave").writeBytes(ByteArray(8 * 1024 * 1024 + 1))
+        standard.resolve("file1.rpgsave").setLastModified(9_000)
+        tyranor.writeAt(mvName("file1.rpgsave"), "PHONE", 1_000)
+
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MV, store(), "g")
+
+        assertEquals(0, result.failed)
+        assertEquals(1, result.exported)
+        assertEquals("PHONE", standard.resolve("file1.rpgsave").readText())
+        assertEquals("PHONE", tyranor.resolve(mvName("file1.rpgsave")).readText())
+    }
+
+    @Test
+    fun bothSidesInvalidCountsFailureAndKeepsFiles() {
+        val (standard, tyranor) = dirs()
+        standard.writeAt("file1.rpgsave", "", 1_000)
+        tyranor.writeAt(mvName("file1.rpgsave"), "", 1_000)
+
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MV, store(), "g")
+
+        assertEquals(1, result.failed)
+        assertEquals(0, result.imported)
+        assertEquals(0, result.exported)
+        assertTrue(standard.resolve("file1.rpgsave").isFile)
+        assertTrue(tyranor.resolve(mvName("file1.rpgsave")).isFile)
+    }
+
+    @Test
+    fun preferTyranorWithInvalidTyranorFileFailsWithoutArchivingStandard() {
+        val (standard, tyranor) = dirs()
+        standard.writeAt("file1.rpgsave", "PC", 1_000)
+        tyranor.writeAt(mvName("file1.rpgsave"), "", 9_000)
+
+        val result = RpgSaveSync.sync(
+            listOf(standard),
+            tyranor,
+            EngineType.RPG_MV,
+            store(),
+            "g",
+            preferTyranor = true,
+        )
+
+        assertEquals(1, result.failed)
+        assertEquals(0, result.movedToDeleted)
+        assertEquals("PC", standard.resolve("file1.rpgsave").readText())
     }
 
     @Test
