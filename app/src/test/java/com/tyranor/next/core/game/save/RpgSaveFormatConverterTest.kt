@@ -606,6 +606,27 @@ class RpgSaveFormatConverterTest {
     }
 
     @Test
+    fun oversizedMvTargetIsArchivedAndRewritten() {
+        // 引擎对 >8 MiB 的目标返回空串（MV/MZ 共用），不能当「已存在且可读」把标准源跳过
+        val gameRoot = mvGameRoot("Oversized Target")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        savedata.resolve(mvGlobal).writeBytes(ByteArray(8 * 1024 * 1024 + 1))
+        standard.resolve("global.rpgsave").writeText("STANDARD")
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MV,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals(0, result.skipped)
+        assertEquals("STANDARD", savedata.resolve(mvGlobal).readText())
+        assertTrue(savedata.resolve("original/$mvGlobal").isFile)
+    }
+
+    @Test
     fun convertsMzCopySuffixedSavesAndTranscodesPayload() {
         val gameRoot = mvGameRoot("Mz Copies")
         val savedata = gameRoot.resolve("savedata").apply { mkdirs() }

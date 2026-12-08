@@ -31,7 +31,8 @@ import java.nio.file.Files
  *   save 域内部 API）。两个标准目录都有同槽位规范名且内容不同时，转化取修改时间较新者，
  *   而同步以首选目录为准（见 `RpgSaveSync` KDoc）。
  * - 目标文件已存在且**引擎可读**时**跳过不覆盖**：该槽位全部源文件留底成功才计 skipped，
- *   部分留底失败计 failed。目标不可读（0 字节、MZ deflate 流、0 字节 legacy 目标）时先留底再重写，失败会尽量移回原位。
+ *   部分留底失败计 failed。目标不可读（0 字节、MZ deflate 流、超过引擎 8 MiB 读取上限、
+ *   0 字节 legacy 目标）时先留底再重写，失败会尽量移回原位。
  * - 单槽位失败只影响该槽位：源文件原样保留、清理半成品目标，计入 failed；若失败前已把
  *   不可读目标留底，会先尝试移回原位。
  * - 同槽位其余副本只留底归置（计入 [RpgSaveFormat.ConvertResult.duplicates]；目标已存在时，
@@ -187,18 +188,19 @@ object RpgSaveFormatConverter {
     }
 
     /**
-     * 该文件能否被引擎按 Tyranor 侧存档读取：MV 只要非空即可（引擎自己解 LZString）；
-     * MZ 引擎读明文 JSON，首个非空白字符为 `{`/`[` 且最后一个非空白字符与之配对才算可读。
+     * 该文件能否被引擎按 Tyranor 侧存档读取：MV 只要非空且不超过引擎 8 MiB 上限即可
+     * （引擎自己解 LZString）；MZ 引擎读明文 JSON，首个非空白字符为 `{`/`[` 且最后一个
+     * 非空白字符与之配对才算可读。
      * 只采样首尾各 256 字节，是免全量解析的启发式判据；deflate 流、被截断的明文与 0 字节
      * 残留都不可读，需要先留底再重写。UTF-8 BOM 不跳过：引擎的 JSON.parse 同样不接受 BOM。
      */
     private fun isEngineReadableTarget(file: File, engine: EngineType): Boolean {
         if (!file.isFile || file.length() == 0L) return false
-        if (engine != EngineType.RPG_MZ) return true
         val length = file.length()
-        if (length < 2L) return false
-        // 引擎 RpgMakerStorage 对超过 8 MiB 的存档直接返回空串，这种目标实际读不出
+        // 引擎 RpgMakerStorage 对超过 8 MiB 的存档直接返回空串（MV/MZ 共用），这种目标实际读不出
         if (length > ENGINE_MAX_SAVE_BYTES) return false
+        if (engine != EngineType.RPG_MZ) return true
+        if (length < 2L) return false
         val headLength = minOf(length, READABLE_PROBE_BYTES.toLong()).toInt()
         val tailStart = maxOf(0L, length - READABLE_PROBE_BYTES)
         val head = readRange(file, 0L, headLength) ?: return false
@@ -318,9 +320,7 @@ object RpgSaveFormatConverter {
             return false
         }
         if (preserve(source, engine)) return true
-        // 源文件在复制后、留底前被外部移走：目标就是唯一副本，保留目标并按成功处理。
-        if (!source.exists()) return true
-        // 留底失败不算转化成功：清掉刚写的目标，让下一份候选可以重写。
+        // preserve 已把「源已消失」视为已归置；到这里只剩真正的留底失败
         runCatching { target.delete() }
         return false
     }

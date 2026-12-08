@@ -1259,7 +1259,7 @@ class GameSaveManager(private val context: Context) {
 
     private fun excludeFor(engine: EngineType): (String) -> Boolean = { name ->
         val lower = name.lowercase(Locale.ROOT)
-        // MV/MZ 存档目录内的 original/（转化留底）与 deleted/（互通删除归置）是语义目录，
+        // MV/MZ 的语义目录名：original/（转化/同步留底）、deleted/（互通删除归置），
         // 不参与列表计数/导出/导入/删除
         lower == SaveImportTransaction.MARKER ||
             (RpgSaveFormat.isRpgWebEngine(engine) &&

@@ -13,7 +13,7 @@ import java.security.MessageDigest
  * MV 两侧内容字节级一致、仅文件名不同（映射见 [RpgSaveFormat]），同步 = 按文件名映射复制；
  * MZ 例外：标准侧是 deflate 流、引擎侧是明文 JSON，同步仍按字节复制不转码（载荷转码只在
  * 「导出标准格式 ZIP」与「启动转化」发生，见 SPEC）。
- * 标准侧始终保留，供 JoiPlay/PC 使用。
+ * 标准侧数据始终保留（必要时移入 `deleted/`），供 JoiPlay/PC 使用。
  *
  * 判定规则（逐槽位，槽位 = `global`/`config`/`fileN`，MV 备份 `.bak`）：
  * - 槽位代表文件：**规范名优先**；没有规范名时按修改时间取较新的 `_N` 副本。规范名是
@@ -173,8 +173,17 @@ object RpgSaveSync {
 
         // 清单验证必须先行：collectStandard 的冲突隔离会移动文件，「失败不做任何文件改动」
         // 的契约要求清单 Unreadable 时在任何文件操作前中止本轮同步
+        val tyranorDirKey = directoryKey(tyranorDir)
         val previous: Map<String, RpgSaveSyncState.SlotState> = when (val loaded = stateStore.load(gameKey)) {
-            is RpgSaveSyncState.LoadResult.Loaded -> loaded.slots
+            is RpgSaveSyncState.LoadResult.Loaded -> {
+                // 生效目录被切换（独立存档开关）：旧清单的「Tyranor 侧已删除」对不上新目录，
+                // 继续套用会把标准侧整槽移进 deleted/。按首次同步导入，绝不执行删除语义。
+                if (loaded.directoryKey != null && loaded.directoryKey != tyranorDirKey) {
+                    emptyMap()
+                } else {
+                    loaded.slots
+                }
+            }
             is RpgSaveSyncState.LoadResult.Missing -> emptyMap()
             is RpgSaveSyncState.LoadResult.Unreadable -> {
                 // core 层不做日志（保持纯 File 依赖、单测可跑）：失败计数由调用方上报
@@ -380,7 +389,7 @@ object RpgSaveSync {
         }
 
         // 清单提交失败必须如实上报：否则「同步成功」却丢了下一次的新建/已删除判定依据
-        if (!stateStore.save(gameKey, nextState)) {
+        if (!stateStore.save(gameKey, nextState, tyranorDirKey)) {
             failed++
         }
         return Result(
@@ -808,6 +817,10 @@ object RpgSaveSync {
         return DeletedCopies(moved, failures)
     }
 
+    /** 清单里的生效目录标识：canonicalPath 失败时退回 absolutePath，至少保证同一路径稳定。 */
+    private fun directoryKey(dir: File): String =
+        runCatching { dir.canonicalPath }.getOrElse { dir.absolutePath }
+
     /**
      * 标准侧该槽位缺规范名时补一份，让 JoiPlay/PC 能按引擎固定名读到。代表来自副本时要补；
      * 代表本身是规范名但位于次选目录、首选目录已存在时也要补。首选目录不存在时写回代表
@@ -827,9 +840,16 @@ object RpgSaveSync {
             // 用不带 REPLACE 的发布：检查后目标被并发创建时 move 失败，不会静默覆盖 PC 存档
             val tmp = File(targetDir, name + ".sync_tmp." + System.nanoTime())
             try {
-                source.copyTo(tmp, overwrite = false)
+                FileOutputStream(tmp).use { out ->
+                    source.inputStream().use { input -> input.copyTo(out) }
+                    out.fd.sync()
+                }
                 java.nio.file.Files.move(tmp.toPath(), target.toPath())
-                runCatching { target.setLastModified(source.lastModified()) }
+                // mtime 对齐失败时把源 mtime 拉到目标实际值，避免下一轮误判标准侧较新
+                if (!target.setLastModified(source.lastModified())) {
+                    val actual = target.lastModified()
+                    if (actual > 0L) source.setLastModified(actual)
+                }
                 true
             } finally {
                 if (tmp.exists()) tmp.delete()

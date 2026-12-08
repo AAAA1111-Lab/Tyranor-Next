@@ -59,7 +59,11 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
         data object Missing : LoadResult
 
         /** 清单读取并解析成功。 */
-        data class Loaded(val slots: Map<String, SlotState>) : LoadResult
+        data class Loaded(
+            val slots: Map<String, SlotState>,
+            /** 记录清单时的生效存档目录（旧清单为 null）；用于识别「独立存档目录被切换」。 */
+            val directoryKey: String? = null,
+        ) : LoadResult
 
         /**
          * 清单存在但读取/解析失败。**不能**当作空清单继续同步——清单里记录的「已删除」
@@ -82,6 +86,7 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
             // 形状校验：缺 slots 或任一槽位条目不是对象/缺必需字段，都是损坏清单——
             // 静默跳过会丢掉该槽位的「已删除」历史，导致已删存档被当新存档导入
             val slots = root.optJSONObject(KEY_SLOTS) ?: return@runCatching LoadResult.Unreadable
+            val directoryKey = root.optString(KEY_DIRECTORY).takeIf { it.isNotEmpty() }
             LoadResult.Loaded(
                 buildMap {
                     slots.keys().forEach { slot ->
@@ -113,6 +118,7 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
                         )
                     }
                 },
+                directoryKey = directoryKey,
             )
         }.getOrElse {
             // 半截 JSON/损坏内容：如实上报，绝不能兜底成「首次同步」
@@ -126,7 +132,8 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
      * @return 是否已成功提交；false 表示写入/替换失败，此时**保留旧清单**（绝不截断重写，
      *   否则半截 JSON 会被 [load] 当作空清单，使已删除的存档被当新存档复活），由调用方报告失败。
      */
-    fun save(gameKey: String, slots: Map<String, SlotState>): Boolean = synchronized(INTEROP_LOCK) {
+    fun save(gameKey: String, slots: Map<String, SlotState>, directoryKey: String? = null): Boolean =
+        synchronized(INTEROP_LOCK) {
         runCatching {
             val file = fileFor(gameKey)
             val dir = file.parentFile ?: return@runCatching false
@@ -143,6 +150,7 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
                 )
             }
             val root = JSONObject().put(KEY_SLOTS, encoded)
+            if (directoryKey != null) root.put(KEY_DIRECTORY, directoryKey)
             val json = root.toString()
             val tmp = File(dir, file.name + ".tmp." + System.nanoTime())
             try {
@@ -536,6 +544,7 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
         internal inline fun <T> withInteropLock(block: () -> T): T = synchronized(INTEROP_LOCK) { block() }
 
         private const val KEY_SLOTS = "slots"
+    private const val KEY_DIRECTORY = "dir"
         private const val KEY_STANDARD = "std"
         private const val KEY_TYRANOR = "tyr"
         private const val KEY_STANDARD_EXISTS = "std_x"

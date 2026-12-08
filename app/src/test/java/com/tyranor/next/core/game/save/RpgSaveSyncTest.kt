@@ -735,6 +735,25 @@ class RpgSaveSyncTest {
     }
 
     @Test
+    fun switchingTyranorDirectoryDoesNotDeleteStandardSaves() {
+        // 独立存档开关切换后清单里的「Tyranor 已删除」不能套用到新目录，否则标准侧整槽被归置
+        val root = temporaryFolder.newFolder("dir-switch")
+        val standard = File(root, "save").apply { mkdirs() }
+        standard.writeAt("file1.rpgsave", "PC", 5_000)
+        val dirA = File(root, "savedata_a").apply { mkdirs() }
+        val dirB = File(root, "savedata_b").apply { mkdirs() }
+        val state = store()
+
+        assertEquals(1, RpgSaveSync.sync(standard, dirA, EngineType.RPG_MV, state, "g").imported)
+        val switched = RpgSaveSync.sync(standard, dirB, EngineType.RPG_MV, state, "g")
+
+        assertEquals(0, switched.movedToDeleted)
+        assertEquals(1, switched.imported)
+        assertTrue(standard.resolve("file1.rpgsave").isFile)
+        assertTrue(dirB.resolve(mvName("file1.rpgsave")).isFile)
+    }
+
+    @Test
     fun preferTyranorBackupOfCopyUsesCanonicalName() {
         // 标准侧只剩副本时，手动选择版本仍按规范名留底，恢复回活动目录后能被重新识别
         val (standard, tyranor) = dirs()
