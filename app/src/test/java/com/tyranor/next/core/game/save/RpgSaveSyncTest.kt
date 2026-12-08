@@ -852,6 +852,48 @@ class RpgSaveSyncTest {
         assertEquals(1, result.exported)
         assertEquals("PHONE", standard.resolve("file1.rpgsave").readText())
         assertEquals("PHONE", tyranor.resolve(mvName("file1.rpgsave")).readText())
+        // 超限标准档 PC 侧仍可能读取，覆盖前必须留底
+        assertEquals(
+            8L * 1024 * 1024 + 1,
+            standard.resolve("deleted/file1.rpgsave").length(),
+        )
+    }
+
+    @Test
+    fun fallbackCandidateUsesNewestValidCopyAcrossDirs() {
+        // 规范名为空、两个目录各有可用副本：回退也必须按跨目录比较器取较新者
+        val root = temporaryFolder.newFolder("fallback-sort")
+        val lower = File(root, "save").apply { mkdirs() }
+        val alt = File(root, "save_alt").apply { mkdirs() }
+        val tyranor = File(root, "savedata").apply { mkdirs() }
+        lower.writeAt("file1.rpgsave", "", 9_000)
+        lower.writeAt("file1_1.rpgsave", "OLD", 1_000)
+        alt.writeAt("file1_2.rpgsave", "NEW", 9_000)
+
+        val result = RpgSaveSync.sync(listOf(lower, alt), tyranor, EngineType.RPG_MV, store(), "g")
+
+        assertEquals(1, result.imported)
+        assertEquals("NEW", tyranor.resolve(mvName("file1.rpgsave")).readText())
+    }
+
+    @Test
+    fun invalidDirectoryFieldTypeAbortsSync() {
+        val (standard, tyranor) = dirs()
+        val stateDir = temporaryFolder.newFolder("state-dir-type")
+        val state = RpgSaveSyncState(stateDir)
+        standard.writeAt("file1.rpgsave", "PC", 1_000)
+        assertTrue(RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MV, state, "g").imported == 1)
+        overwriteManifest(
+            stateDir,
+            """{"slots":{"file1":{"std":1000,"tyr":1000}},"dir":42}""",
+        )
+        standard.resolve("file1.rpgsave").writeText("PC2")
+        standard.resolve("file1.rpgsave").setLastModified(5_000)
+
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MV, state, "g")
+
+        assertEquals(1, result.failed)
+        assertEquals("PC2", standard.resolve("file1.rpgsave").readText())
     }
 
     @Test

@@ -6,7 +6,6 @@ import kotlinx.coroutines.CancellationException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.RandomAccessFile
 import java.nio.file.Files
 
 /**
@@ -190,25 +189,17 @@ object RpgSaveFormatConverter {
 
     /**
      * 该文件能否被引擎按 Tyranor 侧存档读取：MV 只要非空且不超过引擎 8 MiB 上限即可
-     * （引擎自己解 LZString）；MZ 引擎读明文 JSON，首个非空白字符为 `{`/`[` 且最后一个
-     * 非空白字符与之配对才算可读。
-     * 只采样首尾各 256 字节，是免全量解析的启发式判据；deflate 流、被截断的明文与 0 字节
-     * 残留都不可读，需要先留底再重写。UTF-8 BOM 不跳过：引擎的 JSON.parse 同样不接受 BOM。
+     * （引擎自己解 LZString）；MZ 引擎读明文 JSON，完整读取（≤8 MiB）后用
+     * [RpgSaveFormat.isPlainJsonPayload] 做括号/字符串配对校验——deflate 流、截断明文、
+     * 首尾超长空白与 0 字节残留都按不可读处理。UTF-8 BOM 不跳过：引擎的 JSON.parse 同样不接受 BOM。
      */
     private fun isEngineReadableTarget(file: File, engine: EngineType): Boolean {
         if (!file.isFile || file.length() == 0L) return false
-        val length = file.length()
         // 引擎对超过共享上限的存档直接返回空串（MV/MZ 共用），这种目标实际读不出
-        if (length > RpgSaveLimits.MAX_SAVE_BYTES) return false
+        if (file.length() > RpgSaveLimits.MAX_SAVE_BYTES) return false
         if (engine != EngineType.RPG_MZ) return true
-        if (length < 2L) return false
-        val headLength = minOf(length, READABLE_PROBE_BYTES.toLong()).toInt()
-        val tailStart = maxOf(0L, length - READABLE_PROBE_BYTES)
-        val head = readRange(file, 0L, headLength) ?: return false
-        val tail = readRange(file, tailStart, (length - tailStart).toInt()) ?: return false
-        val first = firstNonWhitespace(head) ?: return false
-        val last = lastNonWhitespace(tail) ?: return false
-        return (first == '{' && last == '}') || (first == '[' && last == ']')
+        val payload = runCatching { file.readBytes() }.getOrNull() ?: return false
+        return RpgSaveFormat.isPlainJsonPayload(payload)
     }
 
     /**
@@ -222,40 +213,6 @@ object RpgSaveFormatConverter {
         if (!target.exists()) return false
         return runCatching { Files.isSameFile(file.toPath(), target.toPath()) }.getOrDefault(false)
     }
-
-    private fun readRange(file: File, offset: Long, count: Int): ByteArray? = try {
-        RandomAccessFile(file, "r").use { raf ->
-            if (offset > 0L) raf.seek(offset)
-            val bytes = ByteArray(count)
-            raf.readFully(bytes)
-            bytes
-        }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
-    }
-
-    private fun firstNonWhitespace(bytes: ByteArray): Char? {
-        var index = 0
-        while (index < bytes.size) {
-            val char = bytes[index].toInt().toChar()
-            if (!char.isJsonWhitespace()) return char
-            index++
-        }
-        return null
-    }
-
-    private fun lastNonWhitespace(bytes: ByteArray): Char? {
-        for (index in bytes.indices.reversed()) {
-            val char = bytes[index].toInt().toChar()
-            if (!char.isJsonWhitespace()) return char
-        }
-        return null
-    }
-
-    private fun Char.isJsonWhitespace(): Boolean =
-        this == ' ' || this == '\n' || this == '\r' || this == '\t'
 
     /**
      * 目标由调用方保证尚不存在（已存在且可读会跳过；不可读的已先留底移走）。
@@ -292,18 +249,37 @@ object RpgSaveFormatConverter {
                 out.write(payload)
                 out.fd.sync()
             }
-            // 目标在快照后可能被引擎进程新建：`Files.move` 不带 REPLACE_EXISTING 会在目标已存在时
-            // 抛 FileAlreadyExistsException（不能用 ATOMIC_MOVE：指定它后实现可忽略存在性检查，
-            // Linux rename 会直接覆盖），由调用方回退/计失败，源文件原样保留。
-            try {
-                Files.move(tmp.toPath(), target.toPath())
-            } catch (failure: IOException) {
-                throw IOException("cannot move save payload to ${target.absolutePath}", failure)
-            }
-            // 移动已成功：此后不得再抛异常，否则目标已落地却被当成候选失败。
+            // 目标在快照后可能被引擎进程新建：优先用硬链接发布（目标存在则原子失败），
+            // 不支持硬链接的文件系统才退回 move（仍有极小 check-then-rename 窗口）。
+            publishNoReplace(tmp, target)
+            // 发布已成功：此后不得再抛异常，否则目标已落地却被当成候选失败。
             runCatching { target.setLastModified(source.lastModified()) }
         } finally {
             if (tmp.exists()) tmp.delete()
+        }
+    }
+
+    /**
+     * 以「目标必须不存在」的方式发布 [tmp]：硬链接在目标已存在时原子失败，避免
+     * `Files.move` 非原子分支「先检查再 rename」的覆盖窗口；FAT 等不支持硬链接的
+     * 文件系统退回 `Files.move`（目标存在时由 provider 抛错，但不是严格原子）。
+     */
+    @Throws(IOException::class)
+    private fun publishNoReplace(tmp: File, target: File) {
+        try {
+            Files.createLink(target.toPath(), tmp.toPath())
+            return
+        } catch (failure: java.nio.file.FileAlreadyExistsException) {
+            throw IOException("save target already exists: ${target.absolutePath}", failure)
+        } catch (_: UnsupportedOperationException) {
+            // 文件系统不支持硬链接：退回 move
+        } catch (_: IOException) {
+            // 权限/跨设备等：退回 move，失败由调用方收敛
+        }
+        try {
+            Files.move(tmp.toPath(), target.toPath())
+        } catch (failure: IOException) {
+            throw IOException("cannot move save payload to ${target.absolutePath}", failure)
         }
     }
 
@@ -382,6 +358,4 @@ object RpgSaveFormatConverter {
             }
         }
     }
-
-    private const val READABLE_PROBE_BYTES = 256
 }

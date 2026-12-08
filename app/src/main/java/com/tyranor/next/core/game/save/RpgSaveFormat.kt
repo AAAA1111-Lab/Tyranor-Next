@@ -209,15 +209,53 @@ object RpgSaveFormat {
 
     /**
      * 是否为明文 JSON 载荷：根节点可能是对象或数组（`global` 存档就是数组，MZ 的
-     * `DataManager._globalInfo` 初始化为 `[]`），且必须**首尾配对**——只看首字节会把截断的
-     * 明文（`{"system":`）当成合法存档。MZ 的 deflate 使用 zlib 容器（首字节 `0x78`），
-     * 与 `{`（0x7B）/`[`（0x5B）不会混淆，因此无需先尝试解压。
+     * `DataManager._globalInfo` 初始化为 `[]`）。除首尾字符外还会做括号/字符串配对扫描，
+     * 拒绝 `{"system":{}` 这类首尾看似配对、实际截断的明文。MZ 的 deflate 使用 zlib 容器
+     * （首字节 `0x78`），与 `{`（0x7B）/`[`（0x5B）不会混淆，因此无需先尝试解压。
+     *
+     * 这是结构配对检查，不是完整 JSON 语法校验（不验证键、冒号、逗号）。
      */
-    private fun looksLikePlainJson(payload: ByteArray): Boolean {
-        val first = payload.firstOrNull { !it.isJsonWhitespace() }?.toInt() ?: return false
-        val last = payload.lastOrNull { !it.isJsonWhitespace() }?.toInt() ?: return false
-        return (first == '{'.code && last == '}'.code) || (first == '['.code && last == ']'.code)
+    internal fun isPlainJsonPayload(payload: ByteArray): Boolean {
+        var index = 0
+        while (index < payload.size && payload[index].isJsonWhitespace()) index++
+        if (index >= payload.size) return false
+        val root = payload[index].toInt().toChar()
+        if (root != '{' && root != '[') return false
+        val stack = mutableListOf<Char>()
+        var inString = false
+        var escaped = false
+        while (index < payload.size) {
+            val char = payload[index].toInt().toChar()
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    char == '\\' -> escaped = true
+                    char == '"' -> inString = false
+                }
+            } else {
+                when (char) {
+                    '"' -> inString = true
+                    '{', '[' -> stack += char
+                    '}', ']' -> {
+                        val expected = if (char == '}') '{' else '['
+                        if (stack.isEmpty() || stack.removeAt(stack.lastIndex) != expected) return false
+                        if (stack.isEmpty()) {
+                            var tail = index + 1
+                            while (tail < payload.size) {
+                                if (!payload[tail].isJsonWhitespace()) return false
+                                tail++
+                            }
+                            return true
+                        }
+                    }
+                }
+            }
+            index++
+        }
+        return false
     }
+
+    private fun looksLikePlainJson(payload: ByteArray): Boolean = isPlainJsonPayload(payload)
 
     private fun Byte.isJsonWhitespace(): Boolean =
         this == ' '.code.toByte() || this == '\n'.code.toByte() ||

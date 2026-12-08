@@ -214,7 +214,9 @@ object RpgSaveSync {
             val rawTyranor = tyranorFiles[slot]
             // 空/超限存档不是可用载荷：不能作为赢家覆盖对侧；标准侧回退到同槽位其它可用副本
             val std = rawStandard?.takeIf { isSyncableSave(it, engine) }
-                ?: standardScan.copies[slot].orEmpty().firstOrNull { isSyncableSave(it, engine) }
+                ?: standardScan.copies[slot].orEmpty()
+                    .sortedWith(RpgSaveFormat.standardCandidateComparator(engine))
+                    .firstOrNull { isSyncableSave(it, engine) }
             val tyr = rawTyranor?.takeIf { isSyncableSave(it, engine) }
             if (std == null && tyr == null) {
                 if (rawStandard != null || rawTyranor != null) {
@@ -374,6 +376,11 @@ object RpgSaveSync {
                         } else {
                             // 标准侧缺失：无论外部删除还是 Tyranor 新建，都导出到标准侧（首选目录）
                             val target = File(preferredStandardDir, name)
+                            if (target.exists() && !isSyncableSave(target, engine)) {
+                                // 目标存在但引擎读不出（超限/空档）：PC/JoiPlay 仍可能读它，
+                                // 覆盖前先留底；留底失败由槽位异常边界保留原件并计失败
+                                preserveLoser(target, preferredStandardDir, standardSide = true, engine = engine)
+                            }
                             copyOverwrite(tyr, target); exported++; stdMtime = tyrMtime
                             stdExistsNow = true
                         }

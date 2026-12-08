@@ -86,7 +86,13 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
             // 形状校验：缺 slots 或任一槽位条目不是对象/缺必需字段，都是损坏清单——
             // 静默跳过会丢掉该槽位的「已删除」历史，导致已删存档被当新存档导入
             val slots = root.optJSONObject(KEY_SLOTS) ?: return@runCatching LoadResult.Unreadable
-            val directoryKey = root.optString(KEY_DIRECTORY).takeIf { it.isNotEmpty() }
+            val directoryKey = if (!root.has(KEY_DIRECTORY)) {
+                null
+            } else {
+                val raw = root.get(KEY_DIRECTORY)
+                if (raw !is String || raw.isEmpty()) return@runCatching LoadResult.Unreadable
+                raw
+            }
             LoadResult.Loaded(
                 buildMap {
                     slots.keys().forEach { slot ->

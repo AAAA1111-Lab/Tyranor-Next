@@ -546,7 +546,7 @@ class RpgSaveFormatConverterTest {
         val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
         val standard = gameRoot.resolve("save").apply { mkdirs() }
         val json = """{"title":"OK"}""".toByteArray()
-        savedata.resolve("global.bin").writeText("""{"title":""")
+        savedata.resolve("global.bin").writeText("""{"system":{}""")
         standard.resolve("global.rmmzsave").writeBytes(RpgSaveFormat.encodeMzPayload(json))
 
         val result = RpgSaveFormatConverter.convert(

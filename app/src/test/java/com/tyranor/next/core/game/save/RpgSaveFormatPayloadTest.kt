@@ -53,6 +53,7 @@ class RpgSaveFormatPayloadTest {
         // 0 字节与截断明文都不是合法 MZ 存档：必须拒绝，否则转化会写出空档/坏档并报成功
         assertNull(RpgSaveFormat.decodeMzPayload(ByteArray(0)))
         assertNull(RpgSaveFormat.decodeMzPayload("""{"system":""".toByteArray()))
+        assertNull(RpgSaveFormat.decodeMzPayload("""{"system":{}""".toByteArray()))
         assertNull(RpgSaveFormat.decodeMzPayload("""[{"title":"a"}""".toByteArray()))
         // 合法明文（对象/数组根节点、尾部空白）仍原样接受
         assertArrayEquals(
