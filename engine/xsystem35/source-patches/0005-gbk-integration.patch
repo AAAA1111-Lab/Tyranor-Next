@@ -1,7 +1,7 @@
-From 710c63ca2ecd9f1b1bc2404cf6ce9a9feb7be289 Mon Sep 17 00:00:00 2001
+From adccdaa3a3ee83c202cb4669f5087649f6afcb84 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?=E5=A4=A4=E5=A4=9C?= <zhouniaolan@qq.com>
 Date: Tue, 8 Dec 2026 21:23:56 +0800
-Subject: [PATCH 2/2] Detect and render GBK scenario text
+Subject: [PATCH] Detect and render GBK scenario text
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -133,7 +133,7 @@ index 3ff73cf..a73b660 100644
  		free(nact->game_title_utf8);
  	nact->game_title_utf8 = toUTF8(str);
 diff --git a/src/font.c b/src/font.c
-index 4a5cfa7..04f3184 100644
+index 2c03800..d5291e0 100644
 --- a/src/font.c
 +++ b/src/font.c
 @@ -77,6 +77,7 @@ static struct {
@@ -262,12 +262,12 @@ index 4a5cfa7..04f3184 100644
  	if (type >= FONTTYPEMAX) {
  		WARNING("Invalid font type %d", type);
 diff --git a/src/font.h b/src/font.h
-index fb8a232..e5e7f93 100644
+index f308ede..c2dc4de 100644
 --- a/src/font.h
 +++ b/src/font.h
 @@ -26,6 +26,7 @@
  
- #include <SDL_surface.h>
+ #include "sdl_compat.h"
  #include "cache.h"
 +#include "utfsjis.h"
  #include "config.h"
@@ -478,6 +478,3 @@ index bd64b42..7156758 100644
  
  /* True if `n` bytes starting at `adr` lie inside the current page. */
  static bool in_page(int adr, int n) {
--- 
-2.56.0.windows.4
-

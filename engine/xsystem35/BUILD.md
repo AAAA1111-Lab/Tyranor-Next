@@ -31,7 +31,7 @@ engine/xsystem35/
 | 项 | 值 |
 | --- | --- |
 | 本地构建来源（fork） | <https://github.com/Weiss-UltimateSavior/xsystem35-sdl2> |
-| 固定 commit | `18af9be92dbe811b783c81393ca2307ccc50efd5`（2026-10-10，"Route effect and dDemo rendering through gfx_updateScreen()"） |
+| 固定 commit | `021536ffe8a0ec09cfd2ff6a75d276fe1744c290`（2026-10-19，"Add SDL3 support alongside SDL2"；Android 仍支持 SDL2 的最后一个提交，之后上游 `b1ca15a` 起 Android 改为 SDL3-only） |
 | 上游仓库 | <https://github.com/kichikuou/xsystem35-sdl2>（fork 当前与该 commit 内容一致，不含源码改动） |
 | 引擎版本 | `XSYSTEM35_VERSION = "2.20.0"`（根 `CMakeLists.txt`） |
 | 许可 | GPL-2.0-or-later（`COPYING`，随 fork 提供） |
@@ -51,7 +51,7 @@ engine/xsystem35/
 
 - `--src <path>`：使用本地 xsystem35 checkout（审核/复现时复用已有仓库）；
 - 缺省：`git clone https://github.com/Weiss-UltimateSavior/xsystem35-sdl2`
-  到 `<build-dir>/xsystem35-src` 并 `git checkout --detach 18af9be…`；
+到 `<build-dir>/xsystem35-src` 并 `git checkout --detach 021536f…`；
   目录已存在时改为 `git fetch origin` + checkout 同一固定 commit。
 
 ### 2.2 依赖下载（SHA1 校验，失败即退出；已存在且校验通过则跳过）
@@ -282,13 +282,13 @@ cp $BUILD/SDL2/libSDL2x.so \
 
 | 产物 | 体积（strip 后） | SHA-256 |
 | --- | --- | --- |
-| `libxsystem35.so` | 1 766 056 B（≈1.77 MB） | `b30cea5f89a74c176d293b86a81dcbeaf008b40291cffcd2d01ad79e46c5ef27` |
+| `libxsystem35.so` | 1 739 552 B（≈1.74 MB） | `790538426488ad359d54c6b521395f22f99c3b9fc56b59706aec1236fac3f449` |
 | `libSDL2x.so` | 1 476 240 B（≈1.48 MB） | `cee53fbc5fd41a895658ce98401cd6aa033ad6039b426d4401f9ac1b3caba0c1` |
 | `libSDL2_mixer_xs35.so` | 201 408 B（≈0.20 MB） | `45123e7945ec780a19c41aea102ff893ed700d417b2ea86cc3b736a587afc2fe` |
 
-合计 ≈ 3.44 MB（arm64，strip 后）。
+合计 ≈ 3.41 MB（arm64，strip 后）。
 
-> `libxsystem35.so` 已按 §3.5 的源码补丁重建（2026-12-09，`--src` 指向 `18af9be` 的干净 checkout）。
+> `libxsystem35.so` 已按 §3.5 的源码补丁重建（2026-12-09，基线 `021536f`，`--src` 指向该 commit 的干净 checkout，五个补丁顺序应用）。
 > 重建前后 `SDL2x` / `SDL2_mixer_xs35` 未变：同一份 SDL2 依赖与同一组 SDL2 patch，只是编译器
 > 布局略有差异时符号集合也保持一致（已核对 1232 个导出符号名逐字相同），但**入库仍保留原产物**，
 > 因为 `engine/xsystem4/scripts/build-xsys4.sh` 用 SHA-256 门禁固定了 `libSDL2x.so` 的字节

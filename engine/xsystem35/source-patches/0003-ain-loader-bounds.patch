@@ -1,4 +1,4 @@
-From d19b3bb218978a980108c79d62ebbee33e6ac508 Mon Sep 17 00:00:00 2001
+From 70d7af18870296baba207c610cd91f862a1296d9 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?=E5=A4=A4=E5=A4=9C?= <zhouniaolan@qq.com>
 Date: Tue, 8 Dec 2026 15:21:50 +0800
 Subject: [PATCH] Bound the .ain loader by the file size
@@ -307,6 +307,3 @@ index 0a550ce..835befb 100644
  		}
  	}
  
--- 
-2.56.0.windows.4
-

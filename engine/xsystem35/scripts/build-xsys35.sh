@@ -61,7 +61,7 @@ SOURCE_PATCH_DIR="${XSYS35_DIR}/source-patches"
 HOST_CMAKE_DIR="${XSYS35_DIR}/android-host"
 
 FORK_URL="https://github.com/Weiss-UltimateSavior/xsystem35-sdl2"
-FORK_COMMIT="18af9be92dbe811b783c81393ca2307ccc50efd5"
+FORK_COMMIT="021536ffe8a0ec09cfd2ff6a75d276fe1744c290"
 
 # 依赖清单：<名> <tar 包名> <URL> <SHA1>（与 BUILD.md「依赖」表一致）
 DEP_NAMES=(SDL2 freetype SDL2_mixer libwebp)

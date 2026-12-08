@@ -1,7 +1,7 @@
-From 20466e59bd157af6d85e2eab2bc678910a74b476 Mon Sep 17 00:00:00 2001
+From 87d5ed49ffb204f8c2b56880c4b9a5f9fee742e9 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?=E5=A4=A4=E5=A4=9C?= <zhouniaolan@qq.com>
 Date: Tue, 8 Dec 2026 00:34:30 +0800
-Subject: [PATCH 2/2] Log fatal errors before trying to show a message box
+Subject: [PATCH] Log fatal errors before trying to show a message box
 
 sys_error() shows a message box and then shuts the engine down, but the message
 box is not available on every platform (it is a no-op on Android), so the reason
@@ -15,10 +15,10 @@ debugger console, which can stop on warnings and write to a DAP client socket.
  1 file changed, 9 insertions(+)
 
 diff --git a/src/system.c b/src/system.c
-index 7467f23..4bb4bd0 100644
+index 62dafc5..ed88ba6 100644
 --- a/src/system.c
 +++ b/src/system.c
-@@ -75,6 +75,15 @@ void sys_error(char *format, ...) {
+@@ -78,6 +78,15 @@ void sys_error(char *format, ...) {
  	va_start(args, format);
  	vsnprintf(buf, sizeof buf, format, args);
  	va_end(args);
@@ -34,6 +34,3 @@ index 7467f23..4bb4bd0 100644
  	sys_show_message_box(MESSAGEBOX_ERROR, "xsystem35", buf);
  
  	sys35_remove();
--- 
-2.56.0.windows.4
-

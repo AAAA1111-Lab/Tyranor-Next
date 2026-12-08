@@ -26,8 +26,8 @@ GPL-2.0-or-later，与本项目一致。其余三个由本项目编写。
 
 ## 验证
 
-`0001`–`0005` 在 `18af9be`（本项目固定的 fork commit）、`021536f`（Android SDL2 上限）与 `4cabebf`（上游 master）
-三个基线上 `git apply --check --3way` 全部 clean；`18af9be` 上普通 `git apply` 亦全部 clean（补丁顺序应用）。
+`0001`–`0005` 按顺序应用（补丁之间有依赖，必须先 0001 再 0005）。当前基线 `021536f` 上普通 `git apply` 顺序应用全部 clean，产物即主仓入库的 `libxsystem35.so`。
+
 
 真机与单元验证见 `../../../../tyn-contrib/xsys35-page-bounds-20261208.md`、`ain-bounds-20260808.md`、
 `gbk-backport-20261208.md`、`gbk-falsepositive-test-20261208.md`。

@@ -1,7 +1,7 @@
-From 5cb2c66363f560b83396c79bbbc17da33e199570 Mon Sep 17 00:00:00 2001
+From a59c34f54d9a0b43e6022fe6a59f14c56e6e97e5 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?=E5=A4=A4=E5=A4=9C?= <zhouniaolan@qq.com>
 Date: Tue, 8 Dec 2026 21:23:51 +0800
-Subject: [PATCH 1/2] Add GBK as a third scenario text encoding
+Subject: [PATCH] Add GBK as a third scenario text encoding
 
 System 3.x stores its scenario text in Shift_JIS, and xsystem35 already learned
 to read UTF-8 for translations that were recompiled with xsys35c --unicode.
@@ -785,6 +785,3 @@ index b6f4ad2..84b510e 100644
  extern int     utf8_next_codepoint(const char **msg);
  
  extern char *advance_char(const char *s, CharacterEncoding e);
--- 
-2.56.0.windows.4
-
