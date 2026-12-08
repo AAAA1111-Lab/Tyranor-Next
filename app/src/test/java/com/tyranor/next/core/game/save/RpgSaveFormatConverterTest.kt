@@ -583,6 +583,29 @@ class RpgSaveFormatConverterTest {
     }
 
     @Test
+    fun canonicalConflictAcrossStandardDirsPicksNewest() {
+        // 两个标准目录各有一份同名规范名：转化取 mtime 较新者（同步则以首选目录为准，见 SPEC）
+        val gameRoot = mvGameRoot("Canonical Conflict")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val lower = gameRoot.resolve("save").apply { mkdirs() }
+        val upper = gameRoot.resolve("save_alt").apply { mkdirs() }
+        lower.resolve("file1.rpgsave").writeText("OLD")
+        lower.resolve("file1.rpgsave").setLastModified(1_000)
+        upper.resolve("file1.rpgsave").writeText("NEW")
+        upper.resolve("file1.rpgsave").setLastModified(9_000)
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(lower, upper),
+            engine = EngineType.RPG_MV,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals("NEW", savedata.resolve(mvFile1).readText())
+        assertEquals("OLD", lower.resolve("original/file1.rpgsave").readText())
+    }
+
+    @Test
     fun convertsMzCopySuffixedSavesAndTranscodesPayload() {
         val gameRoot = mvGameRoot("Mz Copies")
         val savedata = gameRoot.resolve("savedata").apply { mkdirs() }

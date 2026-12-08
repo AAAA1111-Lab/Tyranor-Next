@@ -6,9 +6,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
  * RPG Maker MV/MZ 标准存档（JoiPlay/PC）→ Tyranor 格式的转化。
@@ -33,12 +31,12 @@ import java.nio.file.StandardCopyOption
  *   save 域内部 API）。两个标准目录都有同槽位规范名且内容不同时，转化取修改时间较新者，
  *   而同步以首选目录为准（见 `RpgSaveSync` KDoc）。
  * - 目标文件已存在且**引擎可读**时**跳过不覆盖**：该槽位全部源文件留底成功才计 skipped，
- *   部分留底失败计 failed。目标不可读（0 字节、MZ deflate 流、空 legacy 名）时先留底再重写。
+ *   部分留底失败计 failed。目标不可读（0 字节、MZ deflate 流、0 字节 legacy 目标）时先留底再重写，失败会尽量移回原位。
  * - 单槽位失败只影响该槽位：源文件原样保留、清理半成品目标，计入 failed；若失败前已把
  *   不可读目标留底，会先尝试移回原位。
  * - 同槽位其余副本只留底归置（计入 [RpgSaveFormat.ConvertResult.duplicates]；目标已存在时，
  *   被归置的副本同样计入该字段）。
- * - `key_<sha256>.bin` 哈希存档是 Tyranor 自身写入形态（引擎按确定性哈希名读写），只统计不处理。
+ * - `key_<sha256>.bin` 哈希存档是 Tyranor 自身写入形态（引擎按确定性哈希名读写），作为**输入扫描**时只统计不处理。
  */
 object RpgSaveFormatConverter {
 
@@ -71,7 +69,7 @@ object RpgSaveFormatConverter {
      *   部分留底失败计 failed；不可读目标先留底再重写。
      * - 单槽位失败只影响该槽位：源文件原样保留、清理半成品目标，计入 failed。
      * - 其余同槽位副本计入 [RpgSaveFormat.ConvertResult.duplicates]，不影响 converted/skipped。
-     * - `key_<sha256>.bin` 哈希存档是 Tyranor 自身写入形态（引擎按确定性哈希名读写），只统计不处理。
+     * - `key_<sha256>.bin` 哈希存档是 Tyranor 自身写入形态（引擎按确定性哈希名读写），作为**输入扫描**时只统计不处理。
      *
      * @throws IOException [outputDir] 无法创建或无法枚举时抛出（调用方据此提示启动失败）。
      */
@@ -115,7 +113,7 @@ object RpgSaveFormatConverter {
             // 该槽位是否已有 Tyranor 存档：不限于规范名——MV 引擎会**优先**读 legacy 名
             // （RPG *.bin），若只检查规范名就会再写一份哈希文件，形成同槽位两份且被 legacy
             // 遮蔽。先把引擎读不出的目标留底（MZ 同步/导入写进的 deflate 流、0 字节残留、
-            // 空 legacy 名——后者会遮蔽新写入的哈希目标），再判断是否还有引擎实际读取的可读目标。
+            // 0 字节 legacy 目标——后者会遮蔽新写入的哈希目标），再判断是否还有引擎实际读取的可读目标。
             val existingTargets = existingFiles.filter {
                 it.isFile && RpgSaveFormat.tyranorSlot(it.name, engine) == slot
             }
@@ -127,40 +125,50 @@ object RpgSaveFormatConverter {
             val effectiveNames = setOfNotNull(targetName, legacyName)
 
             val archived = mutableListOf<Pair<File, File>>()
-            for (invalid in existingTargets.filterNot { it in readableTargets }) {
-                val backup = moveToOriginal(invalid, engine)
-                if (backup == null) {
-                    // 留底失败必须中止整个槽位：否则随后的替换会销毁未留底的引擎存档。
-                    // 已经移走的不可读目标也要尽量放回，避免失败后引擎侧该档位凭空消失。
-                    archived.forEach { (source, target) -> restoreArchived(source, target) }
-                    failed += ordered.size
+            var selected: File? = null
+            try {
+                for (invalid in existingTargets.filterNot { it in readableTargets }) {
+                    val backup = moveToOriginal(invalid, engine)
+                    if (backup == null) {
+                        // 留底失败必须中止整个槽位：否则随后的替换会销毁未留底的引擎存档。
+                        // 已经移走的不可读目标也要尽量放回，避免失败后引擎侧该档位凭空消失。
+                        archived.forEach { (source, target) -> restoreArchived(source, target) }
+                        failed += ordered.size
+                        return@slotLoop
+                    }
+                    archived += invalid to backup
+                }
+                if (readableTargets.any { file -> effectiveNames.any { isEffectiveTarget(file, outputDir, it) } }) {
+                    var slotFailures = 0
+                    ordered.forEachIndexed { index, source ->
+                        if (preserve(source, engine)) {
+                            // 代表文件（目录内的规范名/较新副本）只是跳过；其余副本是留底归置
+                            if (index > 0) duplicates++
+                        } else {
+                            slotFailures++
+                        }
+                    }
+                    if (slotFailures == 0) skipped++ else failed += slotFailures
                     return@slotLoop
                 }
-                archived += invalid to backup
-            }
-            if (readableTargets.any { it.name in effectiveNames }) {
-                var slotFailures = 0
-                ordered.forEachIndexed { index, source ->
-                    if (preserve(source, engine)) {
-                        // 代表文件（目录内的规范名/较新副本）只是跳过；其余副本是留底归置
-                        if (index > 0) duplicates++
-                    } else {
-                        slotFailures++
+                val target = File(outputDir, targetName)
+                // 代表文件优先规范名；若该候选不可用（典型是 MZ 坏 deflate，或它所在目录的
+                // `original/` 无法创建），按顺序回退到下一份副本——否则一份坏档/一个不可写目录
+                // 会让整个槽位永远转不进去、每次启动重复询问。copyAtomically 失败不会留下半成品目标。
+                for (candidate in ordered) {
+                    if (copyAndPreserve(candidate, target, engine)) {
+                        selected = candidate
+                        break
                     }
                 }
-                if (slotFailures == 0) skipped++ else failed += slotFailures
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                // 槽位级异常边界（如超大源 readBytes 的 OOM）：已留底的目标放回、源文件保留，
+                // 只让本槽位计失败，不影响后续槽位。
+                archived.forEach { (source, target) -> restoreArchived(source, target) }
+                failed += ordered.size
                 return@slotLoop
-            }
-            val target = File(outputDir, targetName)
-            // 代表文件优先规范名；若该候选不可用（典型是 MZ 坏 deflate，或它所在目录的
-            // `original/` 无法创建），按顺序回退到下一份副本——否则一份坏档/一个不可写目录
-            // 会让整个槽位永远转不进去、每次启动重复询问。copyAtomically 失败不会留下半成品目标。
-            var selected: File? = null
-            for (candidate in ordered) {
-                if (copyAndPreserve(candidate, target, engine)) {
-                    selected = candidate
-                    break
-                }
             }
             val winner = selected
             if (winner == null) {
@@ -180,22 +188,36 @@ object RpgSaveFormatConverter {
 
     /**
      * 该文件能否被引擎按 Tyranor 侧存档读取：MV 只要非空即可（引擎自己解 LZString）；
-     * MZ 引擎读明文 JSON，首个非空白字符为 `{`/`[` 且最后一个非空白字符与之配对才算可读——
-     * deflate 流（同步/导入按字节写进的 PC 存档）、被截断的明文与 0 字节残留都不可读，
-     * 需要先留底再重写。这是免全量解析的快速判据，不校验 JSON 内部结构。
+     * MZ 引擎读明文 JSON，首个非空白字符为 `{`/`[` 且最后一个非空白字符与之配对才算可读。
+     * 只采样首尾各 256 字节，是免全量解析的启发式判据；deflate 流、被截断的明文与 0 字节
+     * 残留都不可读，需要先留底再重写。UTF-8 BOM 不跳过：引擎的 JSON.parse 同样不接受 BOM。
      */
     private fun isEngineReadableTarget(file: File, engine: EngineType): Boolean {
         if (!file.isFile || file.length() == 0L) return false
         if (engine != EngineType.RPG_MZ) return true
         val length = file.length()
         if (length < 2L) return false
+        // 引擎 RpgMakerStorage 对超过 8 MiB 的存档直接返回空串，这种目标实际读不出
+        if (length > ENGINE_MAX_SAVE_BYTES) return false
         val headLength = minOf(length, READABLE_PROBE_BYTES.toLong()).toInt()
         val tailStart = maxOf(0L, length - READABLE_PROBE_BYTES)
         val head = readRange(file, 0L, headLength) ?: return false
         val tail = readRange(file, tailStart, (length - tailStart).toInt()) ?: return false
-        val first = firstNonWhitespace(head, skipUtf8Bom = true) ?: return false
+        val first = firstNonWhitespace(head) ?: return false
         val last = lastNonWhitespace(tail) ?: return false
         return (first == '{' && last == '}') || (first == '[' && last == ']')
+    }
+
+    /**
+     * 该可读目标是否就是引擎实际读取的名字（MV 为 legacy 名或确定性哈希名，MZ 只有 `fileN.bin`）。
+     * 大小写不敏感文件系统上 `GLOBAL.BIN` 与 `global.bin` 是同一文件，用 `Files.isSameFile` 兜底；
+     * 大小写敏感文件系统上不会把不同拼写误当成有效目标。
+     */
+    private fun isEffectiveTarget(file: File, dir: File, name: String): Boolean {
+        if (file.name == name) return true
+        val target = File(dir, name)
+        if (!target.exists()) return false
+        return runCatching { Files.isSameFile(file.toPath(), target.toPath()) }.getOrDefault(false)
     }
 
     private fun readRange(file: File, offset: Long, count: Int): ByteArray? = try {
@@ -211,13 +233,8 @@ object RpgSaveFormatConverter {
         null
     }
 
-    private fun firstNonWhitespace(bytes: ByteArray, skipUtf8Bom: Boolean): Char? {
+    private fun firstNonWhitespace(bytes: ByteArray): Char? {
         var index = 0
-        if (skipUtf8Bom && bytes.size >= 3 &&
-            bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
-        ) {
-            index = 3
-        }
         while (index < bytes.size) {
             val char = bytes[index].toInt().toChar()
             if (!char.isJsonWhitespace()) return char
@@ -239,8 +256,8 @@ object RpgSaveFormatConverter {
 
     /**
      * 目标由调用方保证尚不存在（已存在且可读会跳过；不可读的已先留底移走）。
-     * 先写同目录临时文件再原子移动，避免留下截断文件；移动失败则抛错，绝不覆盖并发出现的
-     * 新目标（`Files.move` 不带 `REPLACE_EXISTING`）。
+     * 先写同目录临时文件再移动，避免留下截断文件；目标在移动前被并发创建时移动会失败，
+     * 绝不覆盖（不用 `ATOMIC_MOVE`：它会跳过存在性检查）。
      *
      * **载荷转码**：MZ 的标准存档是 deflate 二进制流，而 Tyranor 引擎侧存的是明文 JSON
      * （hook 跳过了 `jsonToZip`）。这里对 MZ 做一次解压，写出引擎能直接读的 JSON；
@@ -262,28 +279,23 @@ object RpgSaveFormatConverter {
         }
         // 空存档不是合法载荷：不能把 0 字节目标当成功写出（引擎会读到空档，且同槽位副本被留底降级）
         if (payload.isEmpty()) throw IOException("empty save payload: ${source.absolutePath}")
+        // 与引擎 RpgMakerStorage 的 8 MiB 读取上限对齐：超限目标引擎读不出，不能报转化成功
+        if (payload.size > ENGINE_MAX_SAVE_BYTES) {
+            throw IOException("save payload exceeds engine limit: ${source.absolutePath}")
+        }
         val tmp = File(parent, target.name + ".fmt_tmp." + System.nanoTime())
         try {
             FileOutputStream(tmp).use { out ->
                 out.write(payload)
                 out.fd.sync()
             }
-            // 目标在快照后可能被引擎进程新建：不带 REPLACE_EXISTING 的 move 会失败，
-            // 由调用方回退/计失败，源文件原样保留，不静默覆盖。
+            // 目标在快照后可能被引擎进程新建：`Files.move` 不带 REPLACE_EXISTING 会在目标已存在时
+            // 抛 FileAlreadyExistsException（不能用 ATOMIC_MOVE：指定它后实现可忽略存在性检查，
+            // Linux rename 会直接覆盖），由调用方回退/计失败，源文件原样保留。
             try {
-                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(tmp.toPath(), target.toPath())
             } catch (failure: IOException) {
-                // 原子移动在部分平台/文件系统组合上直接失败：退回非原子移动；仍失败则放弃本文件。
-                // 直接向最终路径复制不是原子操作，进程中途被杀会留下半成品目标——下一轮会把它
-                // 当作「已存在」跳过，源文件被移入 original/ 后数据卡死。抛错则源文件原样保留
-                // 在活动目录，临时文件由 finally 清理，调用方可回退到同槽位的下一份副本。
-                try {
-                    Files.move(tmp.toPath(), target.toPath())
-                } catch (retry: IOException) {
-                    throw IOException("cannot move save payload to ${target.absolutePath}", retry)
-                }
+                throw IOException("cannot move save payload to ${target.absolutePath}", failure)
             }
             // 移动已成功：此后不得再抛异常，否则目标已落地却被当成候选失败。
             runCatching { target.setLastModified(source.lastModified()) }
@@ -306,6 +318,8 @@ object RpgSaveFormatConverter {
             return false
         }
         if (preserve(source, engine)) return true
+        // 源文件在复制后、留底前被外部移走：目标就是唯一副本，保留目标并按成功处理。
+        if (!source.exists()) return true
         // 留底失败不算转化成功：清掉刚写的目标，让下一份候选可以重写。
         runCatching { target.delete() }
         return false
@@ -316,7 +330,8 @@ object RpgSaveFormatConverter {
      * 逸出（否则单槽位失败会影响其它槽位）；取消原样传播（AGENTS：取消不得被吞掉）。
      */
     private fun preserve(source: File, engine: EngineType): Boolean = try {
-        moveToOriginal(source, engine) != null
+        // 源已不存在（扫描后被外部删除/移走）视为已归置，不阻塞其它文件
+        !source.exists() || moveToOriginal(source, engine) != null
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -356,10 +371,17 @@ object RpgSaveFormatConverter {
         runCatching {
             if (!backup.renameTo(source)) {
                 backup.copyTo(source, overwrite = false)
+                if (source.length() != backup.length()) {
+                    source.delete()
+                    return@runCatching
+                }
                 backup.delete()
             }
         }
     }
 
     private const val READABLE_PROBE_BYTES = 256
+
+    /** 与 engine 侧 `RpgMakerStorage` 的单存档读取上限一致。 */
+    private const val ENGINE_MAX_SAVE_BYTES = 8L * 1024 * 1024
 }

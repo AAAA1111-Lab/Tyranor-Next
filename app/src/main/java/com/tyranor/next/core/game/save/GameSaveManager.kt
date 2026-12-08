@@ -1297,7 +1297,7 @@ class GameSaveManager(private val context: Context) {
 
     /**
      * 导入交换后需要从备份移回「被排除项」的引擎：Artemis 引擎资源、AVG32/UK2 的游戏文件
-     * （两者存档目录即游戏根）、MV/MZ 的 original/ 留底。
+     * （两者存档目录即游戏根）、MV/MZ 的 `original/` 与 `deleted/` 语义目录。
      */
     private fun restoresExcludedFromBackup(engine: EngineType): Boolean =
         engine == EngineType.ARTEMIS ||

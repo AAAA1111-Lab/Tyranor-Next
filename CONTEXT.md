@@ -417,7 +417,7 @@ _Avoid_: SD 卡存档互通、自动迁移、ZIP 存档镜像
 _Avoid_: 备份
 
 **标准存档格式 / Tyranor 存档格式（RPG Maker MV/MZ）**:
-同一份存档内容的两种文件名形态：标准格式（JoiPlay/PC 兼容，`global|config|fileN` + `.rpgsave`/`.rmmzsave`）与 Tyranor 格式。MV 的 Tyranor 格式为引擎确定性哈希名 `key_<sha256(键)>.bin`（键如 `RPG File3`）；legacy 名 `RPG FileN.bin` 引擎读取时优先但仍兼容。MZ 的键为纯 ASCII（`fileN`），引擎固定读写 `fileN.bin`，**不能**用哈希名。二者在 MV 下内容字节级一致、仅文件名不同；MZ 的标准侧是 deflate 流而引擎侧是明文 JSON（转化/导出标准 ZIP 时解压，反向编码只在导出标准 ZIP 发生）。哈希名键空间有限，导出可反解回标准名。同一槽位的副本名（`file1_1.rpgsave` 等 `_N` 后缀，由转化/同步留底产生）仍属该槽位，不是新的存档位。
+同一份存档内容的两种文件名形态：标准格式（JoiPlay/PC 兼容，`global|config|fileN` + `.rpgsave`/`.rmmzsave`）与 Tyranor 格式。MV 的 Tyranor 格式为引擎确定性哈希名 `key_<sha256(键)>.bin`（键如 `RPG File3`）；legacy 名 `RPG FileN.bin` 引擎读取时优先但仍兼容。MZ 的键为纯 ASCII（`fileN`），引擎固定读写 `fileN.bin`，**不能**用哈希名。二者在 MV 下内容字节级一致、仅文件名不同；MZ 的标准侧是 deflate 流而引擎侧是明文 JSON（启动转化时解压，导出标准格式 ZIP 时反向编码为 deflate）。哈希名键空间有限，导出可反解回标准名。同一槽位的副本名（`file1_1.rpgsave` 等 `_N` 后缀，由转化/同步留底产生）仍属该槽位，不是新的存档位。
 _Avoid_: 编码
 
 **存档格式转化（RPG Maker MV/MZ）**:

@@ -689,6 +689,52 @@ class RpgSaveSyncTest {
     }
 
     @Test
+    fun copyRepresentativeWithMissingPreferredDirFillsCanonicalBesideRepresentative() {
+        // 首选目录不存在时规范名写回代表所在目录，且计入 canonicalized
+        val root = temporaryFolder.newFolder("copy-no-create")
+        val missing = File(root, "missing_save")
+        val existing = File(root, "SaveDir").apply {
+            mkdirs()
+            writeAt("file1_1.rpgsave", "SAME", 1_000)
+        }
+        val tyranor = File(root, "savedata").apply { mkdirs() }
+        tyranor.writeAt(mvName("file1.rpgsave"), "SAME", 1_000)
+
+        val result = RpgSaveSync.sync(
+            listOf(missing, existing),
+            tyranor,
+            EngineType.RPG_MV,
+            store(),
+            "g",
+        )
+
+        assertEquals(1, result.skipped)
+        assertEquals(1, result.canonicalized)
+        assertFalse(missing.exists())
+        assertEquals("SAME", existing.resolve("file1.rpgsave").readText())
+    }
+
+    @Test
+    fun olderCopyRepresentativeKeepsBackupWhenTyranorWins() {
+        // 标准侧只剩较旧副本、Tyranor 较新：副本不能无留底被刷成 Tyranor 内容
+        val (standard, tyranor) = dirs()
+        val state = store()
+        standard.writeAt("file1_1.rpgsave", "PC-COPY", 1_000)
+        assertEquals(1, RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MV, state, "g").imported)
+        // 去掉首轮补写的规范名，只留副本，模拟「副本存在但规范名缺失」
+        assertTrue(standard.resolve("file1.rpgsave").delete())
+
+        tyranor.resolve(mvName("file1.rpgsave")).writeText("PHONE-NEW")
+        tyranor.resolve(mvName("file1.rpgsave")).setLastModified(9_000)
+
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MV, state, "g")
+
+        assertEquals(1, result.toStandard)
+        assertEquals("PHONE-NEW", standard.resolve("file1_1.rpgsave").readText())
+        assertEquals("PC-COPY", standard.resolve("deleted/file1.rpgsave").readText())
+    }
+
+    @Test
     fun preferTyranorBackupOfCopyUsesCanonicalName() {
         // 标准侧只剩副本时，手动选择版本仍按规范名留底，恢复回活动目录后能被重新识别
         val (standard, tyranor) = dirs()

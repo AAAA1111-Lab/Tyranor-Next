@@ -64,7 +64,7 @@ object RpgSaveFormat {
 
     /**
      * 转化结果计数。**槽位与文件两种单位并存，字段注释即口径**：
-     * MV 每个槽位可能有多份 `_N` 副本，一次转化只写一个引擎可读的目标文件，其余副本只是留底。
+     * MV/MZ 每个槽位可能有多份 `_N` 副本，一次转化只写一个引擎可读的目标文件，其余副本只是留底。
      */
     data class ConvertResult(
         /** 成功转化的**存档位数**（每个槽位写一个引擎可读的代表文件）。 */
@@ -477,7 +477,10 @@ object RpgSaveFormat {
             .thenBy { standardCopyIndex(it.name, engine) ?: Int.MAX_VALUE }
             .thenBy { it.name.lowercase(Locale.ROOT) }
 
-    /** 标准文件名 → Tyranor 文件名（`_N` 副本按其槽位的规范名）；不匹配返回 null。 */
+    /**
+     * 标准文件名（含 `_N` 副本，按其槽位的规范名）→ **legacy** Tyranor 文件名（MV 为
+     * `RPG FileN.bin`）；不匹配返回 null。MV 实际写入的确定性哈希名见 [tyranorFileNameForStandard]。
+     */
     fun standardToTyranor(name: String, engine: EngineType): String? {
         val parsed = parseStandardName(name, engine) ?: return null
         val base = tyranorBase(parsed.base, engine) ?: return null

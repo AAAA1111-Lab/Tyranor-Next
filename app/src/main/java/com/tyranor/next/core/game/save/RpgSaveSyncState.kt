@@ -530,8 +530,8 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
         internal val INTEROP_LOCK = Any()
 
         /**
-         * 在存档互通全局互斥内执行 [block]；供 save 域之外的调用方（如启动器转化）使用，
-         * 避免外部直接持有 [INTEROP_LOCK] 而把锁归属散到别处。
+         * 在存档互通全局互斥内执行 [block]；供 save 域的入口（如格式转化）使用，
+         * 避免调用方直接持有 [INTEROP_LOCK] 而把锁归属散到别处。
          */
         internal inline fun <T> withInteropLock(block: () -> T): T = synchronized(INTEROP_LOCK) { block() }
 

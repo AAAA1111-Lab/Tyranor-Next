@@ -72,11 +72,12 @@ object RpgSaveSync {
         val skipped: Int = 0,
         /** Tyranor 侧无法反解的哈希名数量（插件自定义键，保留原名，仅报告）。 */
         val unmapped: Int = 0,
-        /** 失败计数（槽位或文件，视分支而定；源文件保留，计入下次重试）。 */
+        /** 失败计数（槽位或文件，视分支而定）；文件类失败源文件保留待重试，清单/标记类失败无文件变更。 */
         val failed: Int = 0,
         /** 为标准侧补写规范名（PC/JoiPlay 可读名）的**文件数**。 */
         val canonicalized: Int = 0,
     ) {
+        /** 供 UI 判断本轮是否有变化；槽位、文件与补写数混合相加，不是单一单位的统计值。 */
         val changed: Int
             get() = imported + exported + toTyranor + toStandard + movedToDeleted + canonicalized
     }
@@ -116,8 +117,8 @@ object RpgSaveSync {
 
     /**
      * @param standardDirs 标准侧候选目录，第一个为默认写入目录（兼容 `save` / `Save`）；
-     *   某个槽位若已存在于非首选目录，则就地更新；代表是次选目录的规范名且首选目录已存在时，
-     *   会向首选目录补一份同名文件（不新建目录）。
+     *   某个槽位若已存在于非首选目录，则就地更新；首选目录缺少该槽位规范名时补写一份
+     *   （代表可以是副本或来自次选目录；首选目录不存在时不新建目录）。
      * @param preferTyranor 见单目录重载：为真时本轮「以 Tyranor 侧为准」，标准侧一律服从 Tyranor 内容。
      */
     fun sync(
@@ -278,7 +279,10 @@ object RpgSaveSync {
                                     loser = std,
                                     loserDir = std.parentFile ?: preferredStandardDir,
                                     preserveLoserSide = true,
-                                    mustPreserve = !hadPrevious,
+                                    // 副本代表可能来自 original/ 恢复、mtime 被复制刷新成较旧：
+                                    // 覆盖前留底，避免静默丢掉一份内容不同的 PC 侧副本
+                                    mustPreserve = !hadPrevious ||
+                                        RpgSaveFormat.standardCopyIndex(std.name, engine) != 0,
                                     engine = engine,
                                 )
                                 toStandard++; stdMtime = t
@@ -395,10 +399,11 @@ object RpgSaveSync {
     /**
      * 枚举多个标准侧目录（`save`/`Save`）。
      *
-     * 同一槽位出现在多个目录时按 [RpgSaveFormat.standardCandidateComparator] 选代表：规范名优先
-     * （可来自次选目录），都没有规范名时取较新副本；内容一致视为等价副本。只有两个目录的
-     * **规范名**内容冲突才把未选中的那份隔离进其所在目录的 `deleted/`（保留数据、避免旧副本
-     * 长期分叉）；副本之间或副本与规范名的内容差异保留原位（与同目录副本一致）。
+     * 同一槽位出现在多个目录时规范名优先（可来自次选目录），都没有规范名时取较新副本；
+     * 两个目录都有规范名时保留**首选目录**那份（转化层取 mtime 较新者，二者的差异见 SPEC）。
+     * 内容一致视为等价副本。只有两个目录的 **规范名** 内容冲突才把未选中的那份隔离进其所在
+     * 目录的 `deleted/`（保留数据、避免旧副本长期分叉）；副本之间或副本与规范名的内容差异
+     * 保留原位（与同目录副本一致）。
      * 返回值里的 `quarantined` 为隔离数量（映射到结果里的 movedToDeleted）；
      * 隔离失败则保留原位、以代表为准继续同步。
      *
@@ -804,10 +809,12 @@ object RpgSaveSync {
     }
 
     /**
-     * 在 [dir]（标准侧首选目录）里补一份该槽位的规范名，让 JoiPlay/PC 能按引擎固定名读到。
-     * 代表来自副本时要补；代表本身是规范名但位于次选目录时，首选目录同样缺这个固定名，也要补。
-     * 首选目录已有同名文件或不需补写时不动。尽力而为：失败只影响 PC 侧可见性，不回滚本轮同步
-     * （下一轮会重试）。
+     * 标准侧该槽位缺规范名时补一份，让 JoiPlay/PC 能按引擎固定名读到。代表来自副本时要补；
+     * 代表本身是规范名但位于次选目录、首选目录已存在时也要补。首选目录不存在时写回代表
+     * 所在目录（不新建目录）；目标已存在或无需补写时不动。尽力而为：失败只影响 PC 侧可见性，
+     * 不回滚本轮同步（下一轮会重试）。
+     *
+     * @return 是否实际写出一份新的规范名文件（用于 `Result.canonicalized`）。
      */
     private fun ensureCanonicalStandard(source: File, dir: File, engine: EngineType): Boolean {
         val slot = RpgSaveFormat.standardSlot(source.name, engine) ?: return false
@@ -817,8 +824,16 @@ object RpgSaveSync {
         val target = File(targetDir, name)
         if (samePath(source, target) || target.exists() || !source.isFile) return false
         return runCatching {
-            copyOverwrite(source, target)
-            true
+            // 用不带 REPLACE 的发布：检查后目标被并发创建时 move 失败，不会静默覆盖 PC 存档
+            val tmp = File(targetDir, name + ".sync_tmp." + System.nanoTime())
+            try {
+                source.copyTo(tmp, overwrite = false)
+                java.nio.file.Files.move(tmp.toPath(), target.toPath())
+                runCatching { target.setLastModified(source.lastModified()) }
+                true
+            } finally {
+                if (tmp.exists()) tmp.delete()
+            }
         }.getOrDefault(false)
     }
 
@@ -868,10 +883,15 @@ object RpgSaveSync {
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return false
         val target = RpgSaveFormat.uniqueBackupTarget(dir, source.name, engine, canonicalize = true) ?: return false
         if (source.renameTo(target)) return true
-        // 跨设备/被占用时退回复制；必须确认源已删除，否则视为失败（避免「已删」误判后复活）
-        runCatching {
+        // 跨设备/被占用时退回复制；校验长度并清理半成品，必须确认源已删除，
+        // 否则视为失败（避免「已删」误判后复活，也避免 deleted/ 里留下截断档）
+        val copied = runCatching {
             source.copyTo(target, overwrite = false)
-            source.delete()
+            target.isFile && target.length() == source.length() && source.delete()
+        }.getOrDefault(false)
+        if (!copied) {
+            runCatching { target.delete() }
+            return false
         }
         return !source.exists()
     }
