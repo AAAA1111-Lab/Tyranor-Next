@@ -290,6 +290,7 @@ object LaunchContract {
     const val LAUNCH_MODE_ETHORNELL = "internal.ethornell"
     const val LAUNCH_MODE_SOFTPAL = "internal.softpal"
     const val CMVS_LAUNCH_TOKEN = "cmvs_launch_token"
+    const val CMVS_LAUNCH_CONFIG_MAX_BYTES = 4096
     const val LAUNCH_MODE_CMVS = "internal.cmvs"
     const val LAUNCH_MODE_FRAMEBUFFER = "internal.framebuffer"
     const val LAUNCH_MODE_XSYS35 = "internal.xsys35"

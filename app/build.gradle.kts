@@ -253,7 +253,7 @@ val bundledEngineRuntimeContainerVerificationTasks = bundledEngineRuntimePacks.m
         libraryNames.set(libraries)
         libraryDirectory.set(engineRuntimePackDirectories.getValue(packId))
         containerFile.set(bundledEngineRuntimeContainerDir.map { it.file("$packId.zip") })
-        if (packId == "siglus" || packId == "sena") {
+        if (packId in setOf("siglus", "sena", "cmvs")) {
             dynamicSymbolTool.set(androidComponents.sdkComponents.ndkDirectory.map { ndk ->
                 val prebuilt = ndk.dir("toolchains/llvm/prebuilt")
                 val tools = prebuilt.asFile.listFiles().orEmpty().flatMap { host ->
@@ -300,6 +300,10 @@ val bundledEngineRuntimeContainerVerificationTasks = bundledEngineRuntimePacks.m
                 "game_fb_title",
                 "game_fb_close",
             ))
+        } else if (packId == "cmvs") {
+            provenanceFile.set(engineRuntimeLibraryDir.file("libcmvs_android.provenance.json"))
+            // The loader resolves onCreate. android-activity calls the Rust entry point.
+            requiredDynamicSymbols.set(listOf("ANativeActivity_onCreate", "android_main"))
         } else if (packId == "sena") {
             // Required symbols used by sena_bridge.cpp. Provenance checks the upstream ABI and artifacts.
             requiredDynamicSymbols.set(listOf(
