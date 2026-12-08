@@ -1,5 +1,6 @@
 package com.tyranor.next.core.game.save
 
+import com.core.rpgmaker.RpgSaveLimits
 import com.tyranor.next.core.engine.EngineType
 import kotlinx.coroutines.CancellationException
 import java.io.File
@@ -209,11 +210,31 @@ object RpgSaveSync {
         }
 
         for (slot in (standardFiles.keys + tyranorFiles.keys).sorted()) {
-            val std = standardFiles[slot]
-            val tyr = tyranorFiles[slot]
+            val rawStandard = standardFiles[slot]
+            val rawTyranor = tyranorFiles[slot]
+            // 空/超限存档不是可用载荷：不能作为赢家覆盖对侧；标准侧回退到同槽位其它可用副本
+            val std = rawStandard?.takeIf { isSyncableSave(it, engine) }
+                ?: standardScan.copies[slot].orEmpty().firstOrNull { isSyncableSave(it, engine) }
+            val tyr = rawTyranor?.takeIf { isSyncableSave(it, engine) }
+            if (std == null && tyr == null) {
+                if (rawStandard != null || rawTyranor != null) {
+                    // 两侧都只剩坏档：不能静默跳过，保留清单历史等待用户处理
+                    failed++
+                    keepPrevious(slot)
+                }
+                continue
+            }
+            if (preferTyranor && rawTyranor != null && tyr == null) {
+                // 用户显式选择的 Tyranor 版本已损坏：不能把标准侧当「用户没选」归置
+                failed++
+                keepPrevious(slot)
+                continue
+            }
             val hadPrevious = previous.containsKey(slot)
-            // 显式存在标记（而非 mtime>0 反推）：mtime 为 0 的存档不应被当成「从未存在」
-            val existedOnTyranor = previous[slot]?.tyranorExists == true
+            // 显式存在标记（而非 mtime>0 反推）：mtime 为 0 的存档不应被当成「从未存在」。
+            // 目标存在但不可用时按「无有效 Tyranor 档」处理，覆盖坏档而不是走删除归置。
+            val existedOnTyranor = previous[slot]?.tyranorExists == true &&
+                !(rawTyranor != null && tyr == null)
             var stdMtime = std?.lastModified() ?: 0L
             var tyrMtime = tyr?.lastModified() ?: 0L
             // 显式存在标记：不能用 mtime>0 反推（mtime 为 0 的存档会被误判为不存在）。
@@ -334,11 +355,13 @@ object RpgSaveSync {
                             } else {
                                 writeTyranorSide(
                                     winner = std,
-                                    existingTyranor = null,
+                                    // 传入原始 Tyranor 文件（可能是 0 字节 legacy/超限档）：
+                                    // 同名目标或其它别名存在时要先留底，不能无备份覆盖有效哈希档
+                                    existingTyranor = rawTyranor,
                                     slot = slot,
                                     tyranorDir = tyranorDir,
                                     engine = engine,
-                                    mustPreserveTarget = false,
+                                    mustPreserveTarget = rawTyranor != null,
                                 )
                                 imported++; tyrMtime = stdMtime; tyrExistsNow = true
                             }
@@ -813,6 +836,10 @@ object RpgSaveSync {
         return DeletedCopies(moved, failures)
     }
 
+    /** 该侧文件能否作为同步赢家：非空且不超过引擎读取上限（空/超限档引擎读不出）。 */
+    private fun isSyncableSave(file: File, engine: EngineType): Boolean =
+        file.isFile && file.length() > 0L && file.length() <= RpgSaveLimits.MAX_SAVE_BYTES
+
     /** 清单里的生效目录标识：canonicalPath 失败时退回 absolutePath，至少保证同一路径稳定。 */
     private fun directoryKey(dir: File): String =
         runCatching { dir.canonicalPath }.getOrElse { dir.absolutePath }
@@ -831,7 +858,12 @@ object RpgSaveSync {
         // 首选目录不存在时不要新建：保持「就地更新、不产生重复目录」的契约，回退到代表所在目录
         val targetDir = if (dir.isDirectory) dir else source.parentFile ?: return false
         val target = File(targetDir, name)
-        if (samePath(source, target) || target.exists() || !source.isFile) return false
+        if (samePath(source, target) || !source.isFile) return false
+        // 目标已存在且可用时不覆盖；已存在但为空/超限（引擎读不出）时删掉重建
+        if (target.exists()) {
+            if (isSyncableSave(target, engine)) return false
+            if (!target.delete() && target.exists()) return false
+        }
         return runCatching {
             // 用不带 REPLACE 的发布：检查后目标被并发创建时 move 失败，不会静默覆盖 PC 存档
             val tmp = File(targetDir, name + ".sync_tmp." + System.nanoTime())
