@@ -950,6 +950,27 @@ class RpgSaveSyncTest {
     }
 
     @Test
+    fun emptyPreferredCanonicalDoesNotQuarantineUsableSecondaryCanonical() {
+        // save/file1 为空、次选目录 file1 可用：不能把唯一可用档隔离进 deleted/
+        val root = temporaryFolder.newFolder("empty-preferred")
+        val preferred = File(root, "save").apply { mkdirs() }
+        val secondary = File(root, "save_alt").apply { mkdirs() }
+        val tyranor = File(root, "savedata").apply { mkdirs() }
+        preferred.writeAt("file1.rpgsave", "", 9_000)
+        secondary.writeAt("file1.rpgsave", "PC", 1_000)
+
+        val result = RpgSaveSync.sync(listOf(preferred, secondary), tyranor, EngineType.RPG_MV, store(), "g")
+
+        assertEquals(1, result.imported)
+        assertEquals(0, result.movedToDeleted)
+        assertEquals("PC", tyranor.resolve(mvName("file1.rpgsave")).readText())
+        assertEquals("PC", preferred.resolve("file1.rpgsave").readText())
+        assertFalse(secondary.resolve("deleted/file1.rpgsave").exists())
+        // 空规范名应先留底再重建
+        assertTrue(preferred.resolve("original/file1.rpgsave").isFile)
+    }
+
+    @Test
     fun preferTyranorBackupOfCopyUsesCanonicalName() {
         // 标准侧只剩副本时，手动选择版本仍按规范名留底，恢复回活动目录后能被重新识别
         val (standard, tyranor) = dirs()

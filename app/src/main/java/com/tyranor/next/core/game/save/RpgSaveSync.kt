@@ -472,11 +472,20 @@ object RpgSaveSync {
                     if (samePath(existing, file)) return@forEach
                     val existingCopy = RpgSaveFormat.standardCopyIndex(existing.name, engine) ?: Int.MAX_VALUE
                     val fileCopy = RpgSaveFormat.standardCopyIndex(file.name, engine) ?: Int.MAX_VALUE
+                    val existingUsable = isSyncableSave(existing, engine)
+                    val fileUsable = isSyncableSave(file, engine)
+                    // 先保证代表可用：首选目录的规范名为空/超限、次选目录可用时直接换代表。
+                    // 否则下面的跨目录隔离会把唯一可用档移进 deleted/，后续没有可回退候选。
+                    if (fileUsable && !existingUsable) {
+                        out[slot] = file
+                        copies += file
+                        return@forEach
+                    }
                     // 代表选择与转化层同一规则：规范名优先（可来自次选目录）；都没有规范名时
                     // 按比较器取较新副本——否则会出现「开互通导入旧副本、关互通转化新副本」。
                     // 被换下的文件仍留在 copies 中，供删除归置与手动选择对齐。
-                    if ((fileCopy == 0 && existingCopy != 0) ||
-                        (fileCopy != 0 && existingCopy != 0 &&
+                    if ((fileCopy == 0 && existingCopy != 0 && fileUsable) ||
+                        (fileCopy != 0 && existingCopy != 0 && fileUsable && existingUsable &&
                             comparator.compare(file, existing) < 0)
                     ) {
                         out[slot] = file
