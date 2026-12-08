@@ -1,5 +1,6 @@
 package com.tyranor.next.core.game.save
 
+import com.core.rpgmaker.RpgSaveLimits
 import com.tyranor.next.core.engine.EngineType
 import kotlinx.coroutines.CancellationException
 import java.io.File
@@ -33,8 +34,8 @@ import java.nio.file.Files
  * - 目标文件已存在且**引擎可读**时**跳过不覆盖**：该槽位全部源文件留底成功才计 skipped，
  *   部分留底失败计 failed。目标不可读（0 字节、MZ deflate 流、超过引擎 8 MiB 读取上限、
  *   0 字节 legacy 目标）时先留底再重写，失败会尽量移回原位。
- * - 单槽位失败只影响该槽位：源文件原样保留、清理半成品目标，计入 failed；若失败前已把
- *   不可读目标留底，会先尝试移回原位。
+ * - 单槽位失败只影响该槽位：源文件原样保留、清理半成品目标，计入 failed；因候选/留底失败导致
+ *   整槽无法完成重写时，会把已留底的不可读目标尽量移回原位。
  * - 同槽位其余副本只留底归置（计入 [RpgSaveFormat.ConvertResult.duplicates]；目标已存在时，
  *   被归置的副本同样计入该字段）。
  * - `key_<sha256>.bin` 哈希存档是 Tyranor 自身写入形态（引擎按确定性哈希名读写），作为**输入扫描**时只统计不处理。
@@ -98,7 +99,7 @@ object RpgSaveFormatConverter {
         var failed = 0
         var duplicates = 0
         // 目标目录只枚举一次：既用于「目标已存在」判定，也避免每个槽位都 listFiles。
-        // 枚举失败不能当作「没有目标」继续写：那会用原子替换静默覆盖既有引擎存档。
+        // 枚举失败不能当作「没有目标」继续写：那会与既有引擎存档冲突或被当成可覆盖目标。
         val existingFiles = outputDir.listFiles()
             ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE, detail = outputDir.absolutePath)
         // 同槽位的规范名与 `_N` 副本必须一起处理：只转化其中一个，剩下的会永远留在标准目录，
@@ -197,8 +198,8 @@ object RpgSaveFormatConverter {
     private fun isEngineReadableTarget(file: File, engine: EngineType): Boolean {
         if (!file.isFile || file.length() == 0L) return false
         val length = file.length()
-        // 引擎 RpgMakerStorage 对超过 8 MiB 的存档直接返回空串（MV/MZ 共用），这种目标实际读不出
-        if (length > ENGINE_MAX_SAVE_BYTES) return false
+        // 引擎对超过共享上限的存档直接返回空串（MV/MZ 共用），这种目标实际读不出
+        if (length > RpgSaveLimits.MAX_SAVE_BYTES) return false
         if (engine != EngineType.RPG_MZ) return true
         if (length < 2L) return false
         val headLength = minOf(length, READABLE_PROBE_BYTES.toLong()).toInt()
@@ -281,8 +282,8 @@ object RpgSaveFormatConverter {
         }
         // 空存档不是合法载荷：不能把 0 字节目标当成功写出（引擎会读到空档，且同槽位副本被留底降级）
         if (payload.isEmpty()) throw IOException("empty save payload: ${source.absolutePath}")
-        // 与引擎 RpgMakerStorage 的 8 MiB 读取上限对齐：超限目标引擎读不出，不能报转化成功
-        if (payload.size > ENGINE_MAX_SAVE_BYTES) {
+        // 与引擎共享同一读取上限：超限目标引擎读不出，不能报转化成功
+        if (payload.size > RpgSaveLimits.MAX_SAVE_BYTES) {
             throw IOException("save payload exceeds engine limit: ${source.absolutePath}")
         }
         val tmp = File(parent, target.name + ".fmt_tmp." + System.nanoTime())
@@ -320,7 +321,9 @@ object RpgSaveFormatConverter {
             return false
         }
         if (preserve(source, engine)) return true
-        // preserve 已把「源已消失」视为已归置；到这里只剩真正的留底失败
+        // 极小竞态：源在两次 exists 之间消失时，刚写入的目标就是唯一副本，保留并按成功处理
+        if (!source.exists()) return true
+        // 到这里只剩真正的留底失败：清掉本轮目标，让下一份候选可以重写。
         runCatching { target.delete() }
         return false
     }
@@ -381,7 +384,4 @@ object RpgSaveFormatConverter {
     }
 
     private const val READABLE_PROBE_BYTES = 256
-
-    /** 与 engine 侧 `RpgMakerStorage` 的单存档读取上限一致。 */
-    private const val ENGINE_MAX_SAVE_BYTES = 8L * 1024 * 1024
 }

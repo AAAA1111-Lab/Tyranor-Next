@@ -129,6 +129,7 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
     /**
      * 原子写入清单。
      *
+     * @param directoryKey 当前生效存档目录标识；非 null 时写入 `dir` 字段，供下一轮识别目录切换。
      * @return 是否已成功提交；false 表示写入/替换失败，此时**保留旧清单**（绝不截断重写，
      *   否则半截 JSON 会被 [load] 当作空清单，使已删除的存档被当新存档复活），由调用方报告失败。
      */
@@ -544,7 +545,7 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
         internal inline fun <T> withInteropLock(block: () -> T): T = synchronized(INTEROP_LOCK) { block() }
 
         private const val KEY_SLOTS = "slots"
-    private const val KEY_DIRECTORY = "dir"
+        private const val KEY_DIRECTORY = "dir"
         private const val KEY_STANDARD = "std"
         private const val KEY_TYRANOR = "tyr"
         private const val KEY_STANDARD_EXISTS = "std_x"

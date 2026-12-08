@@ -176,13 +176,9 @@ object RpgSaveSync {
         val tyranorDirKey = directoryKey(tyranorDir)
         val previous: Map<String, RpgSaveSyncState.SlotState> = when (val loaded = stateStore.load(gameKey)) {
             is RpgSaveSyncState.LoadResult.Loaded -> {
-                // 生效目录被切换（独立存档开关）：旧清单的「Tyranor 侧已删除」对不上新目录，
-                // 继续套用会把标准侧整槽移进 deleted/。按首次同步导入，绝不执行删除语义。
-                if (loaded.directoryKey != null && loaded.directoryKey != tyranorDirKey) {
-                    emptyMap()
-                } else {
-                    loaded.slots
-                }
+                // 生效目录被切换（独立存档开关）：旧清单的「Tyranor 侧已删除」对不上新目录。
+                // 旧清单没有 dir 字段（升级前）也按首次同步处理：宁可重新导入，绝不套用删除语义。
+                if (loaded.directoryKey != tyranorDirKey) emptyMap() else loaded.slots
             }
             is RpgSaveSyncState.LoadResult.Missing -> emptyMap()
             is RpgSaveSyncState.LoadResult.Unreadable -> {

@@ -754,6 +754,36 @@ class RpgSaveSyncTest {
     }
 
     @Test
+    fun legacyManifestWithoutDirectoryIsResetInsteadOfDeleting() {
+        // 升级前的清单没有 dir：不能拿它的「Tyranor 已删除」去归置标准侧，按首次同步导入
+        val root = temporaryFolder.newFolder("legacy-manifest")
+        val standard = File(root, "save").apply { mkdirs() }
+        standard.writeAt("file1.rpgsave", "PC", 1_000)
+        val tyranor = File(root, "savedata").apply { mkdirs() }
+        val state = RpgSaveSyncState(File(root, "state").apply { mkdirs() })
+        assertTrue(
+            state.save(
+                "g",
+                mapOf(
+                    "file1" to RpgSaveSyncState.SlotState(
+                        standardMtime = 1_000,
+                        tyranorMtime = 1_000,
+                        standardExists = true,
+                        tyranorExists = true,
+                    ),
+                ),
+            ),
+        )
+
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MV, state, "g")
+
+        assertEquals(1, result.imported)
+        assertEquals(0, result.movedToDeleted)
+        assertTrue(standard.resolve("file1.rpgsave").isFile)
+        assertTrue(tyranor.resolve(mvName("file1.rpgsave")).isFile)
+    }
+
+    @Test
     fun preferTyranorBackupOfCopyUsesCanonicalName() {
         // 标准侧只剩副本时，手动选择版本仍按规范名留底，恢复回活动目录后能被重新识别
         val (standard, tyranor) = dirs()
