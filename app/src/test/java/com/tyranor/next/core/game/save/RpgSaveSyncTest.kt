@@ -619,6 +619,8 @@ class RpgSaveSyncTest {
         assertEquals(1, result.imported)
         assertEquals(0, result.movedToDeleted)
         assertEquals("CANONICAL", tyranor.resolve(mvName("file1.rpgsave")).readText())
+        // 首选目录也必须出现规范名，否则 PC/JoiPlay 按固定名读不到
+        assertEquals("CANONICAL", lower.resolve("file1.rpgsave").readText())
         assertTrue(lower.resolve("file1_1.rpgsave").isFile)
         assertTrue(alt.resolve("file1.rpgsave").isFile)
     }
@@ -643,6 +645,21 @@ class RpgSaveSyncTest {
         val backup = File(tyranor, RpgSaveFormat.ORIGINAL_DIR).listFiles().orEmpty()
             .firstOrNull { it.isFile && it.readText() == "PHONE-OLD" }
         assertTrue("覆盖副本前必须留底 Tyranor 侧旧进度", backup != null)
+    }
+
+    @Test
+    fun canonicalStandardNameFillCountsAsChange() {
+        // 两侧内容已一致、标准侧只有副本：本轮实际新建了规范名，不能显示「无变化」
+        val (standard, tyranor) = dirs()
+        standard.writeAt("file1_1.rpgsave", "SAME", 1_000)
+        tyranor.writeAt(mvName("file1.rpgsave"), "SAME", 1_000)
+
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MV, store(), "g")
+
+        assertEquals(1, result.skipped)
+        assertEquals(1, result.canonicalized)
+        assertEquals(1, result.changed)
+        assertTrue(standard.resolve("file1.rpgsave").isFile)
     }
 
     @Test

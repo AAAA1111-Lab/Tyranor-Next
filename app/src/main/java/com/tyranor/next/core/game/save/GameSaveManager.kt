@@ -1259,9 +1259,11 @@ class GameSaveManager(private val context: Context) {
 
     private fun excludeFor(engine: EngineType): (String) -> Boolean = { name ->
         val lower = name.lowercase(Locale.ROOT)
-        // MV/MZ 存档目录内的 original/ 是格式转化/互通留底，不参与列表计数/导出/导入/删除
+        // MV/MZ 存档目录内的 original/（转化留底）与 deleted/（互通删除归置）是语义目录，
+        // 不参与列表计数/导出/导入/删除
         lower == SaveImportTransaction.MARKER ||
-            (RpgSaveFormat.isRpgWebEngine(engine) && lower == RpgSaveFormat.ORIGINAL_DIR) ||
+            (RpgSaveFormat.isRpgWebEngine(engine) &&
+                (lower == RpgSaveFormat.ORIGINAL_DIR || lower == RpgSaveSync.DELETED_DIR)) ||
             isTransientTmpName(lower) ||
             (engine == EngineType.ARTEMIS && isArtemisResourceName(name)) ||
             // AVG32/UK2 存档目录即游戏根：白名单之外的文件（含游戏资源）一律排除，

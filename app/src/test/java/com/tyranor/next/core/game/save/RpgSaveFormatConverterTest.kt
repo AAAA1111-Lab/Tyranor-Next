@@ -416,6 +416,108 @@ class RpgSaveFormatConverterTest {
     }
 
     @Test
+    fun emptyCanonicalPayloadFallsBackToValidCopy() {
+        // 0 字节规范名不是合法 MZ 存档：必须回退到同槽位完好副本，不能把空档写成成功
+        val gameRoot = mvGameRoot("Mz Empty")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        val json = """{"title":"OK"}""".toByteArray()
+        standard.resolve("global.rmmzsave").writeBytes(ByteArray(0))
+        standard.resolve("global.rmmzsave").setLastModified(9_000)
+        standard.resolve("global_1.rmmzsave").writeBytes(RpgSaveFormat.encodeMzPayload(json))
+        standard.resolve("global_1.rmmzsave").setLastModified(1_000)
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MZ,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals(1, result.duplicates)
+        assertEquals(0, result.failed)
+        assertArrayEquals(json, savedata.resolve("global.bin").readBytes())
+    }
+
+    @Test
+    fun zeroByteExistingTargetIsReplaced() {
+        // 被中断写入留下的 0 字节目标不能当「已存在」把标准档全部跳过并留底
+        val gameRoot = mvGameRoot("Zero Target")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        savedata.resolve(mvGlobal).writeBytes(ByteArray(0))
+        savedata.resolve("global.rpgsave").writeText("STANDARD")
+
+        val result = RpgSaveFormatConverter.convert(gameRoot, EngineType.RPG_MV)
+
+        assertEquals(1, result.converted)
+        assertEquals(0, result.skipped)
+        assertEquals(0, result.failed)
+        assertEquals("STANDARD", savedata.resolve(mvGlobal).readText())
+        assertTrue(savedata.resolve("original/global.rpgsave").isFile)
+    }
+
+    @Test
+    fun syncedDeflateTargetIsArchivedAndRewrittenOnConversion() {
+        // MZ 互通按字节复制会把 PC 的 deflate 流写进 savedata；转化必须识别它不可读，
+        // 留底后用标准档解压出的明文替换，否则引擎永远读到坏档
+        val gameRoot = mvGameRoot("Mz Sync Target")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        val standard = gameRoot.resolve("save").apply { mkdirs() }
+        val oldJson = """{"title":"OLD"}""".toByteArray()
+        val newJson = """{"title":"NEW"}""".toByteArray()
+        savedata.resolve("global.bin").writeBytes(RpgSaveFormat.encodeMzPayload(oldJson))
+        standard.resolve("global.rmmzsave").writeBytes(RpgSaveFormat.encodeMzPayload(newJson))
+
+        val result = RpgSaveFormatConverter.convert(
+            outputDir = savedata,
+            sourceDirs = listOf(savedata, standard),
+            engine = EngineType.RPG_MZ,
+        )
+
+        assertEquals(1, result.converted)
+        assertEquals(0, result.skipped)
+        assertEquals(0, result.failed)
+        assertArrayEquals(newJson, savedata.resolve("global.bin").readBytes())
+        assertTrue(savedata.resolve("original/global.bin").isFile)
+    }
+
+    @Test
+    fun emptyLegacyTargetIsArchivedBeforeWritingHashedName() {
+        // MV 引擎优先读 legacy 名：0 字节 legacy 会遮蔽新写入的哈希目标，必须先留底再写
+        val gameRoot = mvGameRoot("Empty Legacy")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        savedata.resolve("RPG File1.bin").writeBytes(ByteArray(0))
+        savedata.resolve("file1.rpgsave").writeText("STANDARD")
+
+        val result = RpgSaveFormatConverter.convert(gameRoot, EngineType.RPG_MV)
+
+        assertEquals(1, result.converted)
+        assertEquals(0, result.skipped)
+        assertEquals(0, result.failed)
+        assertEquals("STANDARD", savedata.resolve(mvFile1).readText())
+        assertFalse(savedata.resolve("RPG File1.bin").exists())
+        assertTrue(savedata.resolve("original/RPG File1.bin").isFile)
+    }
+
+    @Test
+    fun emptyLegacyIsArchivedEvenWhenHashedTargetIsValid() {
+        // 空 legacy 会遮蔽引擎优先读取的有效哈希目标：即使哈希目标可用也必须把空 legacy 留底
+        val gameRoot = mvGameRoot("Empty Legacy With Hash")
+        val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
+        savedata.resolve("RPG File1.bin").writeBytes(ByteArray(0))
+        savedata.resolve(mvFile1).writeText("HASHED")
+        savedata.resolve("file1.rpgsave").writeText("STANDARD")
+
+        val result = RpgSaveFormatConverter.convert(gameRoot, EngineType.RPG_MV)
+
+        assertEquals(0, result.converted)
+        assertEquals(1, result.skipped)
+        assertEquals("HASHED", savedata.resolve(mvFile1).readText())
+        assertFalse(savedata.resolve("RPG File1.bin").exists())
+        assertTrue(savedata.resolve("original/RPG File1.bin").isFile)
+    }
+
+    @Test
     fun convertsMzCopySuffixedSavesAndTranscodesPayload() {
         val gameRoot = mvGameRoot("Mz Copies")
         val savedata = gameRoot.resolve("savedata").apply { mkdirs() }
