@@ -29,6 +29,9 @@
     <string name="engine_launch_failed">起動に失敗しました</string>
     <string name="engine_return_and_retry">戻ってからもう一度お試しください</string>
     <string name="engine_another_game_running">別のゲームが実行中です。セーブして終了してから、新しいゲームを起動してください。</string>
+    <string name="sena_host_library_missing">SoftPAL の起動に失敗しました：ランタイムライブラリが見つからないか準備できていません</string>
+    <string name="sena_host_create_failed">SoftPAL の起動に失敗しました：エンジンの初期化に失敗しました</string>
+    <string name="sena_host_invalid_launch">SoftPAL の起動に失敗しました：起動パラメータが無効です。ローカルのゲームフォルダーを選択し直してください</string>
 
     <string name="engine_tyrano_empty_game_directory">Tyrano の起動に失敗しました：ゲームフォルダーが空です</string>
     <string name="engine_tyrano_unwritable_save_directory">Tyrano の起動に失敗しました：セーブフォルダーに書き込めません</string>
@@ -64,10 +67,12 @@
     <string name="engine_xsys35_runtime_pack_missing">System35 エンジンのランタイムが未準備です。アプリを再起動するか再インストールしてください</string>
     <string name="engine_xsys35_back_again_to_exit">もう一度戻るキーを押すとゲームを終了します</string>
     <string name="engine_xsys4_missing_game_dir">System4 の起動に失敗しました：ゲームディレクトリがありません</string>
-    <string name="engine_xsys4_init_failed">System4 エンジンの初期化に失敗しました：System40.ini / AliceStart.ini が見つかりません</string>
+    <string name="engine_xsys4_init_failed">System4 の起動ファイルを開けません</string>
     <string name="engine_xsys4_runtime_pack_missing">System4 エンジンのランタイムが未準備です。アプリを再起動するか再インストールしてください</string>
     <string name="engine_xsys4_gles3_required">OpenGL ES 3.0 対応デバイスが必要です</string>
     <string name="engine_xsys4_back_again_to_exit">もう一度戻るキーを押すとゲームを終了します</string>
+    <string name="engine_xsys4_manual_title">ゲームマニュアル</string>
+    <string name="engine_xsys4_manual_back">ゲームに戻る</string>
     <string name="engine_krkrsdl3_init_failed">krkrsdl3 エンジンの初期化に失敗しました</string>
     <string name="engine_krkrsdl3_runtime_pack_missing">krkrsdl3 エンジンのランタイムが未準備です。アプリを再起動するか再インストールしてください</string>
     <string name="engine_fb_missing_game_dir">起動失敗：ゲームディレクトリがありません</string>

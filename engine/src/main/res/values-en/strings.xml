@@ -29,6 +29,9 @@
     <string name="engine_launch_failed">Failed to start</string>
     <string name="engine_return_and_retry">Go back and try again</string>
     <string name="engine_another_game_running">Another game is running. Save and exit it before starting a new game.</string>
+    <string name="sena_host_library_missing">SoftPAL failed to start: the runtime library is missing or not ready</string>
+    <string name="sena_host_create_failed">SoftPAL failed to start: the engine failed to initialize</string>
+    <string name="sena_host_invalid_launch">SoftPAL failed to start: invalid launch parameters. Select the local game directory again</string>
 
     <string name="engine_tyrano_empty_game_directory">Tyrano failed to start: the game folder is empty</string>
     <string name="engine_tyrano_unwritable_save_directory">Tyrano failed to start: the save folder is not writable</string>
@@ -64,10 +67,12 @@
     <string name="engine_xsys35_runtime_pack_missing">The System35 engine runtime is not ready. Restart the app or reinstall it.</string>
     <string name="engine_xsys35_back_again_to_exit">Press back again to exit the game</string>
     <string name="engine_xsys4_missing_game_dir">System4 failed to start: the game directory is missing</string>
-    <string name="engine_xsys4_init_failed">Failed to initialize System4: System40.ini / AliceStart.ini not found</string>
+    <string name="engine_xsys4_init_failed">Could not open the System4 launch file</string>
     <string name="engine_xsys4_runtime_pack_missing">The System4 engine runtime is not ready. Restart the app or reinstall it.</string>
     <string name="engine_xsys4_gles3_required">A device with OpenGL ES 3.0 support is required</string>
     <string name="engine_xsys4_back_again_to_exit">Press back again to exit the game</string>
+    <string name="engine_xsys4_manual_title">Game manual</string>
+    <string name="engine_xsys4_manual_back">Return to game</string>
     <string name="engine_krkrsdl3_init_failed">krkrsdl3 engine initialization failed</string>
     <string name="engine_krkrsdl3_runtime_pack_missing">The krkrsdl3 engine runtime is not ready. Restart the app or reinstall it.</string>
     <string name="engine_fb_missing_game_dir">Launch failed: game directory is missing</string>

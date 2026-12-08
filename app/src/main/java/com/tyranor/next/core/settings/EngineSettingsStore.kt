@@ -2,13 +2,11 @@ package com.tyranor.next.core.settings
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Log
 import com.core.engine.EnginePrefs
 import com.core.engine.LaunchContract
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.engine.external.WinlatorContract
 import com.tyranor.runtime.systemnnn.SystemNnnHost
-import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 
 /**
@@ -80,6 +78,11 @@ object EngineSettingsStore {
 
     // CMVS（cmvs-rs）应用级字体；路径必须位于 App 私有 files/fonts/，face 为字体集合索引
     const val KEY_CMVS_FONT = "cmvs_font"
+    // SoftPAL（sena-rs）应用级默认（文本编码 / 界面语言 / 整数倍缩放 / 调试日志）
+    const val KEY_SENA_NLS = "sena_nls"
+    const val KEY_SENA_LANG = "sena_lang"
+    const val KEY_SENA_INTEGER_SCALE = "sena_integer_scale"
+    const val KEY_SENA_DEBUG = "sena_debug"
     private const val KEY_SYSTEMNNN_FULLSCREEN = "systemnnn_fullscreen"
     private const val KEY_SYSTEMNNN_READING_SIZE = "systemnnn_reading_size"
     private const val KEY_SYSTEMNNN_EXE_ANALYSIS = "systemnnn_exe_analysis"
@@ -210,6 +213,9 @@ object EngineSettingsStore {
     // MV 的三条链路不读这两项（见 docs/RPGMaker-MZ-移植实施方案.md 阶段 C/D）。
     const val KEY_RPG_EFFEKSEER_MODE = "rpg_effekseer_mode"
     const val KEY_RPG_AUDIO_STREAMING = "rpg_audio_streaming"
+    // MV/MZ 的 v2 会话通用：Steam 客户端兼容。默认关，打开后只影响该会话的游戏脚本
+    // 加载阶段，见 engine assets rpgmaker/__steam_compat.js。
+    const val KEY_RPG_STEAM_COMPAT = "rpg_steam_compat"
 
     // RPG Maker RGSS 外置模块（settings extra 的 rpg 节，键名与 RPGM 插件 MKXPConfigurationParser 一致）
     const val KEY_RPG_USE_RUBY18 = "rpg_use_ruby18"
@@ -364,6 +370,15 @@ object EngineSettingsStore {
     /** MZ 音频流式解码默认开：长 BGM 不走整段 decodeAudioData（慢机上会 20s+ 才出声）。 */
     const val RPG_AUDIO_STREAMING_DEFAULT = true
     // 与 PerGameSettingsStore.F_RPG_* 同名，分属不同 prefs 文件（yukihub_prefs vs tyranor_game_overrides）
+
+    /**
+     * Steam 客户端兼容默认关（仅 MV v2 / MZ v2 会话生效）。
+     *
+     * 打开后宿主会在该会话的 Boot 阶段模拟 Steam 桌面环境（greenworks 替身 +
+     * `Utils.isNwjs()` 暂为 true），属于会改变游戏可见行为的兼容开关，故默认关闭。
+     */
+    const val RPG_STEAM_COMPAT_DEFAULT = false
+
     // Ren'Py 版本取值常量
     const val RENPY_AUTO = "auto"
     const val RENPY_85 = "8.5"
@@ -510,6 +525,24 @@ object EngineSettingsStore {
         FVP_NLS_UTF8,
     )
 
+    // SoftPAL 文本编码与界面语言取值（创建引擎时固定，改动后需重启本局）
+    const val SENA_NLS_SJIS = "sjis"
+    const val SENA_NLS_GBK = "gbk"
+    const val SENA_NLS_UTF8 = "utf8"
+    val SENA_NLS_VALUES: Set<String> = linkedSetOf(
+        SENA_NLS_SJIS,
+        SENA_NLS_GBK,
+        SENA_NLS_UTF8,
+    )
+    const val SENA_LANG_JP = "jp"
+    const val SENA_LANG_CN = "cn"
+    const val SENA_LANG_TC = "tc"
+    val SENA_LANG_VALUES: Set<String> = linkedSetOf(
+        SENA_LANG_JP,
+        SENA_LANG_CN,
+        SENA_LANG_TC,
+    )
+
     // System35 渲染后端取值（auto 不传 -renderer，交由 SDL 自动探测；opengl = GLES2，software 兜底）
     const val XSYS35_RENDERER_AUTO = "auto"
     const val XSYS35_RENDERER_OPENGL = "opengl"
@@ -521,9 +554,10 @@ object EngineSettingsStore {
     )
 
     // System4 文本编码（sjis = 日文版默认，gbk = 中文版）
+    const val XSYS4_ENCODING_AUTO = "auto"
     const val XSYS4_ENCODING_SJIS = "sjis"
     const val XSYS4_ENCODING_GBK = "gbk"
-    val XSYS4_ENCODING_VALUES: Set<String> = linkedSetOf(XSYS4_ENCODING_SJIS, XSYS4_ENCODING_GBK)
+    val XSYS4_ENCODING_VALUES: Set<String> = linkedSetOf(XSYS4_ENCODING_AUTO, XSYS4_ENCODING_SJIS, XSYS4_ENCODING_GBK)
 
     // System4 手柄取值（auto 不传 --joypad，交由引擎默认）
     const val XSYS4_JOYPAD_AUTO = "auto"
@@ -654,6 +688,17 @@ object EngineSettingsStore {
 
     private fun onsPrefs(context: Context) =
         context.applicationContext.getSharedPreferences("onsyuri", Context.MODE_PRIVATE)
+
+    /**
+     * 后台预热独立 prefs 文件（只触发 `getSharedPreferences` 的异步加载，不读写内容）。
+     *
+     * `onsyuri` 在进程内第一次被访问时，第一个读它的线程要等整份 XML 解析完成；而引擎设置页
+     * 在组合期同步读 `gameargs`（`loadOns`），首访就会在首帧上付这笔磁盘 + 解析成本。
+     * 启动的后台初始化提前触发同一份加载后，页面首帧那次读取只是内存查表，取值与加载时机无关。
+     */
+    fun prewarmLazyPreferences(context: Context) {
+        onsPrefs(context)
+    }
 
     // ---------- KRKR ----------
     fun getKrEngineVersion(c: Context): String =
@@ -979,6 +1024,26 @@ object EngineSettingsStore {
         prefs(c).edit().putString(KEY_FVP_FONT, normalizeFvpFont(v)).apply()
     fun normalizeFvpFont(v: String?): String = v?.trim().orEmpty()
 
+    // ---------- SoftPAL（sena-rs） ----------
+    fun getSenaNls(c: Context): String =
+        normalizeSenaNls(prefs(c).getString(KEY_SENA_NLS, SENA_NLS_SJIS))
+    fun setSenaNls(c: Context, v: String) =
+        prefs(c).edit().putString(KEY_SENA_NLS, normalizeSenaNls(v)).apply()
+    fun normalizeSenaNls(v: String?): String =
+        v?.trim()?.lowercase()?.takeIf { it in SENA_NLS_VALUES } ?: SENA_NLS_SJIS
+    fun getSenaLang(c: Context): String =
+        normalizeSenaLang(prefs(c).getString(KEY_SENA_LANG, SENA_LANG_JP))
+    fun setSenaLang(c: Context, v: String) =
+        prefs(c).edit().putString(KEY_SENA_LANG, normalizeSenaLang(v)).apply()
+    fun normalizeSenaLang(v: String?): String =
+        v?.trim()?.lowercase()?.takeIf { it in SENA_LANG_VALUES } ?: SENA_LANG_JP
+    fun isSenaIntegerScale(c: Context): Boolean = prefs(c).getBoolean(KEY_SENA_INTEGER_SCALE, false)
+    fun setSenaIntegerScale(c: Context, b: Boolean) =
+        prefs(c).edit().putBoolean(KEY_SENA_INTEGER_SCALE, b).apply()
+    fun isSenaDebug(c: Context): Boolean = prefs(c).getBoolean(KEY_SENA_DEBUG, false)
+    fun setSenaDebug(c: Context, b: Boolean) =
+        prefs(c).edit().putBoolean(KEY_SENA_DEBUG, b).apply()
+
     // ---------- SystemNNN ----------
     val SYSTEMNNN_READING_SIZES: List<Int> = SystemNnnHost.READING_SIZES
 
@@ -1035,11 +1100,11 @@ object EngineSettingsStore {
     fun setXs4ScopedSaveDir(c: Context, b: Boolean) =
         prefs(c).edit().putBoolean(KEY_XSYS4_SCOPED_SAVE_DIR, b).apply()
     fun getXs4Encoding(c: Context): String =
-        normalizeXs4Encoding(prefs(c).getString(KEY_XSYS4_ENCODING, XSYS4_ENCODING_SJIS))
+        normalizeXs4Encoding(prefs(c).getString(KEY_XSYS4_ENCODING, XSYS4_ENCODING_AUTO))
     fun setXs4Encoding(c: Context, v: String) =
         prefs(c).edit().putString(KEY_XSYS4_ENCODING, normalizeXs4Encoding(v)).apply()
     fun normalizeXs4Encoding(v: String?): String =
-        v?.trim()?.lowercase()?.takeIf { it in XSYS4_ENCODING_VALUES } ?: XSYS4_ENCODING_SJIS
+        v?.trim()?.lowercase()?.takeIf { it in XSYS4_ENCODING_VALUES } ?: XSYS4_ENCODING_AUTO
     fun getXs4FontGothicPath(c: Context): String =
         normalizeXs4FontPath(prefs(c).getString(KEY_XSYS4_FONT_GOTHIC_PATH, ""))
     fun setXs4FontGothicPath(c: Context, v: String?) =
@@ -1081,14 +1146,7 @@ object EngineSettingsStore {
     )
 
     fun loadWinlator(c: Context): Winlator = withWinlatorPrefs(c) { p ->
-        try {
-            cleanupLegacyWinlatorKeys(p)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            runCatching { Log.w("EngineSettingsStore", "Failed to clean up legacy Winlator settings", e) }
-        }
-        // 清理失败时使用容器默认值，避免设置草稿重新保存同名旧值。
+        // 组合期间只读。首次保存前，同名旧键按容器默认值解析，避免把旧值写回新配置。
         val legacyPending = p.getInt(KEY_WINLATOR_LEGACY_CLEANED, 0) < WINLATOR_LEGACY_CLEAN_VERSION
         val d = Winlator()
         Winlator(
@@ -1110,22 +1168,11 @@ object EngineSettingsStore {
         )
     }
 
-    fun cleanupLegacyWinlatorKeys(c: Context) = withWinlatorPrefs(c) { p ->
-        cleanupLegacyWinlatorKeys(p)
-    }
-
-    /** 标记与旧键在同一次编辑中更新；首次读取、保存和显式清理使用同一把锁。 */
+    /** 读取和保存使用同一把锁，迁移与首次保存一起提交。 */
     private inline fun <T> withWinlatorPrefs(c: Context, access: (SharedPreferences) -> T): T =
         synchronized(winlatorPrefsLock) {
             access(prefs(c))
         }
-
-    private fun cleanupLegacyWinlatorKeys(p: SharedPreferences) {
-        if (p.getInt(KEY_WINLATOR_LEGACY_CLEANED, 0) >= WINLATOR_LEGACY_CLEAN_VERSION) return
-        val editor = p.edit()
-        removeLegacyWinlatorKeys(editor)
-        editor.apply()
-    }
 
     private fun removeLegacyWinlatorKeys(editor: SharedPreferences.Editor) {
         WINLATOR_LEGACY_KEYS.forEach(editor::remove)
@@ -1237,6 +1284,11 @@ object EngineSettingsStore {
         prefs(c).getBoolean(KEY_RPG_AUDIO_STREAMING, RPG_AUDIO_STREAMING_DEFAULT)
     fun setRpgAudioStreaming(c: Context, b: Boolean) =
         prefs(c).edit().putBoolean(KEY_RPG_AUDIO_STREAMING, b).apply()
+
+    fun isRpgSteamCompat(c: Context): Boolean =
+        prefs(c).getBoolean(KEY_RPG_STEAM_COMPAT, RPG_STEAM_COMPAT_DEFAULT)
+    fun setRpgSteamCompat(c: Context, b: Boolean) =
+        prefs(c).edit().putBoolean(KEY_RPG_STEAM_COMPAT, b).apply()
 
     private fun normalizeRpgMv(v: String?): String = when (v?.trim()?.lowercase()) {
         RPG_MV_V1 -> RPG_MV_V1
@@ -1594,6 +1646,16 @@ object EngineSettingsStore {
 
     fun saveShiinaRio(context: Context, settings: ShiinaRioSettings) {
         prefs(context).edit().putString(KEY_SHIINARIO_SETTINGS, settings.toJson().toString()).apply()
+    }
+
+    private const val KEY_AGE_SETTINGS = "age_settings"
+
+    fun loadAge(context: Context): AgeSettings =
+        AgeSettings.fromStoredJson(prefs(context).getString(KEY_AGE_SETTINGS, null))
+            .withFallback(AgeSettings.Defaults)
+
+    fun saveAge(context: Context, settings: AgeSettings) {
+        prefs(context).edit().putString(KEY_AGE_SETTINGS, settings.toJson().toString()).apply()
     }
 
     // ---------- MAGES.（impacto）外置宿主 ----------

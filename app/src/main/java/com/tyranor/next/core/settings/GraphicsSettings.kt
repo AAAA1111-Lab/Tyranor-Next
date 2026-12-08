@@ -62,11 +62,14 @@ fun EngineType.graphicsFamily(): GraphicsFamily? = when (this) {
     EngineType.IMPACTO,
     EngineType.EASYRPG,
     EngineType.SHIINARIO,
+    EngineType.AGE,
     EngineType.PC,
     EngineType.ANDROID_APP,
     EngineType.PSP,
     EngineType.NINTENDO_SWITCH,
     EngineType.CMVS,
+    // SoftPAL（sena-rs）：一期自建 SenaFrameView，不接入现有滤镜链（M3 再评估 FramebufferGraphicsProxy）。
+    EngineType.SOFTPAL,
     EngineType.UNKNOWN,
     -> null
 }

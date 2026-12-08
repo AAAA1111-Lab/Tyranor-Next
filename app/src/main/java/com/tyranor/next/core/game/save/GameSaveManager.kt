@@ -215,9 +215,10 @@ class GameSaveManager(private val context: Context) {
         }
         // Ruffle 的 SWF 记录指向文件本身，且外置模块没有 App 可管理的文件存档接口；
         // 先于目录解析返回，避免 SWF 文件 URI 落到「无法解析游戏目录」的误导文案。
-        // MAGES.、ShiinaRio 与 Godot 的存档由各自宿主管理。
+        // MAGES.、ShiinaRio、AGE 与 Godot 的存档由各自宿主管理。
         if (game.engine == EngineType.RUFFLE || game.engine == EngineType.IMPACTO ||
-            game.engine == EngineType.SHIINARIO || game.engine == EngineType.GODOT3 || game.engine == EngineType.GODOT4
+            game.engine == EngineType.SHIINARIO || game.engine == EngineType.AGE ||
+            game.engine == EngineType.GODOT3 || game.engine == EngineType.GODOT4
         ) {
             return SaveLocation(
                 null,
@@ -341,9 +342,10 @@ class GameSaveManager(private val context: Context) {
             EngineType.RUNTIME_MODULE,
             // ETHORNELL returns its game-local user root above; exhaustive fallback only.
             EngineType.ETHORNELL,
-            // IMPACTO 的存档在外置宿主 APK 的私有外部目录内，本 App 无法读写，因此不提供文件存档管理
+            // IMPACTO / SHIINARIO / AGE 的存档在外置宿主 APK 的私有外部目录内，本 App 无法读写，因此不提供文件存档管理
             EngineType.IMPACTO,
             EngineType.SHIINARIO,
+            EngineType.AGE,
             EngineType.PSP, EngineType.NINTENDO_SWITCH, EngineType.CATSYSTEM2, EngineType.PC,
             // ANDROID_APP 在函数开头已提前返回（无文件存档接口），此分支仅为 when 完备性
             EngineType.ANDROID_APP ->
@@ -375,6 +377,9 @@ class GameSaveManager(private val context: Context) {
                 R.string.save_location_engine_game_dir,
                 true,
             )
+            // SoftPAL（sena-rs）：上游固定写游戏目录 save/（saveNNN.dat / continue.dat / sena_rs/*），
+            // 无 save-root 参数；可写性以游戏根为准（启动前置同样以根可写为门槛）。
+            EngineType.SOFTPAL -> softpalSaveLocation(File(root))
             // System35（xsystem35）：独立存档开（默认）→ 应用外部存档目录；关闭 → `<生效游戏目录>/save`。
             // 目录推导与启动侧 ensureXs35SaveDir / XS35_SAVE_DIR 共用 Xs35Paths（单一实现，禁止两侧各自推导）。
             EngineType.XSYS35 -> {
@@ -408,7 +413,7 @@ class GameSaveManager(private val context: Context) {
                     )
                 } else {
                     SaveLocation(
-                        Xs4Paths.gameDirSaveDir(File(root)),
+                        Xs4Paths.gameDirSaveDir(File(root), game.launchFile),
                         R.string.save_location_engine_game_dir,
                         true,
                     )
@@ -526,9 +531,10 @@ class GameSaveManager(private val context: Context) {
         return SaveListSnapshot(location, files.size)
     }
 
-    /** Manual Ren'Py / EasyRPG / RuntimeModule operations share launch/sync admission and require confirmed external exit. */
+    /** Manual operations for these engines share save-directory admission with launch and sync. */
     internal suspend fun <T> withManualSaveAccess(game: ScanGame, action: suspend () -> T): T {
-        if (game.engine != EngineType.RENPY && game.engine != EngineType.EASYRPG && game.engine != EngineType.RUNTIME_MODULE) return action()
+        if (game.engine != EngineType.RENPY && game.engine != EngineType.EASYRPG &&
+            game.engine != EngineType.RUNTIME_MODULE && game.engine != EngineType.XSYS4) return action()
         val runtimeBefore = if (game.engine == EngineType.RUNTIME_MODULE) {
             runtimeSaveCapability(game).takeIf { it.status == RuntimeSaveCapability.AVAILABLE }
                 ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
@@ -550,6 +556,7 @@ class GameSaveManager(private val context: Context) {
                     throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
                 }
                 if (SaveSyncRuntime.isGameRunning(appContext, game)) throw GameSaveException(SaveErrorCode.ENGINE_RUNNING)
+                if (game.engine == EngineType.XSYS4) SaveSyncRuntime.requireLaunchAvailable(appContext, key)
                 val result = if (runtimeBefore != null) {
                     withContext(runtimeSaveAccess.asContextElement(RuntimeSaveAccess(game.uri, runtimeBefore))) { action() }
                 } else action()
@@ -564,6 +571,56 @@ class GameSaveManager(private val context: Context) {
                     }
                 }
                 result
+            }
+        }
+    }
+
+    internal suspend fun importLegacyXs4Saves(game: ScanGame, sourceTree: Uri): Xs4LegacySaveImport.Result {
+        if (game.engine != EngineType.XSYS4) throw GameSaveException(SaveErrorCode.RESOLVE_SAVE_DIR_FAILED)
+        val caller = currentCoroutineContext()
+        return withManualSaveAccess(game) {
+            val target = syncSaveDirectory(game)
+            val gameRoot = resolveGameDirectory(game)?.let(::File)
+                ?: throw GameSaveException(SaveErrorCode.RESOLVE_SAVE_DIR_FAILED)
+            withXs4LegacyImport {
+                Xs4LegacySaveImport.importSelected(appContext, sourceTree, target, legacyXs4Ini(gameRoot, game.launchFile)) {
+                    caller.ensureActive()
+                }
+            }
+        }
+    }
+
+    /** The launch coordinator already owns save-directory admission when it calls this. */
+    internal fun importLegacyXs4SavesOnLaunch(
+        game: ScanGame,
+        gameRoot: File,
+        target: File,
+        checkCancelled: () -> Unit,
+    ): Xs4LegacySaveImport.Result? {
+        if (game.engine != EngineType.XSYS4) return null
+        return withXs4LegacyImport {
+            Xs4LegacySaveImport.importDiscovered(
+                appContext, checkedSyncDirectory(target), legacyXs4Ini(gameRoot, game.launchFile), checkCancelled,
+            )
+        }
+    }
+
+    private fun legacyXs4Ini(root: File, launchFile: String?): File? =
+        com.core.xsys4.Xs4Entry.resolve(root, launchFile)?.takeIf { it.extension.equals("ini", true) }
+            ?: Xs4Paths.resolveIniFile(root)
+
+    private fun <T> withXs4LegacyImport(operation: () -> T): T = synchronized(importLock) {
+        synchronized(RpgSaveSyncState.INTEROP_LOCK) {
+            try {
+                operation()
+            } catch (failure: GameSaveException) {
+                throw failure
+            } catch (failure: IOException) {
+                throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE, cause = failure)
+            } catch (failure: SecurityException) {
+                throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE, cause = failure)
+            } catch (failure: IllegalArgumentException) {
+                throw GameSaveException(SaveErrorCode.RESOLVE_SAVE_DIR_FAILED, cause = failure)
             }
         }
     }
@@ -1333,13 +1390,31 @@ class GameSaveManager(private val context: Context) {
             EngineType.KIRIKIRI, EngineType.ONS, EngineType.TYRANO, EngineType.RPG_MV, EngineType.RPG_MZ,
             EngineType.ARTEMIS, EngineType.SIGLUS, EngineType.REALLIVE, EngineType.AVG32, EngineType.UK2,
             EngineType.FVP, EngineType.XSYS35, EngineType.XSYS4, EngineType.YURIS, EngineType.ETHORNELL,
-            EngineType.CMVS, EngineType.SYSTEMNNN, EngineType.EASYRPG -> true
+            EngineType.CMVS, EngineType.SYSTEMNNN, EngineType.EASYRPG, EngineType.SOFTPAL -> true
             else -> false
         }
 
         internal fun easyRpgSaveLocation(gameRoot: File?): SaveLocation = when (gameRoot) {
             null -> SaveLocation(null, R.string.save_error_resolve_game_dir, false)
             else -> SaveLocation(File(gameRoot, "saves"), R.string.save_location_engine_game_dir, true)
+        }
+
+        /**
+         * SoftPAL（sena-rs）存档位置：上游无 save-root ABI，固定 `<游戏根>/save`；
+         * 游戏根和已有的存档目录均须可写，启动前置复用此判断。
+         * 不创建目录——首次启动由引擎自行落盘，管理页只读解析。
+         */
+        internal fun softpalSaveLocation(gameRoot: File?): SaveLocation = when (gameRoot) {
+            null -> SaveLocation(null, R.string.save_error_resolve_game_dir, false)
+            else -> {
+                val saveDir = File(gameRoot, "save")
+                val writableSaveDir = !saveDir.exists() || (saveDir.isDirectory && saveDir.canWrite())
+                SaveLocation(
+                    saveDir,
+                    R.string.save_location_engine_game_dir,
+                    gameRoot.isDirectory && gameRoot.canWrite() && writableSaveDir,
+                )
+            }
         }
 
         internal fun renpySaveLocation(gameRoot: File?, sdkInt: Int): SaveLocation = when {

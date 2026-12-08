@@ -34,11 +34,13 @@ enum class EngineType(val displayName: String, val abbr: String, val isManual: B
     IMPACTO("MAGES.", "MGS"),
     EASYRPG("EasyRPG", "ERP"),
     SHIINARIO("ShiinaRio", "RIO"),
+    AGE("AGE", "AGE"),
     PC("PC", "PC", isManual = true),
     ANDROID_APP("Android", "APP", isManual = true),
     PSP("PSP", "PSP"),
     NINTENDO_SWITCH("Nintendo Switch", "NS"),
     CMVS("CMVS", "CMVS"),
+    SOFTPAL("SoftPAL", "SPAL"),
     UNKNOWN("Unknown", "UNK"),
     GODOT3("Godot 3", "GD3"),
     GODOT4("Godot 4", "GD4");

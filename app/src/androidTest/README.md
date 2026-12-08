@@ -21,6 +21,22 @@ adb shell pm grant com.tyranor.next.downloadstest android.permission.WRITE_EXTER
 
 2026-11-22 在 ARM64 模拟器 API 26 和 API 29 上验证通过，共 5 次测试执行。结果覆盖存储权限引导、路径解析和 Web 宿主交棒。
 
+## SoftPAL 真实样本设备回归
+
+以 `TYRANOR_APPLICATION_ID=com.tyranor.next.senareview` 构建并分别安装 `:app:assembleDebug` 和 `:app:assembleDebugAndroidTest` 的 APK。Android 11 及以上给隔离包授予「所有文件访问」。Sena 测试均要求隔离包名、`sena_device_test=true`，以及用 `sena_sample_root` 显式指定包含 `data.pac` 和 `koikake.exe` 的可写 Koikake 样本副本。截图用例还要求用 `sena_output_dir` 显式指定可写目录。请为每轮取证准备独立的截图目录，复用目录时会覆盖同名截图。前置条件不足时，测试在启动游戏或设置页前跳过。
+
+```bash
+adb -s '<serial>' shell appops set com.tyranor.next.senareview MANAGE_EXTERNAL_STORAGE allow
+adb -s '<serial>' shell am instrument -w \
+  -e sena_device_test true \
+  -e sena_sample_root /sdcard/Download/sena-review/Koikake \
+  -e sena_output_dir /sdcard/Download/sena-review/screenshots \
+  -e class com.core.sena.SenaHostDeviceTest,com.core.sena.SenaLifecycleDeviceTest,com.core.sena.SenaSnapshotDeviceTest,com.core.sena.SenaTitleAdvanceDeviceTest,com.tyranor.next.ui.settings.SenaSettingsDeviceTest \
+  com.tyranor.next.senareview.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+`SenaHostDeviceTest` 核对共用加载界面从挂载到游戏首帧绘制、退场的顺序，同时检查无效启动时可见的错误提示、时长结算和双返回退出。正常启动还覆盖留黑区触点释放（显示比例允许时）、重复 Intent 和最终游玩时长检查点。`SenaLifecycleDeviceTest` 检查后台和恢复。`SenaSnapshotDeviceTest`、`SenaTitleAdvanceDeviceTest` 生成画面证据，标题推进需要检查生成的截图。`SenaSettingsDeviceTest` 验证两处设置入口进入相应 Activity，使用截图核对 SoftPAL 选项。
+
 ## 界面动效设备验收
 
 `MainEngineUpdateDeviceTest` 从新手引导已结束的主界面切换到引擎标签，验证 MAGES. 条目的更新状态与下载按钮。设备需安装使用数字版本名的 Impacto 宿主，测试通过模拟的 GitHub 响应提供新版本。使用本节的隔离包及 opt-in 参数运行。
@@ -48,6 +64,8 @@ adb -s '<serial>' shell am instrument -w -r \
 PowerShell 构建时先设 `$env:TYRANOR_APPLICATION_ID = 'com.tyranor.next.ethornelltest'`，再运行 `./gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon`，完成后恢复原环境变量。使用其它 `com.tyranor.next.*` 隔离包时，构建变量、`motion_target_package` 和 runner 前缀必须一起替换。执行其它动效类或 `类名#方法名` 时保留上述两个 `-e` 参数；没有这些参数的默认 instrumentation 执行会报告门禁失败。
 
 新增遮罩回归包括 `com.tyranor.next.ui.common.motion.NestedWindowScrimDeviceTest`（实际屏幕像素）与 `DialogWindowDimDeviceTest`（真实窗口属性/释放）。测试通过只说明所执行场景，不证明商业游戏兼容性或完整性能矩阵。
+
+`com.tyranor.next.ui.common.MainSystemBarsDeviceTest` 在主窗口由浅色切为深色后旋转测试设备的显示屏，确认同一个 Activity 完成方向变更与布局，再检查状态栏仍使用浅色图标。测试结束时恢复原旋转设置。运行时应先暂停同设备的截图助手等 `UiAutomation` 会话。平板截图对比另外验收。
 
 `com.tyranor.next.ui.common.motion.ClosingWindowScrimDeviceTest` 同时覆盖原生父弹窗和真实 `AppBottomSheet` 父抽屉。它分别采样底层页面与父面板，要求上层打开时父面板变暗、底层不叠深；冻结上层进度为 1、保留窗口时接受关闭，父面板须立即恢复而底层遮罩保留，并覆盖进度更新和显式重开。
 

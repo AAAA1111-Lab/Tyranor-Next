@@ -312,8 +312,8 @@ fun GameScreen(
     }
 
     // 扫描游戏库：每次按扫描目录全量重建，删除/改名/移动后的旧缓存条目会被清理。
+    // 忙碌时由 ViewModel 登记待补扫并在扫描/刮削结束后自动补发，页面不再自行轮询。
     fun scanLibrary() {
-        if (libraryState.scanning || scrapeTaskState.running) return
         onScanLibrary()
     }
 
@@ -328,7 +328,7 @@ fun GameScreen(
                                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                         )
                     }
-                    // 保存根目录后立即全量扫描
+                    // 保存根目录后立即全量扫描（忙时由 ViewModel 的待补扫兜底）
                     GameLibraryFacade.saveRoot(context, u)
                 }
                 scanLibrary()
@@ -445,7 +445,7 @@ private fun GameLibraryContent(
     // 「添加游戏」分支流程：null=关闭；CHOICE=分支弹窗，PC/ANDROID=对应二级添加弹窗
     var addGameStep by rememberSaveable { mutableStateOf<AddGameStep?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    // 动效：扫描 / 刮削在忙时再点被拒绝 → 图标抖一下（只改绘制图层）
+    // 动效：扫描 / 刮削在忙时再点 → 图标抖一下并登记补扫（只改绘制图层）
     var scanRejects by remember { mutableIntStateOf(0) }
     var coverRejects by remember { mutableIntStateOf(0) }
     var showFilterSheet by rememberSaveable { mutableStateOf(false) }
@@ -617,7 +617,7 @@ private fun GameLibraryContent(
                         onCoachAnchorChanged(CoachAnchor.GAME_SCAN, it)
                     },
                 ) {
-                    // 扫描进行中：扫描图标缓缓呼吸；忙时再点被拒绝 → 抖一下
+                    // 扫描进行中：扫描图标缓缓呼吸；忙时再点 → 抖一下并登记补扫
                     Box(
                         Modifier
                             .shakeOnTrigger(scanRejects, amplitude = 4.dp)
@@ -748,6 +748,8 @@ private fun GameLibraryContent(
     when (addGameStep) {
         AddGameStep.CHOICE -> AddGameDialog(
             onDismiss = { addGameStep = null },
+            // 扫描添加直接走目录选择（SAF），无需二级弹窗：先关本弹窗再启动选择器
+            onAddFolder = { addGameStep = null; dirPickerLaunch() },
             onAddPc = { addGameStep = AddGameStep.PC },
             onAddAndroid = { addGameStep = AddGameStep.ANDROID },
         )
@@ -1478,7 +1480,7 @@ internal fun GameActions(
     // KRKR 与仍经 Winlator 的引擎（CatSystem2 / PC）支持启动文件切换；
     // YU-RIS 已由外置宿主直接吃游戏目录，启动文件对它没有意义。
     val launchFileRow = if (
-        game.engine == EngineType.KIRIKIRI ||
+        game.engine == EngineType.KIRIKIRI || game.engine == EngineType.XSYS4 ||
         (ExternalEmulatorRegistry.forEngine(game.engine)?.launchStyle == EmulatorLaunchStyle.WINLATOR_EXTERNAL &&
             !ExternalEngineModuleRegistry.isExternalEngine(game.engine))
     ) {
@@ -2482,12 +2484,15 @@ private fun coverSourcePickerSummary(source: String, enabled: Boolean, needsHika
 private fun LaunchFileDialog(
     game: ScanGame,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
+    onConfirm: (String?) -> Unit,
 ) {
     val context = LocalContext.current
     var loading by remember { mutableStateOf(true) }
     var files by remember { mutableStateOf<List<String>>(emptyList()) }
     var selected by remember { mutableStateOf<String?>(null) }
+
+    val supportsAuto = game.engine == EngineType.XSYS4
+    val autoLabel = stringResource(R.string.game_launch_file_auto_summary)
 
     LaunchedEffect(game.uri) {
         val options = withContext(Dispatchers.IO) { EngineLauncher.launchFileOptions(context, game) }
@@ -2501,7 +2506,7 @@ private fun LaunchFileDialog(
         title = { Text(stringResource(R.string.game_launch_file), style = MaterialTheme.typography.titleMedium) },
         text = {
             // 加载中 / 空 / 列表 之间模糊替换（0 / 1 / 2）
-            BlurCrossfade(if (loading) 0 else if (files.isEmpty()) 1 else 2) { pane ->
+            BlurCrossfade(if (loading) 0 else if (files.isEmpty() && !supportsAuto) 1 else 2) { pane ->
             when (pane) {
                 0 -> Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
                     DelayedProgress { CircularProgressIndicator() }
@@ -2516,6 +2521,13 @@ private fun LaunchFileDialog(
                         modifier = Modifier.fillMaxWidth().dialogListFixedHeight(260.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (supportsAuto) item {
+                            com.tyranor.next.ui.common.AppRadioRow(
+                                selected = selected == null,
+                                label = autoLabel,
+                                onClick = { selected = null },
+                            )
+                        }
                         lazyItemsIndexed(
                             files,
                             key = { _, name -> name },
@@ -2536,8 +2548,8 @@ private fun LaunchFileDialog(
         confirmButton = {
             DialogTextButton(
                 text = stringResource(R.string.common_confirm),
-                enabled = selected != null,
-                onClick = { selected?.let(onConfirm) },
+                enabled = !loading && (supportsAuto || selected != null),
+                onClick = { onConfirm(selected) },
             )
         },
         dismissButton = {
@@ -3350,6 +3362,7 @@ internal fun EngineType.coverColor(): Color = when (this) {
     EngineType.UK2 -> Color(0xFF4E6E81)
     EngineType.FVP -> Color(0xFFB05A2A)
     EngineType.CMVS -> Color(0xFF5B4B8A)
+    EngineType.SOFTPAL -> Color(0xFF6E8B3D)
     EngineType.ETHORNELL -> com.tyranor.next.theme.EthornellCoverColor
     EngineType.YURIS -> Color(0xFF558B2F)
     EngineType.CATSYSTEM2 -> Color(0xFF6D4C41)
@@ -3361,6 +3374,7 @@ internal fun EngineType.coverColor(): Color = when (this) {
     EngineType.IMPACTO -> Color(0xFFB3123A)
     EngineType.EASYRPG -> Color(0xFF1B7A43)
     EngineType.SHIINARIO -> Color(0xFF5E477E)
+    EngineType.AGE -> Color(0xFF4B5B9A)
     EngineType.RUNTIME_MODULE -> Color(0xFF5C6BC0)
     EngineType.PSP -> Color(0xFF6D4C9F)
     EngineType.NINTENDO_SWITCH -> Color(0xFFD32F2F)

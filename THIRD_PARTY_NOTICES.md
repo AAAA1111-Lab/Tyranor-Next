@@ -2,6 +2,10 @@
 
 本文件记录代码/资产级第三方声明；引擎运行库与静态依赖的完整许可文本见 [README](README.md) 许可证表及各 `engine/*/licenses/` 目录。
 
+## Artemis / artemis-compat
+
+随包的 `libartemis-clean.so` 从 artemis-compat `f5b0c73` 构建，适用 GPL-3.0。构建来源、许可与内置组件声明见 [Artemis 许可目录](engine/src/main/assets/licenses/artemis/)。
+
 ## FVP / rfvp
 
 随包的 `librfvp.so` 以 rfvp fork `1f0c279` 的干净源码构建，适用 MPL-2.0。[固定源码与校验值](engine/src/main/assets/licenses/fvp/upstream-source.txt) · [许可文本](engine/src/main/assets/licenses/fvp/MPL-2.0.txt)
@@ -9,6 +13,10 @@
 ## Ethornell / BGI
 
 随包的 `libethornell.so` 以 ethornell-rs 为基础构建。源码基线、本地补丁及新增 MP4 解码依赖的许可见 [随包归属声明](engine/src/main/assets/licenses/ethornell/upstream-source.txt)。
+
+## SoftPAL / sena-rs
+
+随包的 `libsena.so` 基于 sena-rs `5ea58b0a02bd591b0267c8b48b6969147c76ccd3`，附带主混音静音补丁，适用 MPL-2.0。内嵌 MS PGothic 字体来自 sena-rs，字体版权归 RICOH / RYOBI IMAGIX。源码位置、依赖及字体声明见 [随包归属声明](engine/src/main/assets/sena/THIRD_PARTY_NOTICES.txt)、[许可文本](engine/src/main/assets/sena/LICENSE-MPL-2.0.txt)和[构建来源](engine/src/main/jniLibs/arm64-v8a/libsena.provenance.json)。
 
 ## libjpeg-turbo（IJG / BSD-3-Clause）
 

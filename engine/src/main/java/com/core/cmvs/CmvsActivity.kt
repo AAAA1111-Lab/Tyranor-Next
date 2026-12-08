@@ -120,7 +120,7 @@ class CmvsActivity : NativeActivity() {
 
     private fun readLaunchToken(): String? {
         val config = File(filesDir, "launch.cfg")
-        if (!config.isFile || config.length() > 65537L) return null
+        if (!config.isFile || config.length() > LaunchContract.CMVS_LAUNCH_CONFIG_MAX_BYTES) return null
         return try {
             config.readLines(StandardCharsets.UTF_8)
                 .firstOrNull { it.startsWith("token=") }

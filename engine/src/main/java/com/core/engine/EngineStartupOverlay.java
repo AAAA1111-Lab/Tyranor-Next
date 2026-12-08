@@ -345,6 +345,7 @@ public final class EngineStartupOverlay extends FrameLayout
         setVisibility(View.GONE);
         resetPageTransform();
         releaseCover();
+        Log.i(TAG, "revealed host=" + hostName());
     }
 
     private void resetPageTransform() {

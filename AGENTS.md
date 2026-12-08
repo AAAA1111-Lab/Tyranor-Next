@@ -66,10 +66,12 @@ Room schema 变更须提交 `app/schemas/` 并添加显式 `Migration`；仅既�
 | `./gradlew -p buildSrc graphicsResourcesRegression --no-daemon` | 验证图形资源归属与校验逻辑 |
 | `./gradlew :engine:jsHarness --no-daemon` | 用本地 Node.js 验证 Web v2 桥；也接入 `:engine:check`（本地/人工门禁） |
 | `./gradlew :engine:jsSaveIdentityHarness --no-daemon` | 用本地 Node.js 验证 MV v1/v2 存档身份判定；也接入 `:engine:check`（本地/人工门禁，与 `jsHarness` 同受 `-PskipJsHarness` 控制） |
+| `./gradlew :engine:jsSteamCompatHarness --no-daemon` | 用本地 Node.js 验证可选的 Steam 客户端兼容层（greenworks 替身、require 别名、Boot 阶段门控与 load 恢复点）；也接入 `:engine:check`（同受 `-PskipJsHarness` 控制） |
+| `./gradlew :engine:jsMzRuntimeHarness --no-daemon` | 用本地 Node.js 验证 MZ v2 会话的注入链与运行时补丁（Effekseer 闸门、`_stretchHeight`、存档桥、纹理降采样）；也接入 `:engine:check`（同受 `-PskipJsHarness` 控制） |
 | `cargo test --manifest-path engine/rust/Cargo.toml --locked` | 修改 XP3 Rust 时运行宿主测试（本地/人工门禁） |
 | `./gradlew :app:printAppVersion --no-daemon` | 输出版本名与自动推导的 versionCode |
 
-`:engine:jsHarness`、`:engine:jsSaveIdentityHarness` 与 `cargo test` 目前是本地/人工门禁，Android CI 不自动执行；PR 必须记录实际执行结果（未执行时说明原因），不得用 JVM 回归或构建成功替代。
+`:engine:jsHarness`、`:engine:jsSaveIdentityHarness`、`:engine:jsSteamCompatHarness`、`:engine:jsMzRuntimeHarness` 与 `cargo test` 目前是本地/人工门禁，Android CI 不自动执行；PR 必须记录实际执行结果（未执行时说明原因），不得用 JVM 回归或构建成功替代。
 
 Windows PowerShell 使用 `./gradlew.bat`；Linux/macOS 使用 `./gradlew`。Python、Node、Rust 按相关任务安装；普通 Gradle 构建不运行 Rust 重编。执行 `check` 时仅在明确缺 Node 的场景可用 `-PskipJsHarness` 跳过，并在验证记录中说明。
 
@@ -89,6 +91,7 @@ Windows PowerShell 使用 `./gradlew.bat`；Linux/macOS 使用 `./gradlew`。Pyt
 | Compose 动效、窗口与遮罩、主导航、返回、系统栏或 Manifest 中的旋转配置，包括相关设备测试 | 下方[动效与视觉反馈的实现边界](#动效与视觉反馈的实现边界强制)。 |
 | 主题、外观、色彩、圆角、Drawable 或其他影响外观的资源 | [主题与材质](docs/standards/ui-theme.md)。涉及顶栏或弹窗时同时阅读公共组件规范。 |
 | 游戏操作、书架、藏书阁、游戏盒、读本、分享或书内设置和存档流程 | [书架与游戏盒](docs/standards/game-shelf.md)。操作由 `GameActions` 统一定义，书内详情走书页。 |
+| 内置播放器宿主的首次启动、加载遮罩和就绪判定，包括相关设备测试 | 引擎层的[内置播放器加载界面统一规范](#内置播放器加载界面统一规范)和[启动加载规格](SPEC.md#内置引擎宿主启动加载)。改动启动参数时核对 `LaunchContract` 两侧。 |
 | 内置播放器宿主、SDL 消息框或 Tyrano / RPG Maker JavaScript 弹窗 | [内置播放器弹窗统一规范](#内置播放器弹窗统一规范)。改动 App 启动参数时核对两层契约。 |
 | 构建、OAuth、测试安装或发版 | [构建、授权与发版配置](docs/standards/build-and-release.md)和[构建命令](#构建)。 |
 
@@ -143,6 +146,14 @@ Windows PowerShell 使用 `./gradlew.bat`；Linux/macOS 使用 `./gradlew`。Pyt
 
 - 规则：不得依赖 `com.tyranor.next.ui.*`；不得关心 App 页面、Compose 状态或列表展示。
 
+#### 内置播放器加载界面统一规范
+
+- 内置播放器的首次启动必须复用 `com.core.engine.EngineStartupOverlay`。加载界面的频谱、封面与应用图标回退、启动语录、错误提示和翻页退场由该组件统一管理。关闭系统动画时由组件静态显示并在游戏就绪后直接退场。
+- 应用经 `LaunchContract` 传入游戏名、封面 URI、所选应用图标、主题色和界面语言。加载界面从宿主可绘制时开始覆盖。普通 View 宿主构建内容时用 `attachTo` 挂入内容容器，NativeActivity 通过 `EngineSurfaceStartupController.attachToWindow()` 挂载应用内子窗口。
+- 宿主负责判定当前会话是否就绪，并将结果交给共用组件的 `reveal()` 入口。Bitmap 路径以有效游戏帧进入 `onDraw` 为准，Surface 与滤镜路径使用当前输出代际的就绪信号，Web 宿主按对应版本的规格使用主框架可见、视觉状态或运行时就绪信号。黑色游戏帧也是有效帧。初始化成功、单纯延时和包含遮罩的窗口截图均不能用来判定首帧。各宿主已有的兼容兜底按规格执行。
+- 启动无法继续时，经共用组件的 `fail()` 入口显示可返回的错误态。加载遮罩消费触摸，系统返回沿用宿主退出协议，授权、引擎弹窗和错误确认须可操作。宿主销毁时调用 `dispose()` 并取消自身的探针、计时与回调。过期回调不得改变当前会话的加载状态。前后台切换、视频返回和 Surface 重建应延续同一会话的加载状态。
+- 本规范覆盖内置宿主可绘制后的首次启动。App 侧存档同步、补丁、SAF 准备和运行库解压属于启动前准备，外置播放器的窗口由其自身管理。接入或修改宿主时核对正常揭层、启动失败、后台恢复、返回退出和关闭系统动画的行为。各宿主的就绪判据、超时与回退详见[启动加载规格](SPEC.md#内置引擎宿主启动加载)。
+
 ### 2. 功能抽象层
 
 - 目录：`app/src/main/java/com/tyranor/next/core/`
@@ -175,9 +186,9 @@ Windows PowerShell 使用 `./gradlew.bat`；Linux/macOS 使用 `./gradlew`。Pyt
 
 - 插件 zip 生成到 `app/build/generated/assets/nativeplugins`（未压缩 zip 容器再压成 `<engine>.zip.xz`，减小 APK 体积）。禁止在 app 与 engine 两边手工维护同一份二进制或共享脚本；插件源合并通过 `DuplicatesStrategy.FAIL` 拒绝重名，脚本单一源归属仍需评审检查。
 
-- 大体积引擎运行库（当前 8 个 pack：siglus / fvp / ethornell / krkrsdl3 / ijk / xsystem / cmvs / systemnnn，分别对应 `libsiglus.so`、`librfvp.so`、`libethornell.so`、`libkrkrsdl3.so`、IJK 三件套、System35/4 + `libSDL2x.so`、`libcmvs_android.so`、`libsystemnnn.so`）仍以 `engine/src/main/jniLibs` 为源头，但**不进 APK 的 `lib/`**：Gradle 打成 `app/build/generated/assets/engine-runtime/<pack>.zip.xz`，首次启动对应引擎时由 `com.core.nativeplugin.NativeRuntimePack` 解压到 `files/engine_runtime/<pack>/`，JNI 桥按绝对路径 dlopen（IJK 走 `IjkRuntime` 的 `IjkLibLoader`）。新增此类运行库时须同步 `NativeRuntimePack` 的分片常量与 `app/build.gradle.kts` 的 `bundledEngineRuntimePacks`（两处 id 与库名保持一致）；`packaging.jniLibs.excludes` 由该清单自动推导，不要再手写。
+- 大体积引擎运行库（当前 9 个 pack：siglus / fvp / ethornell / krkrsdl3 / ijk / xsystem / cmvs / systemnnn / sena，分别对应 `libsiglus.so`、`librfvp.so`、`libethornell.so`、`libkrkrsdl3.so`、IJK 三件套、System35/4 + `libSDL2x.so`、`libcmvs_android.so`、`libsystemnnn.so`、`libsena.so`）随 APK 的运行库包分发。除从上游构建的 Siglus 共用运行库外，输入来自 `engine/src/main/jniLibs`。Gradle 打成 `app/build/generated/assets/engine-runtime/<pack>.zip.xz`，首次启动对应引擎时由 `com.core.nativeplugin.NativeRuntimePack` 解压到 `files/engine_runtime/<pack>/`，JNI 桥按绝对路径 dlopen（IJK 走 `IjkRuntime` 的 `IjkLibLoader`）。新增此类运行库时须同步 `NativeRuntimePack` 的分片常量与 `app/build.gradle.kts` 的 `bundledEngineRuntimePacks`（两处 id 与库名保持一致）；`packaging.jniLibs.excludes` 由该清单自动推导，不要再手写。
 
-- 原生运行库通常是已提交的预编译 `.so`；普通 Gradle 构建只编 JNI 桥，不重建全部运行时。更新运行库时必须同步固定来源、校验清单、许可证与设备验收证据，详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+- 原生运行库通常是已提交的预编译 `.so`；普通 Gradle 构建只编 JNI 桥，不重建全部运行时。Siglus 共用运行库的本地产物准备见 [构建说明](engine/patches/siglus/README.md)。更新运行库时必须同步来源、校验记录、许可证与设备验收证据，详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ***
 

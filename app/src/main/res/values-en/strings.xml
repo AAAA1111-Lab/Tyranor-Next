@@ -87,6 +87,12 @@
     <string name="side_panel_title">Miaomiao Tools</string>
     <string name="side_panel_kr2_native_title">Launch kr2 Native</string>
     <string name="side_panel_archive_tool_title">Unpack / Pack Tool</string>
+    <string name="tools_hide_game_images">Hide Game Images</string>
+    <string name="tools_hide_game_images_running">Writing media exclusion files…</string>
+    <string name="tools_hide_game_images_done">Finished hiding all game images</string>
+    <string name="tools_hide_game_images_incomplete">Image hiding finished with write failures (%1$d)</string>
+    <string name="tools_hide_game_images_empty">No game folders to process</string>
+    <string name="tools_hide_game_images_failed">Couldn’t read the game library. Try again.</string>
     <string name="side_panel_input_tool_title">Input &amp; gamepad</string>
     <string name="settings_invalid_theme_color">Transparent, black, white, or gray colors are not supported</string>
 
@@ -156,6 +162,7 @@
     <string name="engine_integrated">Built in</string>
     <string name="engine_module_installed">Module installed</string>
     <string name="engine_module_update_available">Module update available</string>
+    <string name="engine_module_partial">Some versions not installed</string>
     <string name="engine_module_update_versions">Installed %1$s · Latest %2$s</string>
     <string name="engine_module_download_latest">Download latest version</string>
     <string name="engine_module_download">Download</string>
@@ -315,6 +322,19 @@
     <string name="engine_settings_fvp_system_font_summary">Use system CJK fonts for glyphs missing from game fonts (recommended for Chinese patches)</string>
     <string name="engine_settings_fvp_text_hidpi_title">HiDPI text rendering</string>
     <string name="engine_settings_fvp_text_hidpi_summary">Rasterize text at the screen scale for sharper text on high-DPI displays</string>
+    <string name="engine_settings_softpal_title">SoftPAL engine settings</string>
+    <string name="engine_settings_softpal_nls_title">Text encoding</string>
+    <string name="engine_settings_softpal_nls_sjis">Shift-JIS (Japanese original)</string>
+    <string name="engine_settings_softpal_nls_gbk">GBK (Simplified Chinese patch)</string>
+    <string name="engine_settings_softpal_nls_utf8">UTF-8</string>
+    <string name="engine_settings_softpal_lang_title">UI language</string>
+    <string name="engine_settings_softpal_lang_jp">Japanese</string>
+    <string name="engine_settings_softpal_lang_cn">Simplified Chinese</string>
+    <string name="engine_settings_softpal_lang_tc">Traditional Chinese</string>
+    <string name="engine_settings_softpal_integer_scale_title">Integer scaling</string>
+    <string name="engine_settings_softpal_integer_scale_summary">Scale only by whole multiples to keep pixels crisp (letterboxing handled by the host)</string>
+    <string name="engine_settings_softpal_debug_title">Debug logging</string>
+    <string name="engine_settings_softpal_debug_summary">Log per-frame timings and host state for troubleshooting</string>
     <string name="engine_settings_xsys35_title">System35 engine settings</string>
     <string name="engine_settings_xsys35_renderer_title">Renderer</string>
     <string name="engine_settings_xsys35_renderer_auto">Auto</string>
@@ -420,6 +440,7 @@
     <string name="engine_settings_ppsspp_version_gold">Gold</string>
     <string name="engine_settings_ppsspp_note">PSP games are handed off to the selected PPSSPP build; Gold is a paid app and must be installed separately.</string>
     <string name="engine_settings_fvp_note">Restart the game to apply encoding changes; saves live in the game folder\'s save/.</string>
+    <string name="engine_settings_softpal_note">SoftPAL does not take over standalone saves: saves live in the game folder\'s save/ (including continue.dat and sena_rs/). Restart the game to apply encoding or language changes.</string>
     <string name="engine_settings_fvp_font_title">Custom font</string>
     <string name="engine_settings_fvp_font_follow">Follow game default</string>
     <string name="engine_settings_fvp_font_hint">FVP only. TTC uses the first face. Missing glyphs fall back to system fonts. Restart to apply.</string>
@@ -552,6 +573,8 @@
     <string name="engine_settings_rpg_effekseer_mode_on">Force on</string>
     <string name="engine_settings_rpg_effekseer_mode_off">Force off</string>
     <string name="engine_settings_rpg_audio_streaming">Audio streaming decode (TynMZ only)</string>
+    <string name="engine_settings_rpg_steam_compat">Steam client compatibility (TynMV-0.2 / TynMZ-0.2 sessions only)</string>
+    <string name="engine_settings_rpg_steam_compat_summary">Simulates a Steam runtime for games that rely on Steamworks (greenworks) so the startup ownership check passes. It applies only while game scripts load; saves still use this app\'s own storage.</string>
 
     <string name="cover_source_local">Local cover</string>
     <string name="cover_source_custom">Custom cover</string>
@@ -864,6 +887,24 @@
     <string name="engine_settings_shiinario_theme_white">White</string>
     <string name="engine_settings_shiinario_language">Player language</string>
     <string name="engine_settings_shiinario_follow_app">Follow app language</string>
+    <string name="external_age_module_name">AGE</string>
+    <string name="engine_settings_age_title">AGE engine settings</string>
+    <string name="engine_settings_age_runtime">Runtime settings</string>
+    <string name="engine_settings_age_renderer_gl">OpenGL ES 3</string>
+    <string name="engine_settings_age_renderer_software">Software</string>
+    <string name="engine_settings_age_chinese_text">Chinese text decoding</string>
+    <string name="engine_settings_age_chinese_auto">Auto-detect</string>
+    <string name="engine_settings_age_chinese_on">Always on</string>
+    <string name="engine_settings_age_chinese_off">Off</string>
+    <string name="engine_settings_age_language">Language</string>
+    <string name="engine_settings_age_follow_app">Follow app language</string>
+    <string name="engine_settings_age_lang_zh_hans">Simplified Chinese</string>
+    <string name="engine_settings_age_lang_zh_hant">Traditional Chinese</string>
+    <string name="engine_settings_age_no_mods">Clean mode (disable mods)</string>
+    <string name="engine_settings_age_allow_bmp_as_agf">Allow BMP as AGF textures</string>
+    <string name="engine_settings_age_touch_controls">Touch controls</string>
+    <string name="engine_settings_age_card">AGE external module</string>
+    <string name="engine_settings_age_module_description">AGE games run in the standalone Tyranor Next AGE host APK (powered by OpenMaidEngine, separate from built-in System4). Settings below follow global defaults; saves live inside the host APK private storage and are managed by the host.</string>
     <string name="external_yuris_module_name">YU-RIS</string>
     <string name="external_rpgm_resolve_dir_failed">Unable to resolve the real path for the RPGM game directory, so the external RPGM module cannot start</string>
 
@@ -1134,7 +1175,7 @@
     <string name="launch_error_xs4_save_path_not_directory">Save path exists but is not a directory: %1$s</string>
     <string name="launch_error_xs4_save_dir_unavailable">Cannot create save directory: %1$s</string>
     <string name="launch_error_xs4_external_unavailable">External storage unavailable; cannot use the scoped save directory</string>
-    <string name="launch_error_xs4_ini_missing">System40.ini / AliceStart.ini not found; cannot start this System4 game</string>
+    <string name="launch_error_xs4_ini_missing">No usable System4 entry was found. Choose an INI or AIN from Launch file.</string>
     <string name="launch_error_xs4_gles3_required">A device with OpenGL ES 3.0 support is required</string>
 
     <string name="archive_title">Unpack / Pack</string>
@@ -1180,10 +1221,11 @@
     <string name="patch_error_write_game_dir">Unable to write to the game directory. Add the game folder again and grant write permission</string>
     <string name="game_add_content_description">Add game</string>
     <string name="game_add_dialog_title">Add game</string>
+    <string name="game_add_folder_summary">Supported engine games: automatically detected and added</string>
     <string name="game_add_pc">Add PC game</string>
-    <string name="game_add_pc_summary">Choose a game folder and specify the exe</string>
+    <string name="game_add_pc_summary">Other PC games: launch with an exe</string>
     <string name="game_add_android">Add Android game</string>
-    <string name="game_add_android_summary">Pick an installed app and add it to the library</string>
+    <string name="game_add_android_summary">Installed Android games: add and launch directly</string>
     <string name="pc_add_dialog_title">Add PC game</string>
     <string name="pc_add_pick_directory">Choose game folder</string>
     <string name="pc_add_directory_empty">No folder selected</string>
@@ -1638,8 +1680,8 @@
     <string name="onboarding_coach_home_web_body">Your configured web home is shown here.</string>
     <string name="onboarding_coach_games_folder_title">Start by adding a folder</string>
     <string name="onboarding_coach_games_folder_body">On first use, tap Add folder to add a game directory and automatically scan for supported games.</string>
-    <string name="onboarding_coach_games_title">When manual addition is needed</string>
-    <string name="onboarding_coach_games_body">The top plus button adds a PC game with an exe or an installed Android app manually. For supported engine games, use Add folder to scan them into the library.</string>
+    <string name="onboarding_coach_games_title">Ways to add games</string>
+    <string name="onboarding_coach_games_body">The top plus dialog can add a folder and scan it, or add a PC game with an exe / an installed Android app manually. For supported engine games, prefer Add folder.</string>
     <string name="onboarding_coach_games_search_title">Find a game</string>
     <string name="onboarding_coach_games_search_body">Use search to filter the games in your library by name.</string>
     <string name="onboarding_coach_games_cover_title">Fill in covers</string>
@@ -1831,6 +1873,8 @@
     <string name="launch_cmvs_font_unavailable">CMVS font is unavailable. Select a font</string>
     <string name="launch_cmvs_vulkan_unavailable">This device does not support Vulkan, so CMVS cannot start</string>
     <string name="launch_cmvs_already_running">A CMVS game is running. Save and exit it before starting another one</string>
+    <string name="launch_softpal_save_location_unavailable">SoftPAL needs a writable game folder and a writable save/ directory if it already exists</string>
+    <string name="launch_softpal_already_running">A SoftPAL game is already running. Save and exit it before starting a new game.</string>
     <string name="engine_settings_cmvs_title">CMVS Engine Settings</string>
     <string name="cmvs_profile_title">Launch profile</string>
     <string name="cmvs_profile_summary">Choose a title to use its profile and skip game hash identification</string>

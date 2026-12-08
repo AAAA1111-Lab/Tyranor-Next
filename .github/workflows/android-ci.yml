@@ -14,6 +14,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  siglus-native:
+    uses: ./.github/workflows/siglus-native.yml
+    permissions:
+      contents: read
+
   ethornell-native:
     name: Ethornell native gate
     uses: ./.github/workflows/ethornell-native.yml
@@ -24,6 +29,7 @@ jobs:
 
   regression-checks:
     name: UI strings and JVM regression tests
+    needs: siglus-native
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -108,6 +114,13 @@ jobs:
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
+      - name: Download verified Siglus runtime for PR lint
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.siglus-native.outputs.artifact-name }}
+          path: build/siglus-runtime
+
       - name: Check lint on PR changes
         if: github.event_name == 'pull_request'
         run: |
@@ -117,7 +130,7 @@ jobs:
 
   assemble-debug:
     name: Assemble Debug
-    needs: [regression-checks, ethornell-native]
+    needs: [regression-checks, ethornell-native, siglus-native]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -161,8 +174,17 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Download verified Siglus runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.siglus-native.outputs.artifact-name }}
+          path: build/siglus-runtime
+
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --no-daemon
+
+      - name: Verify packaged Siglus runtime
+        run: python3 tools/siglus/build_runtime.py verify-apks app/build/outputs/apk/debug/*.apk
 
       - name: Compile release baseline profile
         run: ./gradlew :app:compileReleaseArtProfile --no-daemon

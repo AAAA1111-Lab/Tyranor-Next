@@ -159,6 +159,15 @@ object LaunchContract {
     /** MZ 专有：音频流式解码开关（缺省 true）。 */
     const val RPG_AUDIO_STREAMING = "rpgAudioStreaming"
 
+    /**
+     * MV `v2` 与 MZ `v2` 会话专有：Steam 客户端兼容开关（缺省 false）。
+     *
+     * 打开后宿主在游戏脚本求值阶段注入 greenworks 替身并让 `Utils.isNwjs()` 暂时回答
+     * true，让依赖 Steam 所有权的作品通过开场检查；`StorageManager.isLocalMode()` 仍
+     * 固定为 false。v1 会话没有真 fs 桥，不注入（见 `assets/rpgmaker/__steam_compat.js`）。
+     */
+    const val RPG_STEAM_COMPAT = "rpgSteamCompat"
+
     // ---------- Siglus ----------
 
     /** 游戏语言：引擎 GET_LANGUAGE 返回值（auto 时不传，保持引擎默认 JP）。 */
@@ -192,6 +201,20 @@ object LaunchContract {
     /** Durable one-shot launch dispatch lease; issued/claimed through EthornellDispatchRegistry. */
     const val ETHORNELL_DISPATCH_TOKEN = "ETHORNELL_DISPATCH_TOKEN"
 
+    // ---------- SoftPAL (sena) ----------
+
+    /** 文本编码：`sjis`（默认）| `gbk` | `utf8`，创建引擎时固定。 */
+    const val EXTRA_SENA_NLS = "SENA_NLS"
+
+    /** 游戏语言：`jp`（默认）| `cn` | `tc`，创建引擎时固定。 */
+    const val EXTRA_SENA_LANG = "SENA_LANG"
+
+    /** 整数倍缩放呈现（bool，缺省 false）；仅宿主呈现使用，不下发引擎。 */
+    const val EXTRA_SENA_INTEGER_SCALE = "SENA_INTEGER_SCALE"
+
+    /** 诊断日志开关（bool，缺省 false）。 */
+    const val EXTRA_SENA_DEBUG = "SENA_DEBUG"
+
     // ---------- System35 (xsystem35) ----------
 
     /** 生效存档目录**绝对路径**（由 App 按「独立存档开关」解析，禁止宿主自行推导）。 */
@@ -223,7 +246,7 @@ object LaunchContract {
     /** 独立存档布尔（供宿主日志/诊断用；路径以 [XS4_SAVE_DIR] 为准）。 */
     const val XS4_SCOPED_SAVE_DIR = "xs4_scoped_save_dir"
 
-    /** 文本编码：`sjis`（默认）| `gbk`，映射为 `--encoding`；非白名单值由宿主回落 `sjis`。 */
+    /** 文本编码 `sjis` / `gbk`；缺省由游戏配置决定。 */
     const val XS4_ENCODING = "xs4_encoding"
 
     /** 自定义 gothic 字体**绝对路径**（仅用户导入时下发；宿主校验失败回落内置映射）。 */
@@ -235,8 +258,18 @@ object LaunchContract {
     /** 手柄：`auto`（默认，不传 `--joypad`）| `on` | `off`。 */
     const val XS4_JOYPAD = "xs4_joypad"
 
-    /** 跳字延迟（int 毫秒；0 = 引擎默认，不传 `--msgskip-delay`）。 */
+    /** 跳字延迟（int 毫秒；缺省使用游戏配置，0 表示不延迟）。 */
     const val XS4_MSGSKIP_DELAY = "xs4_msgskip_delay"
+
+    const val XS4_ENTRY = "xs4_entry"
+    const val XS4_FNL_PATH = "xs4_fnl_path"
+    const val XS4_GOTHIC_INDEX = "xs4_gothic_index"
+    const val XS4_MINCHO_INDEX = "xs4_mincho_index"
+    const val XS4_FONT_SCALE = "xs4_font_scale"
+    const val XS4_PROPORTIONAL = "xs4_proportional"
+    const val XS4_SAVE_FORMAT = "xs4_save_format"
+    const val XS4_ECHO_MESSAGE = "xs4_echo_message"
+
 
     // ---------- framebuffer 引擎（RealLive / AVG32 / UK2） ----------
 
@@ -255,7 +288,9 @@ object LaunchContract {
     const val LAUNCH_MODE_SIGLUS = "internal.siglus"
     const val LAUNCH_MODE_FVP = "internal.fvp"
     const val LAUNCH_MODE_ETHORNELL = "internal.ethornell"
+    const val LAUNCH_MODE_SOFTPAL = "internal.softpal"
     const val CMVS_LAUNCH_TOKEN = "cmvs_launch_token"
+    const val CMVS_LAUNCH_CONFIG_MAX_BYTES = 4096
     const val LAUNCH_MODE_CMVS = "internal.cmvs"
     const val LAUNCH_MODE_FRAMEBUFFER = "internal.framebuffer"
     const val LAUNCH_MODE_XSYS35 = "internal.xsys35"

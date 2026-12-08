@@ -17,12 +17,14 @@ enum class EngineSettingsKind(@param:StringRes val titleRes: Int) {
     IMPACTO(R.string.engine_settings_impacto_title),
     EASYRPG(R.string.engine_settings_easyrpg_title),
     SHIINARIO(R.string.engine_settings_shiinario_title),
+    AGE(R.string.engine_settings_age_title),
     YURIS(R.string.engine_settings_yuris_title),
     SIGLUS(R.string.engine_settings_siglus_title),
     FRAMEBUFFER(R.string.engine_settings_framebuffer_title),
     FVP(R.string.engine_settings_fvp_title),
     ETHORNELL(R.string.ethornell_settings_title),
     CMVS(R.string.engine_settings_cmvs_title),
+    SOFTPAL(R.string.engine_settings_softpal_title),
     SYSTEMNNN(R.string.engine_settings_systemnnn_title),
     XSYS35(R.string.engine_settings_xsys35_title),
     XSYS4(R.string.engine_settings_xsys4_title),
@@ -49,11 +51,13 @@ internal fun engineSettingsKindOf(engine: EngineType): EngineSettingsKind? = whe
     EngineType.IMPACTO -> EngineSettingsKind.IMPACTO
     EngineType.EASYRPG -> EngineSettingsKind.EASYRPG
     EngineType.SHIINARIO -> EngineSettingsKind.SHIINARIO
+    EngineType.AGE -> EngineSettingsKind.AGE
     EngineType.SIGLUS -> EngineSettingsKind.SIGLUS
     EngineType.REALLIVE, EngineType.AVG32, EngineType.UK2 -> EngineSettingsKind.FRAMEBUFFER
     EngineType.FVP -> EngineSettingsKind.FVP
     EngineType.ETHORNELL -> EngineSettingsKind.ETHORNELL
     EngineType.CMVS -> EngineSettingsKind.CMVS
+    EngineType.SOFTPAL -> EngineSettingsKind.SOFTPAL
     EngineType.SYSTEMNNN -> EngineSettingsKind.SYSTEMNNN
     EngineType.XSYS35 -> EngineSettingsKind.XSYS35
     EngineType.XSYS4 -> EngineSettingsKind.XSYS4
@@ -95,9 +99,11 @@ internal fun EngineSettingsKind.graphicsFamily(): GraphicsFamily? = when (this) 
     EngineSettingsKind.IMPACTO,
     EngineSettingsKind.EASYRPG,
     EngineSettingsKind.SHIINARIO,
+    EngineSettingsKind.AGE,
     EngineSettingsKind.FVP,
     EngineSettingsKind.ETHORNELL,
     EngineSettingsKind.CMVS,
+    EngineSettingsKind.SOFTPAL,
     EngineSettingsKind.SYSTEMNNN,
     EngineSettingsKind.XSYS35,
     EngineSettingsKind.XSYS4,

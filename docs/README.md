@@ -18,6 +18,7 @@
 - [Artemis 自动引擎识别优化计划方案](Artemis自动引擎识别优化计划方案.md)
 - [Artemis「添加基础补丁 / 添加Windows环境补丁」逆向分析](Artemis基础补丁与Windows环境补丁逆向分析.md)
 - [Artemis Ogg 音频兼容修复（Issue #111）](Artemis-Ogg音频兼容修复.md)
+- [Artemis 自研内核宿主功能与构建核对](Artemis自研内核宿主核对.md)
 - [BGI 存档读取修复实施计划](BGI宿主存档读取修复实施计划.md)
 - [CMVS（cmvs-rs）引擎接入方案](CMVS-cmvs-rs引擎接入方案.md)
 - [Ethornell / BGI（ethornell-rs）Android 化与内置引擎接入计划](Ethornell-BGI-Android化移植计划方案.md)
@@ -74,6 +75,8 @@
 - [RPG Maker MZ 运行时移植实施方案（TynMZ-0.2）](RPGMaker-MZ-移植实施方案.md)
 - [RPG Maker MZ 移植评估（TynMV-0.2 → MZ 可行性）](RPGMaker-MZ-移植评估.md)
 - [RPG Maker MZ 移植方案审阅意见（评估 + 实施两文档的代码核对）](RPGMaker-MZ-移植方案审阅意见.md)
+- [RPG Maker 作品的 Steam 所有权校验兼容性分析（EOTDT 样本，含「Steam 客户端兼容」开关的实施状态）](EOTDT-Steam验证兼容性分析报告.md)
+- [同上摘要](EOTDT-Steam验证兼容性分析摘要.md)
 - [XP3 拆封包功能方案（解包 / 封包独立工具页）](XP3拆封包功能方案.md)
 - [Native Plugin Release Hardening Plan](native-plugin-release-hardening-plan.md)
 

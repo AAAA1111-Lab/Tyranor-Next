@@ -47,7 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +73,7 @@ import com.tyranor.next.ui.common.AppSearchField
 import com.tyranor.next.ui.common.NoRippleButton
 import com.tyranor.next.ui.common.TimeFormats
 import com.tyranor.next.ui.common.TopBarIcon
+import com.tyranor.next.ui.common.sharedPainterResource
 import com.tyranor.next.ui.common.motion.BlurCrossfade
 import com.tyranor.next.ui.common.motion.listItemMotion
 import com.tyranor.next.ui.common.motion.PressSquishDefaults
@@ -114,7 +114,7 @@ class KrkrOnlinePatchActivity : AppScreenActivity() {
                         trailing = {
                             // 拉取索引期间刷新图标缓缓明灭（包一层不改尺寸的 Box，静止时与原样一致）
                             Box(Modifier.breathing(loading)) {
-                                TopBarIcon(painterResource(R.drawable.ic_refresh), stringResource(R.string.patch_refresh_content_description), MaterialTheme.colorScheme.primary, spin = true) {
+                                TopBarIcon(sharedPainterResource(R.drawable.ic_refresh), stringResource(R.string.patch_refresh_content_description), MaterialTheme.colorScheme.primary, spin = true) {
                                     onRefresh()
                                 }
                             }
@@ -261,7 +261,7 @@ private fun KrkrOnlinePatchContent(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_refresh),
+                                painter = sharedPainterResource(R.drawable.ic_refresh),
                                 contentDescription = stringResource(R.string.patch_refresh_content_description),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp),

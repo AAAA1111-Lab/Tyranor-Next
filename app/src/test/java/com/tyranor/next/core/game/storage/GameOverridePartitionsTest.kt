@@ -196,6 +196,37 @@ class GameOverridePartitionsTest {
     }
 
     @Test
+    fun senaSettingsArePartitionedIntoTyrano() {
+        // SoftPAL 无独立分区：四项覆盖必须显式锚定在 tyrano 分区，不能只依赖未知键兜底。
+        assertEquals(PerGameSettingsStore.F_SENA_NLS, GameOverridePartitions.KEY_SENA_NLS)
+        assertEquals(PerGameSettingsStore.F_SENA_LANG, GameOverridePartitions.KEY_SENA_LANG)
+        assertEquals(PerGameSettingsStore.F_SENA_INTEGER_SCALE, GameOverridePartitions.KEY_SENA_INTEGER_SCALE)
+        assertEquals(PerGameSettingsStore.F_SENA_DEBUG, GameOverridePartitions.KEY_SENA_DEBUG)
+        assertTrue(
+            "全部 SoftPAL 覆盖键必须显式属于 tyrano 分区",
+            GameOverridePartitions.TYRANO_KEYS.containsAll(
+                listOf("sena_nls", "sena_lang", "sena_integer_scale", "sena_debug"),
+            ),
+        )
+
+        val blob = JSONObject()
+            .put(PerGameSettingsStore.F_SENA_NLS, "gbk")
+            .put(PerGameSettingsStore.F_SENA_LANG, "cn")
+            .put(PerGameSettingsStore.F_SENA_INTEGER_SCALE, true)
+            .put(PerGameSettingsStore.F_SENA_DEBUG, true)
+        val row = GameOverridePartitions.split("/games/Koikake", blob, 1L)
+        val tyrano = JSONObject(row.tyranoJson!!)
+        for (key in blob.keys()) {
+            assertTrue("key $key must be in the tyrano partition", tyrano.has(key))
+        }
+        val restored = GameOverridePartitions.assemble(row)
+        assertEquals(blob.length(), restored.length())
+        for (key in blob.keys()) {
+            assertEquals(blob.get(key), restored.get(key))
+        }
+    }
+
+    @Test
     fun winlatorModeIsPartitionedIntoTyrano() {
         // 运行模式没有独立分区，必须显式建模进 tyrano；
         // 只靠「未识别键兜底」会在未来收紧分区时静默丢键，把玩家的模式选择重置成推断值。
@@ -302,6 +333,9 @@ class GameOverridePartitionsTest {
         // 未来收紧分区时会静默丢失。
         assertEquals(PerGameSettingsStore.F_RPG_EFFEKSEER_MODE, GameOverridePartitions.KEY_RPG_EFFEKSEER_MODE)
         assertEquals(PerGameSettingsStore.F_RPG_AUDIO_STREAMING, GameOverridePartitions.KEY_RPG_AUDIO_STREAMING)
+        // Steam 客户端兼容是 MV v2 / MZ v2 通用（不像上面两项是 MZ 专有），单独一组断言。
+        assertEquals(EngineSettingsStore.KEY_RPG_STEAM_COMPAT, PerGameSettingsStore.F_RPG_STEAM_COMPAT)
+        assertEquals(PerGameSettingsStore.F_RPG_STEAM_COMPAT, GameOverridePartitions.KEY_RPG_STEAM_COMPAT)
         assertTrue(
             "KEY_RPG_EFFEKSEER_MODE 必须显式登记在 TYRANO_KEYS",
             GameOverridePartitions.KEY_RPG_EFFEKSEER_MODE in GameOverridePartitions.TYRANO_KEYS,
@@ -309,6 +343,10 @@ class GameOverridePartitionsTest {
         assertTrue(
             "KEY_RPG_AUDIO_STREAMING 必须显式登记在 TYRANO_KEYS",
             GameOverridePartitions.KEY_RPG_AUDIO_STREAMING in GameOverridePartitions.TYRANO_KEYS,
+        )
+        assertTrue(
+            "KEY_RPG_STEAM_COMPAT 必须显式登记在 TYRANO_KEYS",
+            GameOverridePartitions.KEY_RPG_STEAM_COMPAT in GameOverridePartitions.TYRANO_KEYS,
         )
         // 输入重映射键：app 分区常量 ↔ settings 常量 ↔ engine InputConfigStore 常量三处锚定
         assertEquals(PerGameSettingsStore.F_INPUT_PAD_ENABLED, GameOverridePartitions.KEY_INPUT_PAD_ENABLED)

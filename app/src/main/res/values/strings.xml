@@ -87,6 +87,12 @@
     <string name="side_panel_title">妙妙工具</string>
     <string name="side_panel_kr2_native_title">启动 kr2 原生</string>
     <string name="side_panel_archive_tool_title">解封包工具</string>
+    <string name="tools_hide_game_images">游戏图片资源隐藏</string>
+    <string name="tools_hide_game_images_running">正在批量写入隐藏文件</string>
+    <string name="tools_hide_game_images_done">已完成所有游戏图片资源隐藏</string>
+    <string name="tools_hide_game_images_incomplete">批量处理完成，%1$d 个游戏目录未能写入隐藏文件</string>
+    <string name="tools_hide_game_images_empty">游戏库中没有可处理的游戏目录</string>
+    <string name="tools_hide_game_images_failed">无法读取游戏库，请重试</string>
     <string name="side_panel_input_tool_title">输入与手柄</string>
     <string name="settings_invalid_theme_color">不支持透明色或黑白灰色</string>
 
@@ -156,6 +162,7 @@
     <string name="engine_integrated">已集成</string>
     <string name="engine_module_installed">模块已安装</string>
     <string name="engine_module_update_available">模块有新版本</string>
+    <string name="engine_module_partial">部分版本未安装</string>
     <string name="engine_module_update_versions">已安装 %1$s · 最新 %2$s</string>
     <string name="engine_module_download_latest">下载最新版本</string>
     <string name="engine_module_download">去下载</string>
@@ -315,6 +322,19 @@
     <string name="engine_settings_fvp_system_font_summary">使用系统 CJK 字体补足游戏字体缺失的字形（中文汉化推荐开启）</string>
     <string name="engine_settings_fvp_text_hidpi_title">文本高分辨率渲染</string>
     <string name="engine_settings_fvp_text_hidpi_summary">按屏幕缩放栅格化文本，高分屏更清晰</string>
+    <string name="engine_settings_softpal_title">SoftPAL引擎设置</string>
+    <string name="engine_settings_softpal_nls_title">文本编码</string>
+    <string name="engine_settings_softpal_nls_sjis">Shift-JIS（日文原版）</string>
+    <string name="engine_settings_softpal_nls_gbk">GBK（简体汉化）</string>
+    <string name="engine_settings_softpal_nls_utf8">UTF-8</string>
+    <string name="engine_settings_softpal_lang_title">界面语言</string>
+    <string name="engine_settings_softpal_lang_jp">日本語</string>
+    <string name="engine_settings_softpal_lang_cn">简体中文</string>
+    <string name="engine_settings_softpal_lang_tc">繁體中文</string>
+    <string name="engine_settings_softpal_integer_scale_title">整数倍缩放</string>
+    <string name="engine_settings_softpal_integer_scale_summary">仅在整数倍时放大画面，保持像素清晰（黑边由宿主补齐）</string>
+    <string name="engine_settings_softpal_debug_title">调试日志</string>
+    <string name="engine_settings_softpal_debug_summary">输出逐帧耗时与宿主状态，仅供排查问题</string>
     <string name="engine_settings_xsys35_title">System35引擎设置</string>
     <string name="engine_settings_xsys35_renderer_title">渲染后端</string>
     <string name="engine_settings_xsys35_renderer_auto">自动</string>
@@ -420,6 +440,7 @@
     <string name="engine_settings_ppsspp_version_gold">黄金版</string>
     <string name="engine_settings_ppsspp_note">跳转 PSP 游戏时使用所选版本；黄金版为付费版，需自行安装。</string>
     <string name="engine_settings_fvp_note">修改文本编码后需重新进入游戏生效；存档位于游戏目录 save/。</string>
+    <string name="engine_settings_softpal_note">SoftPAL 不接管独立存档：存档由游戏目录 save/ 承担（含 continue.dat 与 sena_rs/）；修改编码或语言后需重新进入游戏生效。</string>
     <string name="engine_settings_fvp_font_title">自定义字体</string>
     <string name="engine_settings_fvp_font_follow">跟随游戏默认</string>
     <string name="engine_settings_fvp_font_hint">仅对 FVP 生效；TTC 使用首个字面；缺字由系统字体回退兜底；修改后需重新进入游戏。</string>
@@ -552,6 +573,8 @@
     <string name="engine_settings_rpg_effekseer_mode_on">强制开启</string>
     <string name="engine_settings_rpg_effekseer_mode_off">强制关闭</string>
     <string name="engine_settings_rpg_audio_streaming">音频流式解码（仅 TynMZ）</string>
+    <string name="engine_settings_rpg_steam_compat">Steam 客户端兼容（仅 TynMV-0.2 / TynMZ-0.2 会话生效）</string>
+    <string name="engine_settings_rpg_steam_compat_summary">为依赖 Steamworks（greenworks）的作品模拟 Steam 运行环境，使开场所有权检查放行；只在游戏脚本加载阶段生效，存档仍按本应用的方式保存。</string>
 
     <string name="cover_source_local">本地封面</string>
     <string name="cover_source_custom">自定义封面</string>
@@ -864,6 +887,24 @@
     <string name="engine_settings_shiinario_theme_white">白色</string>
     <string name="engine_settings_shiinario_language">播放器语言</string>
     <string name="engine_settings_shiinario_follow_app">跟随应用语言</string>
+    <string name="external_age_module_name">AGE</string>
+    <string name="engine_settings_age_title">AGE 引擎设置</string>
+    <string name="engine_settings_age_runtime">运行时设置</string>
+    <string name="engine_settings_age_renderer_gl">OpenGL ES 3</string>
+    <string name="engine_settings_age_renderer_software">软件渲染</string>
+    <string name="engine_settings_age_chinese_text">中文文本解码</string>
+    <string name="engine_settings_age_chinese_auto">自动识别</string>
+    <string name="engine_settings_age_chinese_on">强制启用</string>
+    <string name="engine_settings_age_chinese_off">关闭</string>
+    <string name="engine_settings_age_language">文本语言</string>
+    <string name="engine_settings_age_follow_app">跟随应用语言</string>
+    <string name="engine_settings_age_lang_zh_hans">简体中文</string>
+    <string name="engine_settings_age_lang_zh_hant">繁體中文</string>
+    <string name="engine_settings_age_no_mods">纯净模式（禁用模组）</string>
+    <string name="engine_settings_age_allow_bmp_as_agf">允许 BMP 作为 AGF 贴图</string>
+    <string name="engine_settings_age_touch_controls">触控按键</string>
+    <string name="engine_settings_age_card">AGE 外置模块</string>
+    <string name="engine_settings_age_module_description">AGE 引擎由独立的 Tyranor Next AGE 宿主 APK 运行（基于 OpenMaidEngine，与内置 System4 相互独立），以下设置默认跟随全局；存档位于该宿主的私有数据目录，本应用无法管理。</string>
     <string name="external_yuris_module_name">YU-RIS</string>
     <string name="external_rpgm_resolve_dir_failed">无法解析 RPGM 游戏目录真实路径，外置 RPGM 模块无法启动</string>
 
@@ -1134,7 +1175,7 @@
     <string name="launch_error_xs4_save_path_not_directory">存档路径存在但不是目录：%1$s</string>
     <string name="launch_error_xs4_save_dir_unavailable">无法创建存档目录：%1$s</string>
     <string name="launch_error_xs4_external_unavailable">外部存储不可用，无法使用独立存档目录</string>
-    <string name="launch_error_xs4_ini_missing">未找到 System40.ini / AliceStart.ini，无法启动 System4 游戏</string>
+    <string name="launch_error_xs4_ini_missing">找不到可用的 System4 启动文件。请在「启动文件」中选择 INI 或 AIN。</string>
     <string name="launch_error_xs4_gles3_required">需要支持 OpenGL ES 3.0 的设备</string>
 
     <string name="archive_title">解包 / 封包</string>
@@ -1180,10 +1221,11 @@
     <string name="patch_error_write_game_dir">无法写入游戏目录，请重新添加游戏目录并授予写入权限</string>
     <string name="game_add_content_description">添加游戏</string>
     <string name="game_add_dialog_title">添加游戏</string>
+    <string name="game_add_folder_summary">受支持引擎的游戏：自动识别入库</string>
     <string name="game_add_pc">添加电脑游戏</string>
-    <string name="game_add_pc_summary">选择游戏目录并指定exe</string>
+    <string name="game_add_pc_summary">其他电脑游戏：指定 exe 启动</string>
     <string name="game_add_android">添加安卓游戏</string>
-    <string name="game_add_android_summary">从已安装应用中选择并添加到游戏库</string>
+    <string name="game_add_android_summary">已安装的安卓游戏：直接添加并启动</string>
     <string name="pc_add_dialog_title">添加电脑游戏</string>
     <string name="pc_add_pick_directory">选择游戏目录</string>
     <string name="pc_add_directory_empty">未选择目录</string>
@@ -1638,8 +1680,8 @@
     <string name="onboarding_coach_home_web_body">这里展示你配置的网页首页内容。</string>
     <string name="onboarding_coach_games_folder_title">先添加游戏文件夹</string>
     <string name="onboarding_coach_games_folder_body">首次使用点击“添加文件夹”添加游戏目录，自动扫描支持的游戏</string>
-    <string name="onboarding_coach_games_title">需要手动添加时</string>
-    <string name="onboarding_coach_games_body">顶部加号用于手动添加电脑游戏（指定 exe）或已安装的安卓应用。支持的引擎游戏请通过“添加文件夹”扫描入库。</string>
+    <string name="onboarding_coach_games_title">添加游戏入口</string>
+    <string name="onboarding_coach_games_body">顶部加号弹窗可「添加文件夹」并扫描入库，也可手动添加指定 exe 的电脑游戏或已安装的安卓应用；受支持引擎的游戏请优先用「添加文件夹」扫描。</string>
     <string name="onboarding_coach_games_search_title">查找游戏</string>
     <string name="onboarding_coach_games_search_body">用搜索框按名称筛选游戏库中的内容。</string>
     <string name="onboarding_coach_games_cover_title">补全封面</string>
@@ -1844,6 +1886,8 @@
     <string name="launch_cmvs_font_unavailable">CMVS 字体不可用，请选择字体</string>
     <string name="launch_cmvs_vulkan_unavailable">当前设备不支持 Vulkan，无法启动 CMVS</string>
     <string name="launch_cmvs_already_running">已有 CMVS 游戏在运行，请先存档并退出后再启动</string>
+    <string name="launch_softpal_save_location_unavailable">SoftPAL 需要在游戏目录中写入 save/，请确认游戏目录可写且 save/ 可以用作存档目录</string>
+    <string name="launch_softpal_already_running">已有 SoftPAL 游戏在运行，请先存档并退出后再启动新游戏</string>
     <string name="engine_settings_cmvs_title">CMVS引擎设置</string>
     <string name="cmvs_profile_title">启动配置</string>
     <string name="cmvs_profile_summary">选择作品后直接使用对应配置启动，跳过游戏哈希识别</string>

@@ -15,20 +15,27 @@ _Avoid_: 在线时长、进程存活时间、存档时长
 _Avoid_: 游戏类型、格式
 
 **内置引擎**:
-随 App 分发、无需外置安装的引擎运行时（Kirikiroid2 / krkrsdl3、ONScripter、Artemis、Siglus（siglus_rs Rust 运行时）、RealLive / AVG32 / UK2（siglus_rs game_launcher 软渲染运行时）、FVP（rfvp Rust 运行时）、System35（xsystem35）、System4（xsystem4，与 System35 共用 libSDL2x）、SystemNNN、Ethornell / BGI（实验接入，兼容性未验收）、CMVS（cmvs-rs Rust 运行时，NativeActivity + loader）、Tyrano 网页壳）。RPG Maker MV/MZ 由内置 Web 运行环境承载。
+随 App 分发、无需外置安装的引擎运行时（Kirikiroid2 / krkrsdl3、ONScripter、Artemis、Siglus（siglus_rs Rust 运行时）、RealLive / AVG32 / UK2（siglus_rs game_launcher 软渲染运行时）、FVP（rfvp Rust 运行时）、System35（xsystem35）、System4（xsystem4，与 System35 共用 libSDL2x）、SystemNNN、Ethornell / BGI（实验接入，兼容性未验收）、SoftPAL（sena-rs Rust 运行时，实验接入）、CMVS（cmvs-rs Rust 运行时，NativeActivity + loader）、Tyrano 网页壳）。RPG Maker MV/MZ 由内置 Web 运行环境承载。
 _Avoid_: 预制引擎、捆绑引擎
 
 **引擎运行库包（Runtime Pack）**:
-`NativeRuntimePack` 按引擎家族把大体积预编译库（`libsiglus` / `librfvp` / `libethornell` / `libkrkrsdl3` / IJK 三件套 / System35/4 / `libcmvs_android` / `libsystemnnn`）打成 `assets/engine-runtime/<pack>.zip.xz`，首次启动对应引擎时解压到 `files/engine_runtime/<pack>/` 供宿主按绝对路径 dlopen 的分发单位；`libSDL3.so` 与 `libSDL2_mixer_xs35.so` 不属于运行库包，仍随 APK `lib/`。
+`NativeRuntimePack` 按引擎家族把大体积预编译库（`libsiglus` / `librfvp` / `libethornell` / `libkrkrsdl3` / IJK 三件套 / System35/4 / `libcmvs_android` / `libsystemnnn` / `libsena`）打成 `assets/engine-runtime/<pack>.zip.xz`，首次启动对应引擎时解压到 `files/engine_runtime/<pack>/` 供宿主按绝对路径 dlopen 的分发单位；`libSDL3.so` 与 `libSDL2_mixer_xs35.so` 不属于运行库包，仍随 APK `lib/`。
 _Avoid_: 运行时模块、内置引擎、原生插件
 
 **Ethornell / BGI（ETHORNELL）**:
 以 ethornell-rs 重实现承载的实验性内置引擎家族，支持扫描、启动、设置及存档备份/恢复/删除；存档位于游戏目录内的 `savedata`，旧私有存档仅作为一次性迁移来源。该能力不等于商业游戏完整兼容或 PC 存档互通。
 _Avoid_: Winlator BGI 插件、完整 BGI 支持
 
+**SoftPAL（SOFTPAL）**:
+以 sena-rs 重实现承载的实验性内置引擎家族，支持扫描、启动、文本编码/语言与整数倍缩放设置，以及游戏目录 `save/` 的文件存档管理；旧档只读兼容，不接管独立存档。该能力不等于商业游戏完整兼容，内嵌字体来源自上游。
+_Avoid_: 把 sena-rs 当作外置模块、完整 SoftPAL 支持
+
 **System3.x / System4（XSYS35 / XSYS4）**:
 AliceSoft 的两代引擎，各为独立的引擎类型（XSYS35 对应 System 3.x，XSYS4 对应 System 4）：目录特征、启动参数与设置互不相同，不合并为一类。
 _Avoid_: System3/4、AliceSoft 引擎
+
+**System4 旧壳存档**:
+原 xsystem4-android 保存的游戏进度与附属数据，可合并到 Tyranor Next 当前生效的 System4 存档目录。合并保留源档与同名现有档。
 
 **SystemNNN（SYSTEMNNN）**:
 由 tinyan 开发的视觉小说引擎家族。Tyranor Next 的内置实现由 Emberfall 承载。
@@ -65,6 +72,10 @@ _Avoid_: 未识别游戏、未知引擎游戏
 **ShiinaRio 引擎（EngineType.SHIINARIO）**:
 使用 WARC 封包的视觉小说引擎，由独立的 OpenShiina 宿主 APK 在 Tyranor Next 中承载。
 _Avoid_: 把 OpenShiina 当作引擎名
+
+**AGE 引擎（EngineType.AGE）**:
+Eushully（エウシュリー）的 System4 / AGE 引擎系列（根目录含 `SYS4INI.BIN` `S4IC` 目录与 `.ALF` 封包）；由独立外置宿主 APK `com.tyranor.next.age`（`SIRENA-Core/Tyranor-Next-AGE` 承载 `OpenMaidEngine`）运行，并与内置 AliceSoft 的 `System4`（`EngineType.XSYS4`）完全独立。
+_Avoid_: 与 AliceSoft System4（`XSYS4`）混淆、把 OpenMaidEngine 直接当作终端显示名
 
 **第三方 APK 运行时模块（Third-party APK Runtime Module）**:
 用户自行安装、以 `com.tyranor.runtime.` 包名前缀并声明 `com.tyranor.runtime.action.LAUNCH` 的独立 APK，接收游戏文件夹路径自行运行游戏。主 App 负责发现、启用、扫描与交棒，并按模块可选声明提供单游戏配置及游戏目录内的统一存档管理。
@@ -111,6 +122,10 @@ _Avoid_: Chrome、NW.js 环境
 **TynMV / TynMZ**:
 RPG Maker MV / MZ 在 TyranorNext 中重新实现的引擎版本代号（TynMV-0.1/0.2、TynMZ-0.1/0.2），区别于原逆向内置的网页壳版本；同一引擎的小版本是**取代关系而非并列可选项**，`TynMZ-0.2` 即当前的 MZ 实现。展示与存储规则的细节见 `SPEC.md`。
 _Avoid_: v0/v1/v2（旧编号）
+
+**Steam 客户端兼容**:
+TynMV-0.2 / TynMZ-0.2 会话的可选开关（默认关闭），在游戏脚本求值阶段模拟 Steam 桌面环境，使依赖 Steamworks（greenworks）的所有权检查放行；会话存档仍按本应用的方式保存、不改为本地文件存档。
+_Avoid_: Steam 破解、正版绕过、greenworks 插件
 
 **引擎内核（Kernel）**:
 同一引擎家族下的可替换底层运行时（KiriKiri 家族：Kirikiroid2 与 krkrsdl3），可在引擎设置中选择。
@@ -557,8 +572,12 @@ _Avoid_: extras 约定、Intent 协议
 _Avoid_: 错误字符串、返回值文案
 
 **页面宿主（AppScreenActivity / AppScreenScaffold）**:
-二级页面共用的界面宿主，统一页面的语言、主题、背景、系统栏与退出行为。
+二级页面共用的界面宿主，统一页面的语言、主题、背景、系统栏与退出行为；`AppScreenScaffold` 只提供环境（语言 / 主题 / 动效宿主 / 应用锁门），页面本体由 `AppScreenPage` 提供。
 _Avoid_: BaseActivity、Scaffold 壳
+
+**同窗口二级页栈（PageStackHost）**:
+把已迁移的二级页面画在 `MainActivity` 同一窗口内的页面栈：每层有自己的生命周期、ViewModel 存储与 `rememberSaveable` 状态，侧推位移、下层压暗翻折与「被盖住即停止绘制」复刻独立窗口的转场与生命周期序列。未迁移的页面仍走独立 Activity。
+_Avoid_: 单 Activity 架构、Fragment 栈、导航图、路由表
 
 **FIFO 持久化命令队列**:
 两道串行队列：MainLibraryViewModel 的 Channel 队列串行化 UI 发起的游戏库命令（扫描/删除/搜索等），避免组合期磁盘读写与后发覆盖先发；GameLibraryRepository.writeScope 单线程写队列是所有持久化写（含 GameLibraryFacade 的同步门面写）的唯一落库串行化保证点。

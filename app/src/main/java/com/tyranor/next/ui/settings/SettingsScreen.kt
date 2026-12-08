@@ -134,6 +134,9 @@ import com.tyranor.next.core.updater.UpdateCheckResult
 import com.tyranor.next.core.updater.UpdateDownloadResult
 import com.tyranor.next.ui.cover.CoverScraperSettingsActivity
 import com.tyranor.next.ui.common.motion.startActivityWithPageTransition
+import com.tyranor.next.ui.common.page.AppPage
+import com.tyranor.next.ui.common.page.LocalBaseInteractive
+import com.tyranor.next.ui.common.page.rememberPagePush
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -176,6 +179,8 @@ fun SettingsScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 二级页入口：当前窗口有同窗口宿主时推入，否则（Activity 外壳 / 预览）回退到 Activity 路径
+    val openPage = rememberPagePush()
     // 已知行为：以下更新弹窗状态均为 remember 持有，Activity 重建（旋转/语言切换）会丢失并静默取消下载；
     // 更新检查是低频操作，接受该取舍，未上 ViewModel 持久化。
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -405,7 +410,7 @@ fun SettingsScreen(
                         modifier = Modifier.staggeredEntrance(1),
                         title = stringResource(R.string.settings_app_title),
                         iconRes = R.drawable.ic_settings_app,
-                        onClick = { startActivityWithPageTransition(ctx, AppSettingsActivity.createIntent(ctx)) },
+                        onClick = { openPage(AppPage.AppSettings) },
                     )
                 }
                 item {
@@ -443,7 +448,7 @@ fun SettingsScreen(
                         modifier = Modifier.staggeredEntrance(5),
                         title = stringResource(R.string.settings_about_app),
                         iconRes = R.drawable.ic_settings_about,
-                        onClick = { startActivityWithPageTransition(ctx, AboutAppActivity.createIntent(ctx)) },
+                        onClick = { openPage(AppPage.About) },
                     )
                 }
                 item { BottomInsetSpacer() }
@@ -712,7 +717,8 @@ fun SettingsScreen(
         )
     }
 
-    updateAvailable?.let { update ->
+    val update = updateAvailable
+    if (update != null && LocalBaseInteractive.current) {
         val downloadPhase = updateDownloadPhase
         AppAlertDialog(
             onDismissRequest = { closeUpdateDialog() },
@@ -913,12 +919,20 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
         ShiinaRioSettingsScreen()
         return
     }
+    if (kind == EngineSettingsKind.AGE) {
+        AgeSettingsScreen()
+        return
+    }
     if (kind == EngineSettingsKind.YURIS) {
         YurisSettingsScreen()
         return
     }
     if (kind == EngineSettingsKind.CMVS) {
         CmvsSettingsScreen()
+        return
+    }
+    if (kind == EngineSettingsKind.SOFTPAL) {
+        SoftpalSettingsScreen()
         return
     }
     if (kind == EngineSettingsKind.SYSTEMNNN) {
@@ -972,6 +986,8 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
     // MZ（TynMZ-0.2）专有：只在 MZ 版本选中 v2 时可操作（见下方 RPG Maker 卡片的可见性判定）
     var rpgEffekseerMode by remember { mutableStateOf(EngineSettingsStore.getRpgEffekseerMode(ctx)) }
     var rpgAudioStreaming by remember { mutableStateOf(EngineSettingsStore.isRpgAudioStreaming(ctx)) }
+    // MV/MZ 通用：Steam 客户端兼容（默认关，宿主只对 v2 会话注入兼容层）
+    var rpgSteamCompat by remember { mutableStateOf(EngineSettingsStore.isRpgSteamCompat(ctx)) }
     var rpg by remember { mutableStateOf(EngineSettingsStore.loadRpgMaker(ctx)) }
     var renpyVersion by remember { mutableStateOf(EngineSettingsStore.getRenpyVersion(ctx)) }
     var renpy by remember { mutableStateOf(EngineSettingsStore.loadRenPy(ctx)) }
@@ -1113,6 +1129,7 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
                 EngineSettingsStore.setRpgMzEngineVersion(ctx, rpgMzVersion)
                 EngineSettingsStore.setRpgEffekseerMode(ctx, rpgEffekseerMode)
                 EngineSettingsStore.setRpgAudioStreaming(ctx, rpgAudioStreaming)
+                EngineSettingsStore.setRpgSteamCompat(ctx, rpgSteamCompat)
                 EngineSettingsStore.saveRpgMaker(ctx, rpg)
             }
 
@@ -1150,8 +1167,11 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
             EngineSettingsKind.WINLATOR -> EngineSettingsStore.saveWinlator(ctx, winlator)
             EngineSettingsKind.PPSSPP -> EngineSettingsStore.setPpssppVersion(ctx, ppssppVersion)
             EngineSettingsKind.ETHORNELL, EngineSettingsKind.RUFFLE, EngineSettingsKind.IMPACTO,
-            EngineSettingsKind.EASYRPG, EngineSettingsKind.SHIINARIO, EngineSettingsKind.YURIS,
+            EngineSettingsKind.EASYRPG, EngineSettingsKind.SHIINARIO, EngineSettingsKind.AGE,
+            EngineSettingsKind.YURIS,
             EngineSettingsKind.CMVS, EngineSettingsKind.SYSTEMNNN,
+            // SoftPAL 走独立设置页（SoftpalSettingsScreen），不经过本页保存模型
+            EngineSettingsKind.SOFTPAL,
             EngineSettingsKind.GODOT3, EngineSettingsKind.GODOT4 -> Unit
         }
     }
@@ -1181,7 +1201,7 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
                 krSwCompress, krOglCompress, krMem, krTexsize, krAccurate, krFps, isSdl3, krIs134,
                 krVCursorScale, krMenuOpa, krPatchOverlayMode,
                 ons, artKernel, artVersion, artPatch, artResolution, artSideCut, artSurfaceCache,
-                artFontCache, artPowerSaving, tyExternal, tyScoped, rpgMakerMod, rpgLegacyRenderer, rpgSaveInterop, rpgMvVersion, rpgMzVersion,
+                artFontCache, artPowerSaving, tyExternal, tyScoped, rpgMakerMod, rpgLegacyRenderer, rpgSaveInterop, rpgSteamCompat, rpgMvVersion, rpgMzVersion,
                 rpgEffekseerMode, rpgAudioStreaming, rpg, renpyVersion, renpy, renpy86, siglusLanguage, fbNls,
                 fvpNls, fvpSystemFont, fvpTextHidpi, fvpFont,
                 xs35Scoped, xs35Renderer, xs35IntegerScale, xs35MuteUnfocus,
@@ -1228,6 +1248,7 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
                 onRpgMakerMod = { rpgMakerMod = it },
                 onRpgLegacyRenderer = { rpgLegacyRenderer = it },
                 onRpgSaveInterop = { rpgSaveInterop = it },
+                onRpgSteamCompat = { rpgSteamCompat = it },
                 onRpgMvVersion = { rpgMvVersion = it },
                 onRpgMzVersion = { rpgMzVersion = it },
                 onRpgEffekseerMode = { rpgEffekseerMode = it },
@@ -1263,6 +1284,101 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
     }
 }
 
+/**
+ * SoftPAL（sena-rs）全局设置：文本编码 / 界面语言 / 整数倍缩放 / 调试日志。
+ * 与 CMVS 页同构，编辑→顶栏保存；四项只影响下一次启动的会话。
+ * 不提供「独立存档」开关：上游固定写 `<游戏根>/save`（见 `GameSaveManager`）。
+ */
+@Composable
+private fun SoftpalSettingsScreen() {
+    val ctx = LocalContext.current
+    var senaNls by remember { mutableStateOf(EngineSettingsStore.getSenaNls(ctx)) }
+    var senaLang by remember { mutableStateOf(EngineSettingsStore.getSenaLang(ctx)) }
+    var senaIntegerScale by remember { mutableStateOf(EngineSettingsStore.isSenaIntegerScale(ctx)) }
+    var senaDebug by remember { mutableStateOf(EngineSettingsStore.isSenaDebug(ctx)) }
+    MiuixSettingsTheme {
+        MiuixScaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0.dp),
+            topBar = {
+                AppSecondaryTopBar(
+                    title = stringResource(R.string.engine_settings_softpal_title),
+                    background = Color.Transparent,
+                    contentColor = PageTextColor,
+                    trailing = {
+                        TopBarIcon(
+                            painterResource(R.drawable.ic_save),
+                            stringResource(R.string.engine_settings_save_content_description),
+                            MiuixTheme.colorScheme.primary,
+                        ) {
+                            EngineSettingsStore.setSenaNls(ctx, senaNls)
+                            EngineSettingsStore.setSenaLang(ctx, senaLang)
+                            EngineSettingsStore.setSenaIntegerScale(ctx, senaIntegerScale)
+                            EngineSettingsStore.setSenaDebug(ctx, senaDebug)
+                            AppNotice.makeText(ctx, R.string.engine_settings_saved, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    EngineCard("SoftPAL") {
+                        DropdownRow(
+                            stringResource(R.string.engine_settings_softpal_nls_title),
+                            senaNlsOptions(),
+                            senaNls,
+                        ) { senaNls = it }
+                        DropdownRow(
+                            stringResource(R.string.engine_settings_softpal_lang_title),
+                            senaLangOptions(),
+                            senaLang,
+                        ) { senaLang = it }
+                        SwitchPreference(
+                            title = stringResource(R.string.engine_settings_softpal_integer_scale_title),
+                            summary = stringResource(R.string.engine_settings_softpal_integer_scale_summary),
+                            checked = senaIntegerScale,
+                            onCheckedChange = { senaIntegerScale = it },
+                        )
+                        SwitchPreference(
+                            title = stringResource(R.string.engine_settings_softpal_debug_title),
+                            summary = stringResource(R.string.engine_settings_softpal_debug_summary),
+                            checked = senaDebug,
+                            onCheckedChange = { senaDebug = it },
+                        )
+                        Text(
+                            stringResource(R.string.engine_settings_softpal_note),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MiuixTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** SoftPAL 文本编码选项（取值与 EngineSettingsStore.SENA_NLS_VALUES 一致）。 */
+@Composable
+private fun senaNlsOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.SENA_NLS_SJIS to stringResource(R.string.engine_settings_softpal_nls_sjis),
+    EngineSettingsStore.SENA_NLS_GBK to stringResource(R.string.engine_settings_softpal_nls_gbk),
+    EngineSettingsStore.SENA_NLS_UTF8 to stringResource(R.string.engine_settings_softpal_nls_utf8),
+)
+
+/** SoftPAL 界面语言选项（默认 jp，不沿用上游 Android 的 CN 默认值）。 */
+@Composable
+private fun senaLangOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.SENA_LANG_JP to stringResource(R.string.engine_settings_softpal_lang_jp),
+    EngineSettingsStore.SENA_LANG_CN to stringResource(R.string.engine_settings_softpal_lang_cn),
+    EngineSettingsStore.SENA_LANG_TC to stringResource(R.string.engine_settings_softpal_lang_tc),
+)
+
 /** 顶部栏：一级设置页面复用 AppTopBar（透明背景与页面前景色）。 */
 @Composable
 private fun SettingsTopBar(title: String) {
@@ -1291,7 +1407,7 @@ private fun LazyListPlaceholder(
     artResolution: String, artSideCut: String, artSurfaceCache: String, artFontCache: String,
     artPowerSaving: String,
     tyExternal: Boolean, tyScoped: Boolean, rpgMakerMod: Boolean,
-    rpgLegacyRenderer: Boolean, rpgSaveInterop: Boolean, rpgMvVersion: String, rpgMzVersion: String,
+    rpgLegacyRenderer: Boolean, rpgSaveInterop: Boolean, rpgSteamCompat: Boolean, rpgMvVersion: String, rpgMzVersion: String,
     rpgEffekseerMode: String, rpgAudioStreaming: Boolean,
     rpg: EngineSettingsStore.RpgMaker,
     renpyVersion: String, renpy: EngineSettingsStore.RenPy, renpy86: EngineSettingsStore.RenPy86, siglusLanguage: String,
@@ -1321,7 +1437,7 @@ private fun LazyListPlaceholder(
     onArtSurfaceCache: (String) -> Unit, onArtFontCache: (String) -> Unit,
     onArtPowerSaving: (String) -> Unit,
     onTyExternal: (Boolean) -> Unit, onTyScoped: (Boolean) -> Unit, onRpgMakerMod: (Boolean) -> Unit,
-    onRpgLegacyRenderer: (Boolean) -> Unit, onRpgSaveInterop: (Boolean) -> Unit, onRpgMvVersion: (String) -> Unit, onRpgMzVersion: (String) -> Unit,
+    onRpgLegacyRenderer: (Boolean) -> Unit, onRpgSaveInterop: (Boolean) -> Unit, onRpgSteamCompat: (Boolean) -> Unit, onRpgMvVersion: (String) -> Unit, onRpgMzVersion: (String) -> Unit,
     onRpgEffekseerMode: (String) -> Unit, onRpgAudioStreaming: (Boolean) -> Unit,
     onRpg: (EngineSettingsStore.RpgMaker) -> Unit,
     onRenpyVersion: (String) -> Unit,
@@ -1542,6 +1658,14 @@ private fun LazyListPlaceholder(
                 SwitchPreference(title = stringResource(R.string.engine_settings_game_modifier), checked = rpgMakerMod, onCheckedChange = onRpgMakerMod)
                 SwitchPreference(title = stringResource(R.string.engine_settings_legacy_renderer), checked = rpgLegacyRenderer, onCheckedChange = onRpgLegacyRenderer)
                 SwitchPreference(title = stringResource(R.string.engine_settings_save_interop), checked = rpgSaveInterop, onCheckedChange = onRpgSaveInterop)
+                // MV/MZ 通用：只有 v2 会话（TynMV-0.2 / TynMZ-0.2）注入兼容层，其余会话不生效。
+                // 始终显示：全局值对「单游戏覆盖选了 v2」的作品仍然生效，隐藏会让这个值无处可改。
+                SwitchPreference(
+                    title = stringResource(R.string.engine_settings_rpg_steam_compat),
+                    summary = stringResource(R.string.engine_settings_rpg_steam_compat_summary),
+                    checked = rpgSteamCompat,
+                    onCheckedChange = onRpgSteamCompat,
+                )
                 DropdownRow(stringResource(R.string.engine_settings_engine_version_mv), rpgMvVersionOptions(), rpgMvVersion, onRpgMvVersion)
                 DropdownRow(stringResource(R.string.engine_settings_engine_version_mz), rpgMzVersionOptions(), rpgMzVersion, onRpgMzVersion)
                 // TynMZ-0.2 专有：两项都只影响 MZ v2 会话，MV 的三条链路不读它们。
@@ -1709,15 +1833,15 @@ private fun LazyListPlaceholder(
                 )
                 FontPreference(
                     label = stringResource(R.string.engine_settings_xsys4_font_gothic_title),
-                    value = xs4FontGothic.ifBlank { stringResource(R.string.engine_settings_builtin_font) },
-                    followLabel = stringResource(R.string.engine_settings_use_builtin_font),
+                    value = xs4FontGothic.ifBlank { stringResource(R.string.engine_settings_xsys4_game_config) },
+                    followLabel = stringResource(R.string.engine_settings_xsys4_game_config),
                     onFollow = onXs4FontGothicFollow,
                     onPick = onXs4FontGothicPick,
                 )
                 FontPreference(
                     label = stringResource(R.string.engine_settings_xsys4_font_mincho_title),
-                    value = xs4FontMincho.ifBlank { stringResource(R.string.engine_settings_builtin_font) },
-                    followLabel = stringResource(R.string.engine_settings_use_builtin_font),
+                    value = xs4FontMincho.ifBlank { stringResource(R.string.engine_settings_xsys4_game_config) },
+                    followLabel = stringResource(R.string.engine_settings_xsys4_game_config),
                     onFollow = onXs4FontMinchoFollow,
                     onPick = onXs4FontMinchoPick,
                 )

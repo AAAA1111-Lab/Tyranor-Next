@@ -209,6 +209,10 @@ object EngineSettingsResolver {
                 bool(PerGameSettingsStore.F_RPG_AUDIO_STREAMING),
                 EngineSettingsStore.isRpgAudioStreaming(app),
             ),
+            rpgSteamCompat = EffectiveEngineSettings.resolveBool(
+                bool(PerGameSettingsStore.F_RPG_STEAM_COMPAT),
+                EngineSettingsStore.isRpgSteamCompat(app),
+            ),
             rpgMvVersion = EffectiveEngineSettings.resolveRpgVersion(
                 str(PerGameSettingsStore.F_RPG_MV_VERSION),
                 EngineSettingsStore.getRpgMvEngineVersion(app),
@@ -294,6 +298,26 @@ object EngineSettingsResolver {
                 str(PerGameSettingsStore.F_FVP_FONT),
                 EngineSettingsStore.getFvpFont(app),
             ),
+            senaNls = EffectiveEngineSettings.resolveAllowed(
+                str(PerGameSettingsStore.F_SENA_NLS),
+                EngineSettingsStore.getSenaNls(app),
+                EngineSettingsStore.SENA_NLS_VALUES,
+                EngineSettingsStore.SENA_NLS_SJIS,
+            ),
+            senaLang = EffectiveEngineSettings.resolveAllowed(
+                str(PerGameSettingsStore.F_SENA_LANG),
+                EngineSettingsStore.getSenaLang(app),
+                EngineSettingsStore.SENA_LANG_VALUES,
+                EngineSettingsStore.SENA_LANG_JP,
+            ),
+            senaIntegerScale = EffectiveEngineSettings.resolveBool(
+                bool(PerGameSettingsStore.F_SENA_INTEGER_SCALE),
+                EngineSettingsStore.isSenaIntegerScale(app),
+            ),
+            senaDebug = EffectiveEngineSettings.resolveBool(
+                bool(PerGameSettingsStore.F_SENA_DEBUG),
+                EngineSettingsStore.isSenaDebug(app),
+            ),
             xs35ScopedSaveDir = EffectiveEngineSettings.resolveBool(
                 bool(PerGameSettingsStore.F_XSYS35_SCOPED_SAVE_DIR),
                 EngineSettingsStore.isXs35ScopedSaveDir(app),
@@ -320,7 +344,7 @@ object EngineSettingsResolver {
                 str(PerGameSettingsStore.F_XSYS4_ENCODING),
                 EngineSettingsStore.getXs4Encoding(app),
                 EngineSettingsStore.XSYS4_ENCODING_VALUES,
-                EngineSettingsStore.XSYS4_ENCODING_SJIS,
+                EngineSettingsStore.XSYS4_ENCODING_AUTO,
             ),
             xs4FontGothicPath = EffectiveEngineSettings.resolve(
                 str(PerGameSettingsStore.F_XSYS4_FONT_GOTHIC_PATH),
@@ -340,6 +364,7 @@ object EngineSettingsResolver {
                 str(PerGameSettingsStore.F_XSYS4_MSGSKIP_DELAY),
                 EngineSettingsStore.getXs4MsgskipDelay(app),
             ),
+            xs4Advanced = Xs4AdvancedSettings.decode(override.optJSONObject(PerGameSettingsStore.XSYS4_ADVANCED_KEY)),
             rpg = EffectiveEngineSettings.mergeRpgMaker(
                 EngineSettingsStore.loadRpgMaker(app),
                 PerGameSettingsStore.toRpgMakerOverride(override),
@@ -369,6 +394,11 @@ object EngineSettingsResolver {
                 PerGameSettingsStore.toShiinaRioOverride(override).withFallback(EngineSettingsStore.loadShiinaRio(app))
             } else {
                 ShiinaRioSettings.Defaults
+            },
+            age = if (game.engine == EngineType.AGE) {
+                PerGameSettingsStore.toAgeOverride(override).withFallback(EngineSettingsStore.loadAge(app))
+            } else {
+                AgeSettings.Defaults
             },
             easyRpg = EffectiveEngineSettings.mergeEasyRpg(
                 EngineSettingsStore.loadEasyRpg(app),
@@ -449,6 +479,11 @@ data class ResolvedEngineSettings(
     val rpgEffekseerMode: String,
     /** MZ（TynMZ-0.2）音频流式解码生效值。消费方须以引擎类型门控。 */
     val rpgAudioStreaming: Boolean,
+    /**
+     * Steam 客户端兼容生效值（仅 MV v2 / MZ v2 会话；消费方仍须按会话版本门控）。默认关；打开后宿主在该会话的
+     * Boot 阶段注入 greenworks 替身，详见 `assets/rpgmaker/__steam_compat.js`。
+     */
+    val rpgSteamCompat: Boolean,
     val rpgMvVersion: String,
     val rpgMzVersion: String,
     val renpyVersion: String,
@@ -476,6 +511,14 @@ data class ResolvedEngineSettings(
     val fvpTextHidpi: Boolean,
     /** FVP 生效自定义字体路径（空 = 跟随游戏默认；非空 = App 私有字体绝对路径，强制生效）。 */
     val fvpFont: String,
+    /** SoftPAL 生效文本编码（sjis/gbk/utf8；创建引擎时固定，改动需重启本局）。 */
+    val senaNls: String = EngineSettingsStore.SENA_NLS_SJIS,
+    /** SoftPAL 生效界面语言（jp/cn/tc；默认 jp，不沿用上游 Android 的 CN 默认值）。 */
+    val senaLang: String = EngineSettingsStore.SENA_LANG_JP,
+    /** SoftPAL 生效整数倍缩放开关（仅宿主呈现）。 */
+    val senaIntegerScale: Boolean = false,
+    /** SoftPAL 生效调试日志开关。 */
+    val senaDebug: Boolean = false,
     /** System35 生效「独立存档」开关（默认开；目录 = `<外部存储>/save/<safeSaveName>`）。 */
     val xs35ScopedSaveDir: Boolean,
     /** System35 生效渲染后端（auto/opengl/software；auto 不传 `-renderer`）。 */
@@ -496,6 +539,7 @@ data class ResolvedEngineSettings(
     val xs4Joypad: String,
     /** System4 生效跳字延迟毫秒（0 = 引擎默认，不下发）。 */
     val xs4MsgskipDelay: Int,
+    val xs4Advanced: Xs4AdvancedSettings = Xs4AdvancedSettings(),
     /** RPG Maker RGSS 外置模块生效配置（三级合并结果，启动时经 settings extra 下发）。 */
     val rpg: EngineSettingsStore.RpgMaker,
     /** Ren'Py 外置模块生效配置（三级合并结果，启动时经 settings extra 下发）。 */
@@ -517,6 +561,7 @@ data class ResolvedEngineSettings(
     val systemNnnExeAnalysis: Boolean = SystemNnnHost.DEFAULT_EXE_ANALYSIS,
     val systemNnnDebugMode: Boolean = SystemNnnHost.DEFAULT_DEBUG_MODE,
     val shiinaRio: ShiinaRioSettings = ShiinaRioSettings.Defaults,
+    val age: AgeSettings = AgeSettings.Defaults,
     val godot: GodotSettings = GodotSettings.Defaults,
 )
 
