@@ -1259,9 +1259,11 @@ class GameSaveManager(private val context: Context) {
 
     private fun excludeFor(engine: EngineType): (String) -> Boolean = { name ->
         val lower = name.lowercase(Locale.ROOT)
-        // MV/MZ 存档目录内的 original/ 是格式转化/互通留底，不参与列表计数/导出/导入/删除
+        // MV/MZ 的语义目录名：original/（转化/同步留底）、deleted/（互通删除归置），
+        // 不参与列表计数/导出/导入/删除
         lower == SaveImportTransaction.MARKER ||
-            (RpgSaveFormat.isRpgWebEngine(engine) && lower == RpgSaveFormat.ORIGINAL_DIR) ||
+            (RpgSaveFormat.isRpgWebEngine(engine) &&
+                (lower == RpgSaveFormat.ORIGINAL_DIR || lower == RpgSaveSync.DELETED_DIR)) ||
             isTransientTmpName(lower) ||
             (engine == EngineType.ARTEMIS && isArtemisResourceName(name)) ||
             // AVG32/UK2 存档目录即游戏根：白名单之外的文件（含游戏资源）一律排除，
@@ -1295,7 +1297,7 @@ class GameSaveManager(private val context: Context) {
 
     /**
      * 导入交换后需要从备份移回「被排除项」的引擎：Artemis 引擎资源、AVG32/UK2 的游戏文件
-     * （两者存档目录即游戏根）、MV/MZ 的 original/ 留底。
+     * （两者存档目录即游戏根）、MV/MZ 的 `original/` 与 `deleted/` 语义目录。
      */
     private fun restoresExcludedFromBackup(engine: EngineType): Boolean =
         engine == EngineType.ARTEMIS ||

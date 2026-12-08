@@ -36,8 +36,8 @@ import java.util.zip.Inflater
  * 是应用留底时采用的同槽位副本编号形式（`original/`、`deleted/` 内的留底，以及用户从留底
  * 恢复或外部存档包带出的文件都可能出现这种名字）。它们一旦出现在活动存档目录，就是**同一
  * 存档位**的副本，不是新的存档位：检测/转化/同步都必须识别，并按「规范名优先、只有副本时
- * 取修改时间较新者」选定代表文件。转化时其余副本移入 `original/` 留底；常规双向同步保留
- * 原位（手动选择版本的对齐除外）。
+ * 取修改时间较新者」选定代表文件。转化时其余副本移入 `original/` 留底；未删除槽位的常规双向
+ * 同步保留原位（手动选择版本的对齐、删除槽位的整槽归置除外）。
  * 不识别它们会出现「标准存档只转化了一部分、剩下的永远留在标准目录」。
  *
  * MZ（键为 `global`/`config`/`fileN`，纯 ASCII 命中 directFileKey，核心不带备份）：
@@ -64,7 +64,7 @@ object RpgSaveFormat {
 
     /**
      * 转化结果计数。**槽位与文件两种单位并存，字段注释即口径**：
-     * MV 每个槽位可能有多份 `_N` 副本，一次转化只写一个引擎可读的目标文件，其余副本只是留底。
+     * MV/MZ 每个槽位可能有多份 `_N` 副本，一次转化只写一个引擎可读的目标文件，其余副本只是留底。
      */
     data class ConvertResult(
         /** 成功转化的**存档位数**（每个槽位写一个引擎可读的代表文件）。 */
@@ -101,8 +101,9 @@ object RpgSaveFormat {
      *
      * 槽位号与副本序号以下划线分隔，因此 `file12` 整体是槽位号 12，`file1_2` 才是
      * 槽位 1 的副本 2；不需要依赖正则回溯。副本序号必须落在 Int 范围内——超出范围的名字
-     * （如用户自制的时间戳备份 `file1_20240101120000`）按非标准名忽略，不做自动转化，
-     * 避免把外部备份误当成应用自己的留底副本搬走。
+     * （如 `file1_20240101120000`）按非标准名忽略，不做自动转化，避免把外部备份误当成应用
+     * 自己的留底副本搬走；**Int 范围内的数字仍会被当作副本序号**（如 10 位 Unix 秒
+     * `file1_1720000000`），这是已知边界。
      */
     private val STANDARD_STEM_PATTERN = Regex("^($SLOT_BASE_PATTERN)(?:_([1-9]\\d*))?$")
 
@@ -150,10 +151,10 @@ object RpgSaveFormat {
      * `jsonToZip`（`pako.deflate(json, {to:"string", level:1})`）落盘的是二进制流。
      * 互通因此不能只改名，必须在转换层补这一次压缩。
      *
-     * 幂等：入参若已是 deflate 流（首字节为 zlib 头或非 `{`），原样返回——避免把已经转码过的
-     * 文件再压一层（那会让 PC 版读出「压缩过的 JSON」而解析失败）。
+     * 幂等：入参为空、已是 deflate 流或不是首尾配对的明文 JSON 时原样返回——避免把已经
+     * 转码过的文件再压一层（那会让 PC 版读出「压缩过的 JSON」而解析失败）。
      *
-     * @return 转码后的字节；入参为空时返回空数组。
+     * @return 转码后的字节；空输入原样返回空数组。
      */
     fun encodeMzPayload(plainJson: ByteArray): ByteArray {
         if (plainJson.isEmpty() || !looksLikePlainJson(plainJson)) return plainJson
@@ -173,13 +174,16 @@ object RpgSaveFormat {
     /**
      * 把 PC 版/JoiPlay 的 `.rmmzsave` 载荷（deflate 流）转成 Tyranor 侧可读的未压缩 JSON 文本。
      *
-     * 幂等：入参若已是明文 JSON，原样返回（用户从旧版 Tyranor 导出的存档、或 B-2 落地前人工
-     * 改名的文件都可能是这种）。
+     * 幂等：入参若已是**完整**明文 JSON（对象/数组根节点且首尾配对），原样返回（用户从旧版
+     * Tyranor 导出的存档、或 B-2 落地前人工改名的文件都可能是这种）。
      *
-     * @return 解压后的 JSON 文本字节；解压失败时返回 null（调用方应保留源文件并计失败）。
+     * @return 解压后的 JSON 文本字节；空载荷、截断明文或解压失败返回 null
+     *   （调用方应保留源文件并计失败）。
      */
     fun decodeMzPayload(packed: ByteArray): ByteArray? {
-        if (packed.isEmpty()) return packed
+        // 0 字节不是合法 MZ 存档：旧实现原样返回空数组，会让转化把空目标当成功写出，
+        // 同槽位完好的副本反而被留底降级，引擎读到空档。
+        if (packed.isEmpty()) return null
         if (looksLikePlainJson(packed)) return packed
         val inflater = Inflater()
         return try {
@@ -204,24 +208,26 @@ object RpgSaveFormat {
     }
 
     /**
-     * 是否为明文 JSON 载荷。
-     *
-     * 根节点可能是**对象或数组**：`global` 存档就是数组（MZ 的 `DataManager._globalInfo`
-     * 初始化为 `[]`，`saveGlobalInfo` 原样存它）。只认 `{` 会让数组根节点的 `global`
-     * 在导出时不被压缩、在导入时被当作坏载荷拒绝。
-     *
-     * 判据：zlib 容器首字节固定 `0x78`（CM=8, CINFO=7），raw deflate 首字节低 3 位为
-     * BFINAL+BTYPE（BTYPE ∈ 00/01/10），即首字节低 4 位恒为 8；而 `'{'` = 0x7B（mod 8 = 3）、
-     * `'['` = 0x5B（低 4 位 = 0xB），**都不可能** collide。因此只判首字节即可，无需尝试解压。
+     * 是否为明文 JSON 载荷：根节点可能是对象或数组（`global` 存档就是数组，MZ 的
+     * `DataManager._globalInfo` 初始化为 `[]`），且必须**首尾配对**——只看首字节会把截断的
+     * 明文（`{"system":`）当成合法存档。MZ 的 deflate 使用 zlib 容器（首字节 `0x78`），
+     * 与 `{`（0x7B）/`[`（0x5B）不会混淆，因此无需先尝试解压。
      */
-    private fun looksLikePlainJson(payload: ByteArray): Boolean =
-        payload.isNotEmpty() && (payload[0] == '{'.code.toByte() || payload[0] == '['.code.toByte())
+    private fun looksLikePlainJson(payload: ByteArray): Boolean {
+        val first = payload.firstOrNull { !it.isJsonWhitespace() }?.toInt() ?: return false
+        val last = payload.lastOrNull { !it.isJsonWhitespace() }?.toInt() ?: return false
+        return (first == '{'.code && last == '}'.code) || (first == '['.code && last == ']'.code)
+    }
+
+    private fun Byte.isJsonWhitespace(): Boolean =
+        this == ' '.code.toByte() || this == '\n'.code.toByte() ||
+            this == '\r'.code.toByte() || this == '\t'.code.toByte()
 
     // ===== 路径解析 =====
 
     /**
-     * Tyranor 侧存档目录（engine 宿主 resolveSaveDirectory 读写处）：`<游戏根>/savedata`。
-     * 检测、转化、导出、列表以本函数为唯一来源，避免多套路径漂移。
+     * Tyranor 侧默认存档目录（engine 宿主 resolveSaveDirectory 的默认值）：`<游戏根>/savedata`。
+     * 独立存档开启时检测/转化必须使用生效目录，本函数只是默认路径。
      */
     fun saveDirectory(gameRoot: File): File = File(gameRoot, "savedata")
 
@@ -415,6 +421,9 @@ object RpgSaveFormat {
         return parsed.base + "_" + index + ext + (if (parsed.isBackup) ".bak" else "")
     }
 
+    /** 留底编号搜索上限：极端目录（上万同名冲突）下放弃而不是无限扫描。 */
+    private const val MAX_BACKUP_INDEX = 10_000
+
     /**
      * 在 [dir] 里为留底文件 [name] 选一个不冲突的名字（转化与同步共用，避免两套编号规则漂移）：
      * - `canonicalize = true` 且 [name] 是标准存档名：先收敛回规范名，再顺延 `_1`/`_2`，
@@ -432,6 +441,7 @@ object RpgSaveFormat {
             var target = File(dir, canonical)
             var index = 1
             while (target.exists()) {
+                if (index > MAX_BACKUP_INDEX) return null
                 val next = standardNameWithCopyIndex(canonical, index, engine) ?: return null
                 target = File(dir, next)
                 index++
@@ -441,6 +451,7 @@ object RpgSaveFormat {
         var target = File(dir, name)
         var index = 1
         while (target.exists()) {
+            if (index > MAX_BACKUP_INDEX) return null
             val dot = name.lastIndexOf('.')
             target = File(
                 dir,
@@ -452,9 +463,10 @@ object RpgSaveFormat {
     }
 
     /**
-     * 同槽位代表文件的优先顺序：**无后缀规范名优先**（那是引擎/PC 实际读写的名字，
-     * 只有它能被 JoiPlay/PC 读到）；只有副本时取修改时间较新者，避免把刷新过 mtime 的
-     * 旧留底当成最新进度。时间相同再按副本序号、文件名，保证跨文件系统枚举顺序稳定。
+     * 同槽位代表文件的优先顺序：**无 `_N` 后缀的规范名优先**（那是引擎/PC 实际读写的名字，
+     * 只有它能被 JoiPlay/PC 读到；`.bak` 备份槽位同理）。没有规范名时副本之间按修改时间较新者优先；
+     * mtime 只是启发式（从 `original/` 恢复的副本可能被复制操作刷新），故它永远不能压过规范名。
+     * 时间相同再按副本序号、文件名，保证跨文件系统枚举顺序稳定。
      *
      * 只比较同一槽位的候选；调用方先用 [standardSlots] 分组（对整目录排序也不影响同槽位内
      * 的相对顺序，但跨槽位顺序无意义）。
@@ -465,7 +477,10 @@ object RpgSaveFormat {
             .thenBy { standardCopyIndex(it.name, engine) ?: Int.MAX_VALUE }
             .thenBy { it.name.lowercase(Locale.ROOT) }
 
-    /** 标准文件名 → Tyranor 文件名（`_N` 副本按其槽位的规范名）；不匹配返回 null。 */
+    /**
+     * 标准文件名（含 `_N` 副本，按其槽位的规范名）→ **legacy** Tyranor 文件名（MV 为
+     * `RPG FileN.bin`）；不匹配返回 null。MV 实际写入的确定性哈希名见 [tyranorFileNameForStandard]。
+     */
     fun standardToTyranor(name: String, engine: EngineType): String? {
         val parsed = parseStandardName(name, engine) ?: return null
         val base = tyranorBase(parsed.base, engine) ?: return null

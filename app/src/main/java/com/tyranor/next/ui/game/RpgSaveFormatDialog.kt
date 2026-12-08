@@ -137,8 +137,9 @@ internal fun RpgSaveFormat.Detection.dialogArgs(): Pair<Int, Int> =
  * 如实报告，避免把「部分失败」显示为成功（`op == null` 表示转化过程整体抛错；
  * [EngineLauncher.RpgSaveOpResult.Busy] 表示游戏仍在运行，未触碰存档）。
  *
- * 没有转化产物时（`converted == 0 && failed == 0`：全部槽位目标已存在，或检测后源文件已消失）
- * 显示 [nothingToConvertMessage]，不能落到失败文案：那只表示「没有需要转化的东西」，不是转化失败。
+ * 没有转化产物时（`converted == 0 && failed == 0`）区分两种情况：全部槽位目标已存在
+ * （`skipped > 0`，源文件已移入 `original/`）用 [skippedFormat] 如实说明；仅检测后源文件消失
+ * 才显示 [nothingToConvertMessage]。不能落到失败文案：那只表示「没有需要转化的东西」，不是转化失败。
  */
 internal fun rpgConvertResultMessage(
     op: EngineLauncher.RpgSaveOpResult<RpgSaveFormat.ConvertResult>?,
@@ -146,6 +147,7 @@ internal fun rpgConvertResultMessage(
     withFailuresFormat: String,
     failedMessage: String,
     busyMessage: String,
+    skippedFormat: String,
     nothingToConvertMessage: String,
 ): String = when (op) {
     null -> failedMessage
@@ -155,6 +157,7 @@ internal fun rpgConvertResultMessage(
         op.value.failed == 0 && op.value.converted > 0 -> convertedFormat.format(op.value.converted)
         op.value.converted > 0 -> withFailuresFormat.format(op.value.converted, op.value.failed)
         op.value.failed > 0 -> failedMessage
+        op.value.skipped > 0 -> skippedFormat.format(op.value.skipped)
         else -> nothingToConvertMessage
     }
 }
