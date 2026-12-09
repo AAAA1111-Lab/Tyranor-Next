@@ -1,7 +1,7 @@
 # System3.x（xsystem35-sdl2）内置引擎接入方案
 
 > 状态：**已实施（一期，2026-10-13）**
-> 上游：`kichikuou/xsystem35-sdl2`（GPL-2.0-or-later）；本地构建来源为 fork [Weiss-UltimateSavior/xsystem35-sdl2](https://github.com/Weiss-UltimateSavior/xsystem35-sdl2)（固定 commit `021536f`，SDL2 路径最远基线，上游其后 Android 迁 SDL3；主仓另有五个自维护源码补丁，见 `engine/xsystem35/source-patches/`）；**引擎与依赖源码不 vendored 进主仓**（构建时由 `engine/xsystem35/scripts/build-xsys35.sh` 准备到仓库外目录，见 `engine/xsystem35/BUILD.md`）
+> 上游：`kichikuou/xsystem35-sdl2`（GPL-2.0-or-later）；本地构建来源为 fork [Weiss-UltimateSavior/xsystem35-sdl2](https://github.com/Weiss-UltimateSavior/xsystem35-sdl2)（固定 commit `021536f`，SDL2 路径最远基线，上游其后 Android 迁 SDL3；主仓另有六个自维护源码补丁，见 `engine/xsystem35/source-patches/`）；**引擎与依赖源码不 vendored 进主仓**（构建时由 `engine/xsystem35/scripts/build-xsys35.sh` 准备到仓库外目录，见 `engine/xsystem35/BUILD.md`）
 > 结论摘要：**内置 host 路线**（SDLActivity 主循环宿主）＋ **xsystem35 及其依赖源码不 vendored 进主仓（构建时由脚本准备到仓库外）、CMake 预构建入库**（jniLibs 直打包）＋ **SDL2 2.32.10 Java 层生成到 `org.libsdl.app32` 新包**（现有 `org.libsdl.app` 为 ONS 专用的 2.26.3，其 onCreate 版本硬校验与 2.32.10 native 必然冲突，不可复用，见 §3.4）。
 > 一期范围 = 扫描识别 + 启动 + 存档镜像 + 基础显示/音频设置 + 真机验收；不含 CD 镜像安装（用户按 xsystem35 ZIP 目录格式放置游戏即可）。
 

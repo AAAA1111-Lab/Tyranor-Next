@@ -117,7 +117,7 @@
 | RealLive / AVG32 / UK2 | RealLive 的 `SEEN.TXT` 完整目录表及有效场景头，或 `Gameexe.ini` 与非空 `SEEN####.TXT`。AVG32 的 `PACL` 场景档或三位数散装场景。UK2 的 `UK2.CFG` 与 `.MES` 等 | 内置 game_launcher + siglus 运行库（CPU 帧缓冲） |
 | FVP | `.hcb/.bch` 脚本与资源包 | 内置 rfvp。优先运行 `.bch`，其次 `.hcb`。运行库扫描脚本和 `.bin` 资源包时跳过 macOS 生成的 `._` 元数据文件。 |
 | CMVS | `data/pack/script.cpz` + 唯一 `start.ps3/ps2/pss`；单游戏引擎设置提供 26 个登记配置（含《アオイトリ》v1.03），直接按所选配置启动并跳过识别哈希 | 内置 cmvs-rs（NativeActivity + loader），需 Vulkan，支持游戏内存档备注输入、单显示器模式及点采样、双线性、Keys 双三次和 Lanczos4 缩放 |
-| System35 / System4 | ALD、System39 特征 / `System40.ini`、`AliceStart.ini` 或带有效文件头的 AIN | 内置 xsystem35 / xsystem4，两类独立识别 |
+| System35 / System4 | ALD、System39 特征 / `System40.ini`、`AliceStart.ini` 或带有效文件头的 AIN | 内置 xsystem35 / xsystem4，两类独立识别。System35 的剧本文本支持 Shift_JIS / UTF-8 / GBK 三种编码，按 `.ain` 消息表、首条执行的消息、窗口标题三处判定，游戏自己发过 `ZU` 时以游戏声明为准；判定按语料统计，极短或高度歧义的文本仍可能判错 |
 | SystemNNN | 游戏根目录下的 `spt/sys.spt`，不区分大小写 | 内置 SystemNNN-Emberfall。TYN 提供全局和单游戏显示设置 |
 | Ethornell / BGI | BGI 特征与资源组合 | 内置实验宿主，见第 10 节 |
 | SoftPAL | `data/archive.dat`；根 `archive.dat` 或 `Script.src`；`data.pac`/`csv.pac` 配合根 `koikake.exe`/`PAL.dll`；`File/Text/Mem/Point.dat` 四类中至少三类。`SYSTEM.INI` 不作为判据 | 内置 sena-rs 宿主（`libsena.so`），实验接入，见第 10 节 |
