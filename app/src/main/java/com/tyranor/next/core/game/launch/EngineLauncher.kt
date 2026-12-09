@@ -910,6 +910,8 @@ object EngineLauncher {
                 }
                 val dirs = effectiveRpgSaveScanDirs(context, game, root.absolutePath)
                     ?: return@synchronized RpgSaveOpResult.SaveDirUnavailable
+                // 转化会移动标准侧源文件并写生效目录，由 convert 内部自持 INTEROP_LOCK（可重入），
+                // 与外层 perGameLock 构成 perGameLock → INTEROP_LOCK（与同步一致，无死锁环）。
                 RpgSaveOpResult.Done(
                     RpgSaveFormatConverter.convert(outputDir = dirs.first(), sourceDirs = dirs, engine = game.engine),
                 )
