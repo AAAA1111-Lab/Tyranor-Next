@@ -1,6 +1,9 @@
 /*
- * 针对 0003 的决定性测试：以真实 .ain 为种子，做截断 / 位翻转 / 长度字段破坏，
- * 在 ASan+UBSan 下反复调用 s39ain_init()。任何越界读写都会被抓到。
+ * `.ain` 加载器（0003）的畸形输入测试。
+ *   1) 截断：0..20 逐字节 + 若干等分点 + 恰好全长
+ *   2) 位翻转：整文件随机翻转若干位
+ *   3) 长度字段极端值：前 SWEEP 字节内每个 4 字节对齐位置，依次写入极端值
+ * ASan + UBSan 下运行；任何越界读写都会中止并打印。
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,8 +20,9 @@ void sys_setDefaultCharacterEncoding(CharacterEncoding e, bool locked) { (void)e
 bool sys_isCharacterEncodingLocked(void) { return enc_locked != 0; }
 
 #define MAXINPUT (4 * 1024 * 1024)
+#define SWEEP    4096
 
-static unsigned long long rng_state = 0x9E3779B97F4A7C15ULL;
+static unsigned long long rng_state = 0x2545F4914F6CDD1DULL;
 static unsigned rnd(void) {
     rng_state ^= rng_state << 13;
     rng_state ^= rng_state >> 7;
@@ -33,8 +37,16 @@ static void write_file(const char *path, const uint8_t *data, size_t len) {
     fclose(f);
 }
 
+static int run_one(const char *tmp, const uint8_t *data, size_t len) {
+    write_file(tmp, data, len);
+    S39AIN ain;
+    memset(&ain, 0, sizeof ain);
+    if (s39ain_init(tmp, &ain)) { s39ain_reset(&ain); return 1; }
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    int rounds = argc > 1 ? atoi(argv[1]) : 200;
+    int rounds = argc > 1 ? atoi(argv[1]) : 400;
     const char *seed_path = argc > 2 ? argv[2] : "/sdcard/Test/escalayer/System39.ain";
     const char *tmp = "/data/local/tmp/mut.ain";
 
@@ -46,20 +58,22 @@ int main(int argc, char **argv) {
     printf("seed=%s bytes=%zu\n", seed_path, seedlen);
 
     uint8_t *work = malloc(MAXINPUT);
-    int accepted = 0, rejected = 0;
+    int acc = 0, rej = 0;
 
-    /* 1) 截断：从头部到全长，均匀取点 */
-    size_t step = seedlen / 400 ? seedlen / 400 : 1;
-    for (size_t cut = 16; cut <= seedlen; cut += step) {
-        write_file(tmp, seed, cut);
-        S39AIN ain;
-        memset(&ain, 0, sizeof ain);
-        if (s39ain_init(tmp, &ain)) { accepted++; s39ain_reset(&ain); } else rejected++;
+    /* 1) 截断：0..20 逐字节，然后等分点，最后恰好全长 */
+    for (size_t cut = 0; cut <= 20 && cut <= seedlen; cut++) {
+        if (run_one(tmp, seed, cut)) acc++; else rej++;
     }
-    printf("truncation: accepted=%d rejected=%d\n", accepted, rejected);
+    size_t step = seedlen / 400 ? seedlen / 400 : 1;
+    for (size_t cut = 21; cut < seedlen; cut += step) {
+        if (run_one(tmp, seed, cut)) acc++; else rej++;
+    }
+    if (run_one(tmp, seed, seedlen)) acc++; else rej++;      /* 恰好全长 */
+    printf("truncation: accepted=%d rejected=%d (total %d, incl. 0..20 and full length)\n",
+           acc, rej, acc + rej);
 
-    /* 2) 位翻转：真实文件里随机改若干字节（长度字段自然被覆盖） */
-    accepted = rejected = 0;
+    /* 2) 位翻转 */
+    acc = rej = 0;
     for (int r = 0; r < rounds; r++) {
         memcpy(work, seed, seedlen);
         int flips = 1 + (int)(rnd() % 24);
@@ -67,32 +81,27 @@ int main(int argc, char **argv) {
             size_t pos = rnd() % seedlen;
             work[pos] ^= (uint8_t)(1u << (rnd() % 8));
         }
-        write_file(tmp, work, seedlen);
-        S39AIN ain;
-        memset(&ain, 0, sizeof ain);
-        if (s39ain_init(tmp, &ain)) { accepted++; s39ain_reset(&ain); } else rejected++;
+        if (run_one(tmp, work, seedlen)) acc++; else rej++;
     }
-    printf("bitflip: rounds=%d accepted=%d rejected=%d\n", rounds, accepted, rejected);
+    printf("bitflip: rounds=%d accepted=%d rejected=%d\n", rounds, acc, rej);
 
-    /* 3) 头部附近的长度字段暴力替换（前 64 字节里的每个位置写成极端值） */
-    accepted = rejected = 0;
-    const uint32_t extremes[] = { 0, 1, 0x7f, 0x80, 0xff, 0x100, 0xffff, 0x7fffffff, 0xffffffffu };
-    for (size_t pos = 16; pos < 64 && pos + 4 <= seedlen; pos++) {
-        for (size_t ei = 0; ei < sizeof(extremes) / sizeof(extremes[0]); ei++) {
+    /* 3) 长度字段极端值：前 SWEEP 字节内每个 4 字节对齐位置 */
+    static const uint32_t extremes[] = { 0, 1, 0x7f, 0x80, 0xff, 0x100, 0xffff, 0x7fffffff, 0xffffffffu };
+    const size_t next = sizeof(extremes) / sizeof(extremes[0]);
+    acc = rej = 0;
+    size_t limit = seedlen < SWEEP ? seedlen : SWEEP;
+    for (size_t pos = 16; pos + 4 <= limit; pos += 4) {
+        for (size_t ei = 0; ei < next; ei++) {
             memcpy(work, seed, seedlen);
             memcpy(work + pos, &extremes[ei], 4);
-            write_file(tmp, work, seedlen);
-            S39AIN ain;
-            memset(&ain, 0, sizeof ain);
-            if (s39ain_init(tmp, &ain)) { accepted++; s39ain_reset(&ain); } else rejected++;
+            if (run_one(tmp, work, seedlen)) acc++; else rej++;
         }
     }
-    printf("length-table: accepted=%d rejected=%d\n", accepted, rejected);
+    printf("length-table: offsets=%zu cases=%d accepted=%d rejected=%d\n",
+           (limit > 16 ? (limit - 16 + 3) / 4 : 0), acc + rej, acc, rej);
 
     free(seed);
     free(work);
-    printf("RESULT: no crash under sanitizers\n");
+    printf("RESULT no crash under sanitizers\n");
     return 0;
 }
-
-

@@ -1,4 +1,4 @@
-From 44509d71ff0053ee9d52001d75871e9a024dea61 Mon Sep 17 00:00:00 2001
+From e900b754125a9be2458190e9d4fecec473b6c279 Mon Sep 17 00:00:00 2001
 From: kk208p <kk208p@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:50:24 +0800
 Subject: [PATCH] Harden the bounds and GBK patches against the review findings
@@ -85,21 +85,31 @@ Probe timing
   claimed kana counted, but only kanji ranges were matched, so kana-only
   messages never produced evidence. Full-width alphanumerics
   (0x824F-0x8258, 0x8260-0x8279, 0x8281-0x829A) stay outside.
+
+Locked-session short circuit
+- sys_addMsg and commandMT checked the encoding but not the lock, so a
+  session where the game declared its encoding (ZU) still ran the text
+  gate and the GBK detector on every message. Restore the early exit;
+  probe_message_encoding already had it.
+- cmd_check.c: the comment claimed a message is never judged twice. The
+  shared flag only prevents a double claim; when the pre-read declines,
+  sys_addMsg judges the same message again. Measured cost about 130 ns
+  per call, so the note now states the real invariant.
 ---
  src/cmd2F.c     |  7 +++-
- src/cmd_check.c | 19 +++++++---
+ src/cmd_check.c | 22 +++++++++---
  src/cmdl.c      | 14 ++++++--
- src/cmdm.c      |  7 +++-
+ src/cmdm.c      |  8 ++++-
  src/cmdu.c      | 18 ++++++++--
  src/cmdz.c      | 14 ++++++--
  src/font.c      | 37 ++++++++++++++-----
- src/nact.c      | 67 ++++++++++++++++++++++++++++++++---
+ src/nact.c      | 68 ++++++++++++++++++++++++++++++++---
  src/nact.h      |  2 ++
  src/s39ain.c    | 58 ++++++++++++++++++++++++------
  src/utfsjis.c   | 94 +++++++++++++++++++++++++++++++++++++++++++++++--
  src/utfsjis.h   |  2 ++
  src/variable.c  |  2 +-
- 13 files changed, 304 insertions(+), 37 deletions(-)
+ 13 files changed, 309 insertions(+), 37 deletions(-)
 
 diff --git a/src/cmd2F.c b/src/cmd2F.c
 index 5c7534e..5278710 100644
@@ -123,7 +133,7 @@ index 5c7534e..5278710 100644
  
  void commands2F4A() {
 diff --git a/src/cmd_check.c b/src/cmd_check.c
-index 9b5c2a9..6d92585 100644
+index 9b5c2a9..9415ac5 100644
 --- a/src/cmd_check.c
 +++ b/src/cmd_check.c
 @@ -166,7 +166,9 @@ static void undeferr() {
@@ -137,7 +147,7 @@ index 9b5c2a9..6d92585 100644
  		return;
  	int page_size = sl_sco_size;
  	int pos = sl_getIndex();
-@@ -185,9 +187,18 @@ static void probe_message_encoding(int c0) {
+@@ -185,9 +187,21 @@ static void probe_message_encoding(int c0) {
  		b = sl_getcAt(pos++);
  	}
  	probe[n] = '\0';
@@ -145,9 +155,12 @@ index 9b5c2a9..6d92585 100644
 -		sys_setDefaultCharacterEncoding(GBK, false);
 -	}
 +	/*
-+	 * 这一段没有非 ASCII 字节时不能消耗探测机会：纯 ASCII 的消息既不能证明是 GBK，
-+	 * 也不能证明不是，后面的消息仍需要机会。与消息分发（sys_addMsg）共享同一个探测点，
-+	 * 同一条消息不会既在这里预读、又在那里再探一次。
++	 * 这一段没有文字证据时不能消耗探测机会：纯 ASCII 的消息既不能证明是 GBK，
++	 * 也不能证明不是，后面的消息仍需要机会。
++	 *
++	 * 与消息分发（sys_addMsg）共享同一个探测标志。注意这个标志保证的是**不会被认领两次**，
++	 * 不是「不会被判定两次」：这里没认领时，同一条消息随后进 sys_addMsg 还会再过一遍门与判定。
++	 * 代价是每条消息最多两次判定（实测 ~130 ns/次，整张表毫秒级），换的是「判不清可以重试」。
 +	 */
 +	/* 只有全角数字（引擎自己输出的「１２３」）不算证据，见 cjk_has_text_evidence */
 +	if (!cjk_has_text_evidence(probe))
@@ -203,10 +216,10 @@ index 18a2ea7..b0cbcfb 100644
 +	free(title);
  }
 diff --git a/src/cmdm.c b/src/cmdm.c
-index a73b660..8d14ed0 100644
+index a73b660..ca96560 100644
 --- a/src/cmdm.c
 +++ b/src/cmdm.c
-@@ -153,7 +153,12 @@ void commandMT(char terminator) {
+@@ -153,7 +153,13 @@ void commandMT(char terminator) {
  	/* ウインドウのタイトル文字列を設定する */
  	const char *str = sl_getString(terminator);
  	
@@ -215,7 +228,8 @@ index a73b660..8d14ed0 100644
 +	 * 与消息探测一致：编码已定、或标题里没有真正文字（纯 ASCII、只有全角数字）时不消耗这次机会；
 +	 * 认领同样放在判定之后，判不清就不算用掉机会。
 +	 */
-+	if (nact->encoding == SHIFT_JIS && cjk_has_text_evidence((const uint8_t *)str) &&
++	if (nact->encoding == SHIFT_JIS && !sys_isCharacterEncodingLocked() &&
++			cjk_has_text_evidence((const uint8_t *)str) &&
 +			cjk_looks_like_gbk((const uint8_t *)str) && sys_claimEncodingProbe(true)) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  	}
@@ -370,7 +384,7 @@ index d5291e0..adffd55 100644
  		if (cjk)
  			face = cjk;
 diff --git a/src/nact.c b/src/nact.c
-index 0c3380e..3fe88b3 100644
+index 0c3380e..da494bb 100644
 --- a/src/nact.c
 +++ b/src/nact.c
 @@ -60,6 +60,15 @@ MG コマンド: 表示時の ZH に依存
@@ -389,7 +403,7 @@ index 0c3380e..3fe88b3 100644
  
  /* ゲームシステム情報 */
  static NACTINFO nactprv;
-@@ -83,20 +92,62 @@ void sys_setDefaultCharacterEncoding(CharacterEncoding encoding, bool locked) {
+@@ -83,20 +92,63 @@ void sys_setDefaultCharacterEncoding(CharacterEncoding encoding, bool locked) {
  	sys_setCharacterEncoding(encoding);
  }
  
@@ -449,12 +463,13 @@ index 0c3380e..3fe88b3 100644
 +	 * 先认领再判定的话，这种句子会把整局唯一一次机会用掉，后面再出现可判定的长句也
 +	 * 没机会了——0006 之前每条消息都会重试，正是靠这个才纠得回来。
 +	 */
-+	if (nact->encoding == SHIFT_JIS && cjk_has_text_evidence((const uint8_t *)str) &&
++	if (nact->encoding == SHIFT_JIS && !sys_isCharacterEncodingLocked() &&
++			cjk_has_text_evidence((const uint8_t *)str) &&
 +			cjk_looks_like_gbk((const uint8_t *)str) && sys_claimEncodingProbe(false)) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  	}
  
-@@ -170,8 +221,16 @@ void nact_init() {
+@@ -170,8 +222,16 @@ void nact_init() {
  	nact->callback = nact_callback;
  	nact->is_va_animation = false;
  	nact->is_cursor_animation = false;

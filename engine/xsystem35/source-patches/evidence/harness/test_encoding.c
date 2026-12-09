@@ -15,16 +15,24 @@ static void fail(const char *what, const char *detail) {
     failures++;
 }
 
+/* 完整 UTF-8 校验：拒绝 overlong、代理对、>U+10FFFF、截断 */
 static int utf8_ok(const uint8_t *s) {
     while (*s) {
         if (*s < 0x80) { s++; continue; }
+        uint32_t cp;
         int n;
-        if ((*s & 0xe0) == 0xc0 && *s >= 0xc2) n = 2;
-        else if ((*s & 0xf0) == 0xe0) n = 3;
-        else if ((*s & 0xf8) == 0xf0 && *s <= 0xf4) n = 4;
-        else return 0;
-        for (int i = 1; i < n; i++)
+        if (*s >= 0xc2 && *s <= 0xdf) { cp = *s & 0x1f; n = 2; }
+        else if (*s >= 0xe0 && *s <= 0xef) { cp = *s & 0x0f; n = 3; }
+        else if (*s >= 0xf0 && *s <= 0xf4) { cp = *s & 0x07; n = 4; }
+        else return 0;                       /* C0/C1 overlong、F5+ 越界 */
+        for (int i = 1; i < n; i++) {
             if ((s[i] & 0xc0) != 0x80) return 0;
+            cp = (cp << 6) | (s[i] & 0x3f);
+        }
+        if (n == 3 && cp < 0x800) return 0;                    /* overlong */
+        if (n == 4 && cp < 0x10000) return 0;                  /* overlong */
+        if (cp >= 0xd800 && cp <= 0xdfff) return 0;            /* 代理对 */
+        if (cp > 0x10ffff) return 0;                           /* 越界 */
         s += n;
     }
     return 1;
@@ -153,15 +161,34 @@ static void fuzz(int iterations) {
     if (bad_utf8) fail("fuzz", "decoder emitted invalid UTF-8");
 }
 
+
+/* 明确覆盖单字节 €(0x80) 与 U+30FB 的往返，这两者不在上面的二字节循环里 */
+static void special_paths(void) {
+    uint8_t *u = gbk2utf((const uint8_t *)"\x80");
+    if (!u) { fail("gbk2utf(0x80)", "NULL"); return; }
+    if (strcmp((const char *)u, "\xe2\x82\xac") != 0) fail("gbk2utf(0x80)", "not U+20AC");
+    uint8_t *back = utf2gbk(u);
+    if (!back || strcmp((const char *)back, "\x80") != 0) fail("utf2gbk(U+20AC)", "not 0x80");
+    free(u); free(back);
+
+    /* U+30FB 既是真实字符 0x8145，又是 Shift_JIS 的未定义哨兵 */
+    uint8_t *k = utf2sjis((const uint8_t *)"\xe3\x83\xbb");
+    if (!k || strcmp((const char *)k, "\x81\x45") != 0) fail("utf2sjis(U+30FB)", "not 0x8145");
+    free(k);
+    printf("special paths: U+20AC <-> 0x80, U+30FB -> 0x8145 ok\n");
+}
 int main(int argc, char **argv) {
     int iters = argc > 1 ? atoi(argv[1]) : 50000;
     printf("== xsys35 encoding harness (UBSan build) ==\n");
     utf8_sources();
     roundtrip();
     codeconv_paths();
+    special_paths();
     fuzz(iters);
     printf(failures ? "\nRESULT: %d FAILURE(S)\n" : "\nRESULT: ALL OK\n", failures);
     return failures ? 1 : 0;
 }
+
+
 
 

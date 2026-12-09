@@ -304,7 +304,7 @@ cp $BUILD/SDL2/libSDL2x.so \
 
 | 产物 | 体积（strip 后） | SHA-256 |
 | --- | --- | --- |
-| `libxsystem35.so` | 1 741 168 B（≈1.74 MB） | `d8711c99d9a6423934c6ef19122ace8867967db46051e6f9dabff53d51ab7114` |
+| `libxsystem35.so` | 1 741 184 B（≈1.74 MB） | `3fe3b4e5234ca8c7bf1229fa89f79247e3cad6a804ee132c3a76d5f4329a292c` |
 | `libSDL2x.so` | 1 476 240 B（≈1.48 MB） | `cee53fbc5fd41a895658ce98401cd6aa033ad6039b426d4401f9ac1b3caba0c1` |
 | `libSDL2_mixer_xs35.so` | 201 408 B（≈0.20 MB） | `45123e7945ec780a19c41aea102ff893ed700d417b2ea86cc3b736a587afc2fe` |
 
