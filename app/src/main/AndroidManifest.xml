@@ -122,6 +122,10 @@
             android:exported="false"
             android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden" />
         <activity
+            android:name=".ui.settings.DiagnosticsActivity"
+            android:exported="false"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden" />
+        <activity
             android:name=".ui.runtime.EngineModuleManagementActivity"
             android:exported="false"
             android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden" />

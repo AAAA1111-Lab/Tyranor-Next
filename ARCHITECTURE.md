@@ -168,6 +168,12 @@ System4 的 AIN 兼容性检查使用只读 `:xsys4audit` 进程与同一份 `li
 
 WebView 数据目录另行隔离：API 28+ 主进程用 `home` 后缀，`:tyrano` 保留历史默认目录，`:rpgmaker` 自设后缀。更改 profile 或本地 HTTP 端口会影响历史网页存储作用域，须同时评估存档兼容。
 
+### 诊断日志与退出归并
+
+应用与内置引擎统一由 `engine/com.core.diagnostics.Diagnostics` 接收类型化事件。`TyranorNextApplication` 在主进程分流之前安装采集，各进程持有有界队列，后台将事件提交为应用私有滚动分片。JVM 未捕获异常和即将结束进程的宿主使用独立槽。`app/core/diagnostics` 负责主进程系统退出归并、快照、清空与 SAF ZIP 导出，UI 只调用 core。 [公共采集方法](engine/src/main/java/com/core/diagnostics/Diagnostics.kt) · [主进程归并](app/src/main/java/com/tyranor/next/core/diagnostics/DiagnosticExits.kt)
+
+启动器在准备阶段分配诊断 ID，经 `LaunchContract` 传给内置宿主。会话缓存、回退或转发采用实际宿主归属。SystemNNN 的任务回调携带各自启动上下文，但其共享进程的崩溃身份只绑定引擎，不用最后创建的任务推断崩溃归属。Android 11+ 按进程实例摘要或有限本地证据关联系统退出。清空原子推进采集代际，普通写入与系统导入在提交时校验代际，崩溃槽由读取端同样校验。 [存储实现](engine/src/main/java/com/core/diagnostics/DiagnosticStore.kt)
+
 ## 6. 资源与原生构建链
 
 | 源头 | 生成/消费方式 |

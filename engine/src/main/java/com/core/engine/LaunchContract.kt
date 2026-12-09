@@ -24,6 +24,18 @@ object LaunchContract {
     const val GAMES_TITLE = "games_title"
     const val GAME_COVER_URI = "gameCoverUri"
     const val STARTUP_APP_ICON = "startupAppIcon"
+    const val DIAGNOSTIC_LAUNCH_ID = "diagnosticLaunchId"
+    const val DIAGNOSTIC_ENGINE = "diagnosticEngine"
+    const val DIAGNOSTIC_ATTEMPT = "diagnosticAttempt"
+    const val DIAGNOSTIC_OPERATION_ID = "diagnosticOperationId"
+
+    @JvmStatic fun forwardDiagnostics(source: Intent, destination: Intent) {
+        val diagnostics = com.core.diagnostics.DiagnosticContext.fromIntent(source)
+        destination.putExtra(DIAGNOSTIC_LAUNCH_ID, diagnostics.launchId)
+        destination.putExtra(DIAGNOSTIC_ENGINE, diagnostics.engine)
+        destination.putExtra(DIAGNOSTIC_OPERATION_ID, diagnostics.operationId)
+        diagnostics.attempt?.let { destination.putExtra(DIAGNOSTIC_ATTEMPT, it) }
+    }
     /** Stable identifier shared by activities belonging to one game launch for playtime attribution. */
     const val PLAYTIME_SESSION_ID = "playtimeSessionId"
     /** Monotonic launch ordering timestamp shared by activities in a playtime session. */

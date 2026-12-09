@@ -17,6 +17,8 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import com.core.diagnostics.DiagnosticDetails;
+import com.core.engine.EngineHostDiagnostic;
 import android.webkit.WebViewClient;
 import android.widget.LinearLayout;
 
@@ -88,6 +90,7 @@ public final class Xs4ManualActivity extends Activity {
         File manualDir = absoluteFileExtra(EXTRA_MANUAL_DIR);
         File index = absoluteFileExtra(EXTRA_INDEX_PATH);
         if (!isValidEntry(gameDir, manualDir, index)) {
+            EngineHostDiagnostic.ENGINE_MANUAL_UNAVAILABLE.record(this);
             finish();
             return;
         }
@@ -142,6 +145,7 @@ public final class Xs4ManualActivity extends Activity {
                             return new WebResourceResponse(manualMimeType(file), null, 200, "OK",
                                     MANUAL_HEADERS, new FileInputStream(file));
                         } catch (IOException | SecurityException e) {
+                            EngineHostDiagnostic.ENGINE_MANUAL_UNAVAILABLE.record(Xs4ManualActivity.this, DiagnosticDetails.fromException(e));
                             Log.w(TAG, "Manual resource could not be opened", e);
                         }
                     }

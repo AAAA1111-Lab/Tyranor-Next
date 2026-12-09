@@ -1,5 +1,7 @@
 package com.tyranor.next.core.game.scan
 
+import com.tyranor.next.core.diagnostics.AppDiagnosticOperation
+import com.tyranor.next.core.diagnostics.AppDiagnostics
 import com.core.xsys4.Xs4Entry
 import android.content.Context
 import android.net.Uri
@@ -325,11 +327,9 @@ object EngineScanner {
                     scanRootIncremental(context, safSession, rootNode, 0, maxDepth, known, found, runtimeModules)
                 }
                 // 只有 SAF 不可用时才走真实路径兜底；正常的“没有新游戏”不再重复扫描整棵目录树。
-                if (found.size == beforeCount && (safRoot == null || safSession.queryFailed)) {
-                    GamePathUtils.safUriToPath(root)?.let { path ->
-                        scanRootIncrementalFile(
-                            context, FileScanSession(shiinaRioCatalog, ageCatalog), File(path), 0, maxDepth, known, found, runtimeModules,
-                        )
+                if (safRoot == null || safSession.queryFailed) {
+                    recoverRootScan(rootUri, found.size > beforeCount, shiinaRioCatalog, ageCatalog) { file, fileSession ->
+                        scanRootIncrementalFile(context, fileSession, file, 0, maxDepth, known, found, runtimeModules)
                     }
                 }
             }
@@ -414,13 +414,39 @@ object EngineScanner {
         }
         // SAF 成功但未发现游戏是正常结果，不重复用 File API 扫一遍。
         // 查询异常/权限失效时仍保留 SD 卡真实路径兼容兜底。
-        if (results.isEmpty() && (safRoot == null || safSession.queryFailed)) {
-            GamePathUtils.safUriToPath(rootUriStr)?.let { path ->
-                traverseFileDirectories(context, FileScanSession(shiinaRioCatalog, ageCatalog), File(path), 0, maxDepth, results, runtimeModules)
+        if (safRoot == null || safSession.queryFailed) {
+            recoverRootScan(rootUri, results.isNotEmpty(), shiinaRioCatalog, ageCatalog) { file, fileSession ->
+                traverseFileDirectories(context, fileSession, file, 0, maxDepth, results, runtimeModules)
             }
         }
         val seen = HashSet<String>()
         return results.filter { seen.add(it.uri) }
+    }
+
+    private inline fun recoverRootScan(
+        rootUri: Uri,
+        hasSafResults: Boolean,
+        shiinaRioCatalog: ShiinaRioGameCatalog,
+        ageCatalog: AgeGameCatalog,
+        scanFiles: (File, FileScanSession) -> Unit,
+    ) {
+        if (hasSafResults) {
+            AppDiagnostics.record(AppDiagnosticOperation.GAME_SCAN, "SAF", "PARTIAL_RESULTS", warning = true)
+            return
+        }
+        val path = GamePathUtils.safUriToPath(rootUri.toString())
+        if (path == null) {
+            AppDiagnostics.record(AppDiagnosticOperation.GAME_SCAN, "SAF", "ROOT_UNAVAILABLE")
+            return
+        }
+        val file = File(path)
+        val session = FileScanSession(shiinaRioCatalog, ageCatalog)
+        scanFiles(file, session)
+        if (!file.isDirectory || session.queryFailed) {
+            AppDiagnostics.record(AppDiagnosticOperation.GAME_SCAN, "FILE", "DIRECTORY_UNAVAILABLE")
+        } else if (rootUri.scheme == "content") {
+            AppDiagnostics.record(AppDiagnosticOperation.GAME_SCAN, "SAF", "FILE_FALLBACK", warning = true)
+        }
     }
 
     private fun traverseDirectories(
@@ -536,6 +562,7 @@ object EngineScanner {
                     }
                 }
             }.onFailure { error ->
+                if (error is java.util.concurrent.CancellationException) throw error
                 queryFailed = true
                 Log.w(TAG, "Unable to query SAF directory ${dir.uri}", error)
             }.getOrDefault(emptyList())
@@ -869,8 +896,14 @@ object EngineScanner {
         private val childrenCache = HashMap<String, Array<File>>()
         private val headCache = HashMap<String, ByteArray?>()
 
+        var queryFailed: Boolean = false
+            private set
+
         fun children(dir: File): Array<File> = childrenCache.getOrPut(dir.absolutePath) {
-            dir.listFiles() ?: emptyArray()
+            dir.listFiles() ?: run {
+                queryFailed = true
+                emptyArray()
+            }
         }
 
         /** Bounded content evidence for the engine scanners. */
