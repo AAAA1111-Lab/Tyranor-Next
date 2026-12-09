@@ -1,6 +1,6 @@
-From 6617ed3636fdf1c5cab72f6d972ca01061b26b30 Mon Sep 17 00:00:00 2001
+From 71fa5827de2e17fbed84b430335457d24af40bd4 Mon Sep 17 00:00:00 2001
 From: kk208p <kk208p@users.noreply.github.com>
-Date: Wed, 9 Dec 2026 16:45:28 +0800
+Date: Wed, 9 Dec 2026 20:50:24 +0800
 Subject: [PATCH] Harden the bounds and GBK patches against the review findings
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -10,7 +10,7 @@ Dangling pointers
 - cmdu.c, cmd2F.c, cmdl.c: two consecutive sl_getString calls share one
   growing buffer, so a realloc in the second call invalidates the first
   pointer that TRACE_UNIMPLEMENTED still passes to sys_message. Copy the
-  first string, check strdup for NULL, free after use. Fixes UP3/UP,
+  first string, check strdup for NULL, free after use. Covers UP3/UP,
   sysAddWebMenu, LXG and LXF.
 - s39ain.c: publish the VARI name table only after every table parsed.
   ain_discard frees the buffer the names live in, so publishing early
@@ -24,10 +24,12 @@ Encoding decisions
   the only detection route for games whose MSGI table is empty
   (cjk_has_non_ascii gates both the message and title probes, and both
   check the current encoding before claiming).
-- s39ain.c: keep tolerating a few non-UTF-8 messages when deciding the
-  MSGI table is UTF-8, otherwise one stray record dropped the table into
-  the GBK branch. Still require real evidence so a lone ambiguous pair
-  does not switch.
+- s39ain.c: count UTF-8 evidence in characters, not messages. The helper
+  used to report a boolean, so "non_ascii >= 4" really meant "four
+  messages carrying any non-ASCII byte" and a table of one or two UTF-8
+  messages could never qualify. Keep tolerating a few non-UTF-8 records
+  when deciding the table is UTF-8, otherwise one stray record dropped
+  the whole table into the GBK branch.
 - utfsjis.c: recognise GBK-only characters such as 龘龜 (FD 93 FD 94).
   They decode cleanly as GBK and s2u reports Shift_JIS errors, but carry
   no GB2312 evidence. Also stop counting Shift_JIS gaiji (0xEB-0xFC,
@@ -42,26 +44,31 @@ Encoding decisions
   Stop caching the first openable face when no face carries the probe
   glyph, so a later candidate can still win.
 - cmdz.c: bound ZU from below as well — a negative value would index
-  tables by nact->encoding. ZU now locks the declared encoding, so
-  automatic detection cannot override a game that declared its own.
-- nact.c: probe once per probe point per session, and restore
-  default_encoding (not a hard-coded SHIFT_JIS) on in-game restart so the
-  font selection follows.
+  tables by nact->encoding. ZU now locks the declared encoding through
+  sys_setDeclaredCharacterEncoding, which leaves default_encoding alone:
+  with sys_setDefaultCharacterEncoding(sw, true) a script running ZU 0
+  after the MSGI probe had decided GBK flipped the session back to
+  Shift_JIS permanently, locked out detection and made even an in-game
+  restart useless.
+- nact.c: probe once per probe point per session, reset encoding_locked
+  together with the probe flags on in-game restart, and restore
+  default_encoding (not a hard-coded SHIFT_JIS) so the font selection
+  follows.
 ---
- src/cmd2F.c     |  7 ++++++-
- src/cmd_check.c | 14 +++++++++++++-
- src/cmdl.c      | 14 ++++++++++++--
+ src/cmd2F.c     |  7 +++++-
+ src/cmd_check.c | 14 ++++++++++-
+ src/cmdl.c      | 14 +++++++++--
  src/cmdm.c      |  4 +++-
- src/cmdu.c      | 18 ++++++++++++++++--
- src/cmdz.c      | 18 ++++++++++++------
- src/font.c      | 37 ++++++++++++++++++++++++++++--------
- src/nact.c      | 50 +++++++++++++++++++++++++++++++++++++++++++++----
- src/nact.h      |  1 +
- src/s39ain.c    | 33 ++++++++++++++++++++++++++++++--
- src/utfsjis.c   | 39 ++++++++++++++++++++++++++++++++++++--
+ src/cmdu.c      | 18 ++++++++++++--
+ src/cmdz.c      | 14 +++++++++--
+ src/font.c      | 37 ++++++++++++++++++++++-------
+ src/nact.c      | 62 +++++++++++++++++++++++++++++++++++++++++++++----
+ src/nact.h      |  2 ++
+ src/s39ain.c    | 58 +++++++++++++++++++++++++++++++++++++--------
+ src/utfsjis.c   | 39 +++++++++++++++++++++++++++++--
  src/utfsjis.h   |  1 +
  src/variable.c  |  2 +-
- 13 files changed, 208 insertions(+), 30 deletions(-)
+ 13 files changed, 238 insertions(+), 34 deletions(-)
 
 diff --git a/src/cmd2F.c b/src/cmd2F.c
 index 5c7534e..5278710 100644
@@ -227,35 +234,30 @@ index 8ab624c..05e2073 100644
 +	free(work_dir);
  }
 diff --git a/src/cmdz.c b/src/cmdz.c
-index 8ea55bb..63bd83e 100644
+index 8ea55bb..e683595 100644
 --- a/src/cmdz.c
 +++ b/src/cmdz.c
-@@ -530,13 +530,19 @@ void commandZR() {
- }
+@@ -533,8 +533,18 @@ void commandZU() {
+ 	/* xsystem35 extension: sets unicode mode */
+ 	int sw = getCaliValue();
  
- void commandZU() {
--	/* xsystem35 extension: sets unicode mode */
--	int sw = getCaliValue();
--
 -	if (sw <= CHARACTER_ENCODING_MAX)
 -		sys_setCharacterEncoding(sw);
-+/* xsystem35 extension: sets unicode mode */
-+int sw = getCaliValue();
++	/*
++	 * 游戏自己声明了编码就锁定它：自动探测必须让位，否则一条合法 Shift_JIS 的标题
++	 * （例如「ﾊﾛﾊﾛﾊﾛ｡｣」）会被判成 GBK 显示成乱码。
++	 *
++	 * 用 sys_setDeclaredCharacterEncoding 而不是 sys_setDefaultCharacterEncoding(sw, true)：
++	 * 后者会连 default_encoding 一起改，于是「.ain 探测出 GBK 后剧本里一条 ZU 0」把整局
++	 * 永久翻回 SJIS，连游戏内重启都回不去。
++	 *
++	 * 下界也要卡：sw 来自表达式求值，可能为负；nact->encoding 之后会被当数组下标用。
++	 */
++	if (sw >= SHIFT_JIS && sw <= CHARACTER_ENCODING_MAX)
++		sys_setDeclaredCharacterEncoding(sw);
  
--	TRACE("ZU %d:",sw);
-+/*
-+ * 游戏自己声明了编码就锁定它：自动探测必须让位，否则一条合法 Shift_JIS 的标题
-+ * （例如「ﾊﾛﾊﾛﾊﾛ｡｣」）会被判成 GBK 显示成乱码。sys_setCharacterEncoding 不置锁，
-+ * 所以这里走 sys_setDefaultCharacterEncoding(sw, true)。
-+ */
-+/* 下界也要卡：sw 来自表达式求值，可能为负；nact->encoding 之后会被当数组下标用 */
-+if (sw >= SHIFT_JIS && sw <= CHARACTER_ENCODING_MAX)
-+sys_setDefaultCharacterEncoding(sw, true);
-+
-+TRACE("ZU %d:",sw);
+ 	TRACE("ZU %d:",sw);
  }
- 
- void cmdz_reset(void) {
 diff --git a/src/font.c b/src/font.c
 index d5291e0..adffd55 100644
 --- a/src/font.c
@@ -337,7 +339,7 @@ index d5291e0..adffd55 100644
  		if (cjk)
  			face = cjk;
 diff --git a/src/nact.c b/src/nact.c
-index 0c3380e..4ecc4ea 100644
+index 0c3380e..dc69058 100644
 --- a/src/nact.c
 +++ b/src/nact.c
 @@ -60,6 +60,15 @@ MG コマンド: 表示時の ZH に依存
@@ -356,7 +358,23 @@ index 0c3380e..4ecc4ea 100644
  
  /* ゲームシステム情報 */
  static NACTINFO nactprv;
-@@ -89,14 +98,41 @@ bool sys_isCharacterEncodingLocked(void) {
+@@ -83,20 +92,57 @@ void sys_setDefaultCharacterEncoding(CharacterEncoding encoding, bool locked) {
+ 	sys_setCharacterEncoding(encoding);
+ }
+ 
++/*
++ * 游戏自己声明的编码（ZU）：只切换本次会话并加锁，**不动 default_encoding**。
++ * 若连默认值一起改，「.ain 阶段探测出 GBK 后剧本里一条 ZU 0」会把整局永久翻回 SJIS——
++ * 自动探测已被锁挡住，default_encoding 也被改成 SJIS，游戏内重启都回不去。
++ */
++void sys_setDeclaredCharacterEncoding(CharacterEncoding encoding) {
++	encoding_locked = true;
++	sys_setCharacterEncoding(encoding);
++}
++
+ bool sys_isCharacterEncodingLocked(void) {
+ 	return encoding_locked;
+ }
  
  void sys_resetCharacterEncoding(void) {
  	encoding_locked = false;
@@ -400,7 +418,7 @@ index 0c3380e..4ecc4ea 100644
  		sys_setDefaultCharacterEncoding(GBK, false);
  	}
  
-@@ -170,8 +206,14 @@ void nact_init() {
+@@ -170,8 +216,16 @@ void nact_init() {
  	nact->callback = nact_callback;
  	nact->is_va_animation = false;
  	nact->is_cursor_animation = false;
@@ -412,17 +430,22 @@ index 0c3380e..4ecc4ea 100644
 +	 * 执行过 ZU 1（UTF-8）后重启，再次绘制日文时字体会仍按 UTF-8 模式挑。
 +	 */
 +	sys_setCharacterEncoding(default_encoding);
++	/* 游戏内重启是一次新的运行：游戏声明过的锁要一起放掉，否则重启后再发 ZU 也改不动 */
++	encoding_locked = false;
 +	msg_probe_done = false;
 +	title_probe_done = false;
  
  	free(nact->game_title_utf8);
  	nact->game_title_utf8 = NULL;
 diff --git a/src/nact.h b/src/nact.h
-index 20d9f75..175d99f 100644
+index 20d9f75..8812eaf 100644
 --- a/src/nact.h
 +++ b/src/nact.h
-@@ -45,6 +45,7 @@ extern void sys_setCharacterEncoding(CharacterEncoding encoding);
+@@ -43,8 +43,10 @@ extern void sys_addMsg(const char *str);
+ extern void sys_setHankakuMode(int mode);
+ extern void sys_setCharacterEncoding(CharacterEncoding encoding);
  extern void sys_setDefaultCharacterEncoding(CharacterEncoding encoding, bool locked);
++extern void sys_setDeclaredCharacterEncoding(CharacterEncoding encoding);
  extern void sys_resetCharacterEncoding(void);
  extern bool sys_isCharacterEncodingLocked(void);
 +extern bool sys_claimEncodingProbe(bool title);
@@ -430,10 +453,43 @@ index 20d9f75..175d99f 100644
  extern void nact_main();
  extern void nact_init();
 diff --git a/src/s39ain.c b/src/s39ain.c
-index c99be6d..ed9ac9e 100644
+index c99be6d..2fd780d 100644
 --- a/src/s39ain.c
 +++ b/src/s39ain.c
-@@ -277,7 +277,6 @@ bool s39ain_init(const char *path_to_ain, S39AIN *ain) {
+@@ -99,23 +99,27 @@ static bool ain_discard(char *buf, S39AIN *ain) {
+ 	return false;
+ }
+ 
+-/* Is `s` well-formed UTF-8? Reports whether it carries any non-ASCII byte. */
+-static bool s39ain_msg_is_valid_utf8(const uint8_t *s, bool *has_non_ascii) {
++/*
++ * Is `s` well-formed UTF-8?  `non_ascii` counts non-ASCII code points (not bytes),
++ * so the caller can weigh evidence by how much text it actually saw: one message
++ * carrying a single ambiguous two-byte sequence must not look like a whole table.
++ */
++static bool s39ain_msg_is_valid_utf8(const uint8_t *s, int *non_ascii) {
+ 	while (*s) {
+ 		if (*s < 0x80) {
+ 			s++;
+ 		} else if ((s[0] & 0xe0) == 0xc0 && s[0] >= 0xc2 && (s[1] & 0xc0) == 0x80) {
+-			*has_non_ascii = true;
++			(*non_ascii)++;
+ 			s += 2;
+ 		} else if ((s[0] & 0xf0) == 0xe0 && (s[1] & 0xc0) == 0x80 && (s[2] & 0xc0) == 0x80) {
+ 			if ((s[0] == 0xe0 && s[1] < 0xa0) || (s[0] == 0xed && s[1] >= 0xa0))
+ 				return false;
+-			*has_non_ascii = true;
++			(*non_ascii)++;
+ 			s += 3;
+ 		} else if ((s[0] & 0xf8) == 0xf0 && s[0] <= 0xf4 && (s[1] & 0xc0) == 0x80 && (s[2] & 0xc0) == 0x80 && (s[3] & 0xc0) == 0x80) {
+ 			if ((s[0] == 0xf0 && s[1] < 0x90) || (s[0] == 0xf4 && s[1] >= 0x90))
+ 				return false;
+-			*has_non_ascii = true;
++			(*non_ascii)++;
+ 			s += 4;
+ 		} else {
+ 			return false;
+@@ -277,7 +281,6 @@ bool s39ain_init(const char *path_to_ain, S39AIN *ain) {
  			if (ain->var[i] == NULL)
  				return ain_discard(buf, ain);
  		}
@@ -441,7 +497,24 @@ index c99be6d..ed9ac9e 100644
  	}
  	
  	/* check MSGI */
-@@ -331,12 +330,42 @@ bool s39ain_init(const char *path_to_ain, S39AIN *ain) {
+@@ -311,9 +314,13 @@ bool s39ain_init(const char *path_to_ain, S39AIN *ain) {
+ 		int step = ain->msgnum > 2000 ? ain->msgnum / 2000 : 1;
+ 		for (int m = 0; m < ain->msgnum; m += step) {
+ 			const uint8_t *msg = (const uint8_t *)ain->msg[m];
+-			bool has_non_ascii = false;
+-			if (s39ain_msg_is_valid_utf8(msg, &has_non_ascii)) {
+-				if (has_non_ascii) utf8_non_ascii++;
++			int chars = 0;
++			/*
++			 * 按**字符数**累计，不是按消息条数：短表里每条一两个汉字也应当构成证据，
++			 * 而单条包含多个歧义序列也不该被压成 1。
++			 */
++			if (s39ain_msg_is_valid_utf8(msg, &chars)) {
++				utf8_non_ascii += chars;
+ 			} else {
+ 				utf8_err++;
+ 			}
+@@ -331,12 +338,43 @@ bool s39ain_init(const char *path_to_ain, S39AIN *ain) {
  				}
  			}
  		}
@@ -455,7 +528,8 @@ index c99be6d..ed9ac9e 100644
 +		/*
 +		 * 容忍少量坏串：整表里有一条不是合法 UTF-8 的消息（残留的 SJIS 片段、坏字节）
 +		 * 不足以否决「这张表是 UTF-8」，否则会落到下面的 GBK 分支按 GBK 解码。
-+		 * 同时要求非 ASCII 字符够多、或出现 Shift_JIS 解析错误，才认为证据充分——
++		 * 同时要求非 ASCII **字符**够多（至少 4 个，按字符不按消息条数）、或出现
++		 * Shift_JIS 解析错误，才认为证据充分——
 +		 * 单个 `ﾂｰ`（C2 B0，`°`）这种同时合法的序列不触发改判。
 +		 */
 +		if (utf8_non_ascii > 0 &&

@@ -282,7 +282,7 @@ cp $BUILD/SDL2/libSDL2x.so \
 ### 5.4 `android-host/CMakeLists.txt` 与上游剧本的差异
 
 | # | 差异 | 说明 |
-| `libxsystem35.so` | 1 740 680 B（≈1.74 MB） | `342a36a16ad0625597417043a0f419c0fba8395d9d5df3f414e60c5647b70f9e` |
+| `libxsystem35.so` | 1 740 864 B（≈1.74 MB） | `2a1b6c4fa0539b57920d035c7a157b6afc702c1c1ffa4d0ef1c1ae320c615b14` |
 | 1 | 依赖改为 `XSYS35_THIRD_PARTY_DIR`（仓库外构建目录） | `add_subdirectory(${XSYS35_THIRD_PARTY_DIR}/SDL2|freetype|SDL2_mixer ...)`，替代上游 FetchContent 下载；源码由 `XSYS35_SRC` 指向 fork checkout |
 | 2 | libwebp 走本地 | `FETCHCONTENT_SOURCE_DIR_LIBWEBP=${XSYS35_THIRD_PARTY_DIR}/libwebp`，让 xsystem35 根 `CMakeLists.txt` 的 `fetch_webp()` 消费本地目录；不联网 |
 | 3 | 产物重命名 | SDL2 → `libSDL2x.so`；SDL2_mixer → `libSDL2_mixer_xs35.so` |
