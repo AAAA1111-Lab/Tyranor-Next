@@ -43,3 +43,16 @@ python3 tools/ethornell/verify_provenance.py --local-static \
 ```
 
 静态校验仅覆盖来源记录、ELF/ABI、依赖与包内库字节，不代表设备或游戏兼容性。带本地补丁的 `dirty=true` 产物不能通过要求精确已发布源码的严格来源审计，`release_ready` 保持 false。验证日志、截图与运行记录不提交代码库。
+
+## 行尾
+
+本目录的补丁由 `.gitattributes` 固定为 LF，两个原因都要求它：
+
+1. `verify_provenance.py` 用 `patch.read_bytes()` 计算 SHA256，与 provenance 里记录的哈希比对。
+   记录的哈希对应 **LF（索引）字节**；工作区若经 `core.autocrlf` 转成 CRLF，校验必然失败。
+2. 上面的 `git apply` 命令作用在 LF 的 Rust 源码上，CRLF 补丁会因上下文行尾不匹配而失败。
+
+该属性只影响之后的检出，不重写已有工作区。旧检出若补丁仍是 CRLF，先确认
+`git status --short tools/ethornell/patches` 为空（非空时先备份该目录），再执行
+`rm -f tools/ethornell/patches/*.patch && git checkout HEAD -- tools/ethornell/patches`。
+不要用 `git reset --hard`，那会连带丢掉其它文件的未提交改动。
