@@ -338,11 +338,36 @@ if [ -d "${SOURCE_PATCH_DIR}" ]; then
         fi
         if git -C "${SRC_DIR}" rev-parse --git-dir >/dev/null 2>&1; then
             if [ -n "${SRC_DIR_EXTERNAL}" ]; then
+                # --src 交来的目录只用来校验干净、并作为补丁基准，不在它上面打补丁：
+                # 打完它就脏了，同一个 --src 第二次运行会因为「含未提交改动」被拒，
+                # 连首次只是 cmake 失败都重试不了。实际构建改在 BUILD_DIR 下的独立
+                # worktree 里做，删掉 worktree 不碰用户 checkout 里的任何东西。
                 leftovers="$(git -C "${SRC_DIR}" ls-files --others --exclude-standard | head -n 5)"
-                [ -z "${leftovers}" ] || die "源码目录有未跟踪文件，拒绝在其上打补丁：${SRC_DIR}
+                [ -z "${leftovers}" ] || die "源码目录有未跟踪文件，拒绝以其为基准构建：${SRC_DIR}
 （--src 要求是干净的 checkout。前几个：${leftovers//$'\n'/ }）"
                 git -C "${SRC_DIR}" diff --quiet --ignore-submodules=all HEAD \
-                    || die "源码目录含未提交改动，拒绝在其上打补丁：${SRC_DIR}（--src 要求是干净的 checkout）"
+                    || die "源码目录含未提交改动，拒绝以其为基准构建：${SRC_DIR}（--src 要求是干净的 checkout）"
+
+                WORKTREE="${BUILD_DIR}/xsystem35-work"
+                external_src="${SRC_DIR}"
+                if [ -e "${WORKTREE}" ]; then
+                    # 只删本脚本建的工作树：先要求它确实是 git 工作树、且登记在这个仓里。
+                    # 达不到就拒绝，不 rm -rf 一个来路不明的路径（--build-dir 由用户给）。
+                    if [ -e "${WORKTREE}/.git" ] \
+                        && git -C "${SRC_DIR}" worktree list --porcelain \
+                            | grep -qx "worktree $(cd "${WORKTREE}" && pwd -P)"; then
+                        git -C "${SRC_DIR}" worktree remove --force "${WORKTREE}" \
+                            || rm -rf "${WORKTREE}"
+                    else
+                        die "${WORKTREE} 已存在但不是本脚本登记的 git 工作树，拒绝删除；请手动清理或换 --build-dir"
+                    fi
+                fi
+                base_commit="$(git -C "${SRC_DIR}" rev-parse "${FORK_COMMIT}^{commit}" 2>/dev/null \
+                    || git -C "${SRC_DIR}" rev-parse HEAD)"
+                git -C "${SRC_DIR}" worktree add --force --detach "${WORKTREE}" "${base_commit}" >/dev/null \
+                    || die "无法在 ${WORKTREE} 建立工作树"
+                SRC_DIR="${WORKTREE}"
+                log "在独立工作树里构建：${SRC_DIR}（基准 ${external_src}）"
             else
                 # 自动克隆的目录由我们独占：上一次应用的补丁（含新增文件）一并清掉，回到固定 commit
                 git -C "${SRC_DIR}" checkout -q -- . 2>/dev/null || true
