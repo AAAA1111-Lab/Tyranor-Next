@@ -2175,6 +2175,16 @@ private fun PerGameSettingsView(
                             )
                         }
                     }
+                    EngineType.MINORI -> item {
+                        SectionCard(game.engine.displayName) {
+                            Text(
+                                stringResource(R.string.external_minori_settings_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
                     EngineType.IMPACTO -> item {
                         SectionCard(game.engine.displayName) {
                             OverrideSwitch(

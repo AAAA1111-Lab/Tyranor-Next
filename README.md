@@ -84,6 +84,7 @@
 | MAGES.（impacto）    | 按精确大小写识别 profile，规则优先取自已安装的宿主：上游 profile 看根目录条目（如 `mo6tw` 的 `SYSTEM.CPK`、`SCRIPT.cls`），Windows／Steam 版《秋之回忆6》看根目录 `game.exe` 与 `data/` 里的 `script.cpk`、`mes00.cpk`，Steam 版 STEINS;GATE 看 `Game.exe` 与 `USRDIR/` 里的 `script.mpk`、`system.mpk`；像 MAGES. 但没有 profile 的目录列为「暂不支持」，可尝试运行 | 外置 [Impacto 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-MAGES/releases)（引擎页点击跳转下载；Windows／Steam 版需宿主 0.2.0、STEINS;GATE 需 0.3.0 及以上） |
 | ShiinaRio            | 根目录同时有 `RIO.INI` 和 WARC 1.0–1.7 的 `.war` 封包（文件名不区分大小写） | 外置 [ShiinaRio 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-ShiinaRio/releases)（Android 11+、宿主 0.1.1+，从引擎页下载） |
 | AGE                  | 根目录存在 `S4IC` 头的 `SYS4INI.BIN`（排除 `XSYS4`）；匹配宿主 `tyn/profiles.json`（回退内置 13 作品）或同目录含 `.alf` 封包 | 外置 [OpenMaidEngine 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-AGE/releases)（从引擎页下载与检查更新） |
+| Minori               | 根目录存在 `scr.paz` 与至少 2 个伴生核心 `.paz`（`bg/sys/bgm/voice/se/mov/st.paz`，忽略大小写），且全部通过 PAZ（v1+ 36 字节 / v0 4 字节）XOR 与 8 字节对齐头部校验 | 外置 [Minori 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-Minori/releases)（Android 11+，当前宿主支持《eden*》，其他作品识别后在启动时提示暂不支持） |
 | PSP                  | `.pbp`、`.cso`、`.iso`、`.chd`                                         | 外置 PPSSPP 模拟器                 |
 | Nintendo Switch      | `.nsp`、`.xci`、`.nca`、`.nro`                                         | 外置 Eden 模拟器                   |
 

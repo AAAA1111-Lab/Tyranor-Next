@@ -935,6 +935,9 @@
     <string name="engine_settings_shiinario_language">播放器语言</string>
     <string name="engine_settings_shiinario_follow_app">跟随应用语言</string>
     <string name="external_age_module_name">AGE</string>
+    <string name="external_minori_module_name">Minori</string>
+    <string name="external_minori_settings_hint">Minori 由外置宿主管理游戏内设置与存档，默认自动选择语言。</string>
+    <string name="external_minori_unsupported_game">当前 Minori 宿主暂不支持这款游戏</string>
     <string name="engine_settings_age_title">AGE 引擎设置</string>
     <string name="engine_settings_age_runtime">运行时设置</string>
     <string name="engine_settings_age_renderer_gl">OpenGL ES 3</string>

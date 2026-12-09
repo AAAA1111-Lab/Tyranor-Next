@@ -864,6 +864,9 @@ object EngineScanner {
     /** 与 AgeExternalEngineModule.defaultAlias 同值。 */
     private const val AGE_MODULE_ALIAS = "internal.age"
 
+    /** 与 MinoriExternalEngineModule.defaultAlias 同值。 */
+    private const val MINORI_MODULE_ALIAS = "internal.minori"
+
     private fun detectRenpyVersionIfNeeded(
         detection: Detection,
         children: List<SafNode>,
@@ -1294,6 +1297,7 @@ object EngineScanner {
         val shiinaRioTargetNames = mutableListOf<String>()
         var sys4IniNode: T? = null
         var hasAgeAlf = false
+        val minoriCorePazNodes = mutableMapOf<String, MutableList<T>>()
         // Impacto 按精确大小写匹配条目名（上游 Android 路径区分大小写），故另存原名：根目录条目名，
         // 以及识别规则里出现的子目录（如 Windows／Steam 版的 `data/`、`USRDIR/`）里的文件，记为 `目录名/文件名`
         val impactoEntries = HashSet<String>()
@@ -1528,6 +1532,10 @@ object EngineScanner {
                 rel.isEmpty() && lower == "koikake.exe" -> hasSoftpalKoikakeExe = true
                 rel.isEmpty() && lower == "pal.dll" -> hasSoftpalPalDll = true
                 rel.isEmpty() && lower in SOFTPAL_LEGACY_DAT_NAMES -> softpalLegacyDatNames.add(lower)
+                // Minori（PAZ / Musica）：根目录核心 .paz 集合（忽略大小写），头部校验延迟到既有引擎均未命中后再执行
+                rel.isEmpty() && lower in MinoriPazProbe.CORE_ARCHIVES -> {
+                    minoriCorePazNodes.getOrPut(lower) { mutableListOf() }.add(entry)
+                }
             }
         }
         children.forEach { collect(it, "") }
@@ -1812,6 +1820,11 @@ object EngineScanner {
         }
         if (softpalLegacyDatNames.size >= 3) {
             return Detection(EngineType.SOFTPAL, 86, LAUNCH_TARGET_GAME_DIR)
+        }
+        // Minori（PAZ / Musica）：通用引擎识别，排在所有既有引擎之后避免混合目录抢占；
+        // 要求根目录含 scr.paz + 至少 2 个伴生核心包且全部通过 PAZ（v1+ / v0）头部结构校验。
+        if (MinoriPazProbe.isValidMinoriDirectory(minoriCorePazNodes, headOf, sizeOf)) {
+            return Detection(EngineType.MINORI, 95, LAUNCH_TARGET_GAME_DIR, MINORI_MODULE_ALIAS)
         }
         return UNKNOWN_DETECTION
     }

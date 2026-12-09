@@ -1609,7 +1609,7 @@ internal fun GameActions(
         }
         if ((game.engine == EngineType.RUNTIME_MODULE && runtimeModule?.enabled == true &&
                 (runtimeModule.settings?.items?.isNotEmpty() == true || runtimeModule.fileImports.isNotEmpty())) ||
-            (game.engine != EngineType.RUNTIME_MODULE && game.engine != EngineType.UNKNOWN)
+            (game.engine != EngineType.RUNTIME_MODULE && game.engine != EngineType.UNKNOWN && game.engine != EngineType.MINORI)
         ) {
             add(
                 GameActionItem(
@@ -3375,6 +3375,7 @@ internal fun EngineType.coverColor(): Color = when (this) {
     EngineType.EASYRPG -> Color(0xFF1B7A43)
     EngineType.SHIINARIO -> Color(0xFF5E477E)
     EngineType.AGE -> Color(0xFF4B5B9A)
+    EngineType.MINORI -> Color(0xFF396B8C)
     EngineType.RUNTIME_MODULE -> Color(0xFF5C6BC0)
     EngineType.PSP -> Color(0xFF6D4C9F)
     EngineType.NINTENDO_SWITCH -> Color(0xFFD32F2F)

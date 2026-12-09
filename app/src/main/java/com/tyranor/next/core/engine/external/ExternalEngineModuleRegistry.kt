@@ -20,6 +20,7 @@ object ExternalEngineModuleRegistry {
         ShiinaRioExternalEngineModule,
         YurisExternalEngineModule,
         AgeExternalEngineModule,
+        MinoriExternalEngineModule,
     )
 
     fun moduleForEngine(engine: EngineType): ExternalEngineModule? =
