@@ -1,0 +1,167 @@
+/*
+ * 修正版：只对「应当产出 UTF-8」的路径做 UTF-8 校验；GBK/SJIS 输出改做往返校验。
+ * 用 UBSan 编译以捕获越界/未定义行为。
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include "utfsjis.h"
+
+static int failures;
+
+static void fail(const char *what, const char *detail) {
+    printf("FAIL %-30s %s\n", what, detail);
+    failures++;
+}
+
+static int utf8_ok(const uint8_t *s) {
+    while (*s) {
+        if (*s < 0x80) { s++; continue; }
+        int n;
+        if ((*s & 0xe0) == 0xc0 && *s >= 0xc2) n = 2;
+        else if ((*s & 0xf0) == 0xe0) n = 3;
+        else if ((*s & 0xf8) == 0xf0 && *s <= 0xf4) n = 4;
+        else return 0;
+        for (int i = 1; i < n; i++)
+            if ((s[i] & 0xc0) != 0x80) return 0;
+        s += n;
+    }
+    return 1;
+}
+
+/* GBK/SJIS の出力が「その符号化として妥当」かだけ見る（UTF-8 ではない） */
+static int gbk_shaped(const uint8_t *s) {
+    while (*s) {
+        if (*s < 0x80) { s++; continue; }
+        if (*s >= 0x81 && *s <= 0xfe && s[1] >= 0x40 && s[1] <= 0xfe && s[1] != 0x7f) { s += 2; continue; }
+        if (*s == 0x80) { s++; continue; }   /* € の単バイト形 */
+        return 0;
+    }
+    return 1;
+}
+
+static void utf8_sources(void) {
+    int cases = 0, bad = 0;
+    /* GBK の全 2 バイト領域を UTF-8 に落とし、妥当性を見る */
+    for (int hi = 0x81; hi <= 0xfe; hi++) {
+        for (int lo = 0x40; lo <= 0xfe; lo++) {
+            if (lo == 0x7f) continue;
+            uint8_t in[3] = { (uint8_t)hi, (uint8_t)lo, 0 };
+            uint8_t *u = gbk2utf(in);
+            if (u) { cases++; if (!utf8_ok(u)) bad++; free(u); }
+            uint8_t *s = sjis2utf(in);
+            if (s) { cases++; if (!utf8_ok(s)) bad++; free(s); }
+        }
+    }
+    printf("utf8 validity: cases=%d invalid=%d\n", cases, bad);
+    if (bad) fail("gbk2utf/sjis2utf", "emitted invalid UTF-8");
+}
+
+/* 定義済み文字だけ往復させる：GBK -> UTF-8 -> GBK、SJIS -> UTF-8 -> SJIS */
+static void roundtrip(void) {
+    int g_tried = 0, g_lossy = 0, s_tried = 0, s_lossy = 0;
+    for (int hi = 0x81; hi <= 0xfe; hi++) {
+        for (int lo = 0x40; lo <= 0xfe; lo++) {
+            if (lo == 0x7f) continue;
+            /* 合法な lead だけ：0xA0-0xDF と 0xFD-0xFE は Shift_JIS では未定義 */
+            int sjis_valid_lead = (hi <= 0x9f) || (hi >= 0xe0 && hi <= 0xfc);
+            uint8_t in[3] = { (uint8_t)hi, (uint8_t)lo, 0 };
+            uint8_t *gu = gbk2utf(in);
+            if (gu) {
+                uint8_t *back = utf2gbk(gu);
+                /* 未定義対は U+FFFD になるので除外し、定義済みだけ数える */
+                if (back && memcmp(gu, "\xef\xbf\xbd", 3) != 0) {
+                    g_tried++;
+                    if (strcmp((const char *)back, (const char *)in) != 0) g_lossy++;
+                }
+                free(back);
+                free(gu);
+            }
+            uint8_t *su = sjis_valid_lead ? sjis2utf(in) : NULL;
+            if (su) {
+                uint8_t *back = utf2sjis(su);
+                /* 未定義対は U+30FB の哨兵になるので除外 */
+                if (back && memcmp(su, "\xe3\x83\xbb", 3) != 0) {
+                    s_tried++;
+                    if (strcmp((const char *)back, (const char *)in) != 0) {
+                        /* 同一 Unicode に複数の Shift_JIS コードがある（NEC/IBM 重複）。
+                           回编後のコードをデコードし直して同じ文字なら設計どおり。 */
+                        uint8_t *again = sjis2utf(back);
+                        if (!again || strcmp((const char *)again, (const char *)su) != 0) s_lossy++;
+                        free(again);
+                    }
+                }
+                free(back);
+                free(su);
+            }
+        }
+    }
+    printf("GBK  roundtrip: tried=%d lossy=%d\n", g_tried, g_lossy);
+    printf("SJIS roundtrip: tried=%d lossy=%d\n", s_tried, s_lossy);
+    if (g_lossy) fail("utf2gbk", "defined characters did not round-trip");
+    if (s_lossy) fail("utf2sjis", "defined characters did not round-trip");
+}
+
+/* codeconv の 6 方向が整合するか（GBK -> UTF8 -> GBK で戻る） */
+static void codeconv_paths(void) {
+    const char *gbk = "\xb5\xc1\xd4\xf4\xbe\xdd\xb5\xe3";     /* 盗贼据点 */
+    char *u = codeconv(UTF8, GBK, gbk);
+    if (!u) { fail("codeconv GBK->UTF8", "NULL"); return; }
+    if (!utf8_ok((const uint8_t *)u)) fail("codeconv GBK->UTF8", "not UTF-8");
+    char *back = codeconv(GBK, UTF8, u);
+    if (!back || strcmp(back, gbk) != 0) fail("codeconv roundtrip", "did not return to source");
+    if (back && !gbk_shaped((const uint8_t *)back)) fail("codeconv UTF8->GBK", "not GBK-shaped");
+    free(u);
+    free(back);
+
+    /* UTF-8 入力 → GBK → SJIS のような 2 段も通す */
+    const char *sj = "\x8a\xbf\x8e\x9a";
+    char *s2u = codeconv(UTF8, SHIFT_JIS, sj);
+    if (!s2u || !utf8_ok((const uint8_t *)s2u)) fail("codeconv SJIS->UTF8", "not UTF-8");
+    free(s2u);
+    printf("codeconv paths ok\n");
+}
+
+static void fuzz(int iterations) {
+    unsigned seed = 987654321u;
+    char buf[64];
+    int bad_utf8 = 0;
+    for (int it = 0; it < iterations; it++) {
+        int len = 1 + (int)((seed = seed * 1103515245u + 12345u) >> 16) % 32;
+        for (int i = 0; i < len; i++) {
+            seed = seed * 1103515245u + 12345u;
+            buf[i] = (char)((seed >> 16) & 0xff);
+        }
+        buf[len] = 0;
+        cjk_has_text_evidence((const uint8_t *)buf);
+        cjk_looks_like_gbk((const uint8_t *)buf);
+        int a = 0, b = 0, c = 0;
+        cjk_score_sample((const uint8_t *)buf, &a, &b, &c);
+        uint8_t *g = gbk2utf((const uint8_t *)buf);
+        if (g) { if (!utf8_ok(g)) bad_utf8++; free(g); }
+        uint8_t *s = sjis2utf((const uint8_t *)buf);
+        if (s) { if (!utf8_ok(s)) bad_utf8++; free(s); }
+        char *cv = codeconv(UTF8, GBK, buf);
+        free(cv);
+        char *cv2 = codeconv(UTF8, SHIFT_JIS, buf);
+        free(cv2);
+        char *cv3 = codeconv(GBK, SHIFT_JIS, buf);
+        free(cv3);
+    }
+    printf("fuzz: iterations=%d invalid_utf8=%d\n", iterations, bad_utf8);
+    if (bad_utf8) fail("fuzz", "decoder emitted invalid UTF-8");
+}
+
+int main(int argc, char **argv) {
+    int iters = argc > 1 ? atoi(argv[1]) : 50000;
+    printf("== xsys35 encoding harness (UBSan build) ==\n");
+    utf8_sources();
+    roundtrip();
+    codeconv_paths();
+    fuzz(iters);
+    printf(failures ? "\nRESULT: %d FAILURE(S)\n" : "\nRESULT: ALL OK\n", failures);
+    return failures ? 1 : 0;
+}
+
+

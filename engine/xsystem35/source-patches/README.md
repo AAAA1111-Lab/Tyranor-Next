@@ -40,3 +40,10 @@ GPL-2.0-or-later，与本项目一致。`0001` / `0002` / `0003` / `0006` 由本
 - [evidence/real-game-acceptance-20261209.md](evidence/real-game-acceptance-20261209.md)：真实汉化作品在设备上的验收。
 
 **仍未执行**：完整游戏流程与存档读写的回归（各记录里已逐条列出未做项）。静态符号一致、编译通过不等于游戏兼容性验收。
+
+## 本地验证工具
+
+`evidence/harness/` 下是把补丁后的真实 C 源码交叉编译到 aarch64、在设备上用 ASan + UBSan
+跑的程序（编码层往返与 fuzz、`.ain` 加载器的畸形输入）。实测数字见
+[evidence/harness-results-20261209.md](evidence/harness-results-20261209.md)，复现步骤见
+[evidence/harness/README.md](evidence/harness/README.md)。
