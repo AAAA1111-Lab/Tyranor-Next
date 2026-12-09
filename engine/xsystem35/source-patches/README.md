@@ -10,13 +10,14 @@
 | `0001-scenario-page-bounds.patch` | 页边界成为权威：`sl_getc` 越界即致命并报 page/offset/size，`sl_jmpNear` 验界，`sl_jmpFar2` 越界夹回页入口，`*At` 防溢出、越界返回 0，`message()`/`strbuf` 按需增长，`sl_init` 处理 page 0 失败 | — |
 | `0002-fatal-error-logging.patch` | `sys_error()` 先写日志再弹框（Android 上弹框是 no-op，致命原因会彻底消失） | 无（独立） |
 | `0003-ain-loader-bounds.patch` | `s39ain_init()` 全部读操作由带边界的游标完成；尾部 4 字节显式清零；`malloc` 判 NULL；失败时 `free` 并清零结构体 | 无（独立） |
-| `0004-gbk-encoding.patch` | `CharacterEncoding` 增加 GBK；`gbk2utf`/`utf2gbk` 镜像 SJIS 那对；`codeconv` 任意两编码经 UTF-8 互转；`gbk_table.h` 单向码表、反向表首次使用时构建 | `0001`（同文件不同函数，可单独应用） |
-| `0005-gbk-integration.patch` | 三处探测点（`.ain` MSGI 表、首条执行的消息、窗口标题）接入编码判定，全部在 `sys_isCharacterEncodingLocked()` 之下；`cmd_check.c` 游程解码增加 GBK 分支；字体侧优先选带简体覆盖的系统字体（以 `这` U+8FD9 判定） | `0004` |
+| `0004-gbk-encoding.patch` | `CharacterEncoding` 增加 GBK；`gbk2utf`/`utf2gbk` 镜像 SJIS 那对；`codeconv` 任意两编码经 UTF-8 互转；`gbk_table.h` 单向码表、反向表首次使用时构建 | 无（只碰 `gbk_table.h` / `utfsjis.*`，与 `0001` 零文件交集） |
+| `0005-gbk-integration.patch` | 三处探测点（`.ain` MSGI 表、首条执行的消息、窗口标题）接入编码判定，全部在 `sys_isCharacterEncodingLocked()` 之下；`cmd_check.c` 游程解码增加 GBK 分支；字体侧优先选带简体覆盖的系统字体（以 `这` U+8FD9 判定） | `0001`（`probe_message_encoding` 用它的 `sl_sco_size` / `sl_getcAt`）、`0003`（同改 `s39ain.c`）、`0004`（探测用到 GBK 编码与 `cjk_*` 接口） |
+| `0006-review-hardening.patch` | 收尾复审查出的缺陷：两处悬空指针、GBK 扩展区判据、单个歧义两字节不判 UTF-8、`€` → `0x80`、`.xsys35rc` 字体优先级、探测按探测点每会话一次、`ZU` 加锁、游戏内重启同步字体 | `0001`、`0003`、`0004`、`0005`（逐项改的就是它们引入的代码） |
 
 ## 来源与许可
 
 `0004` / `0005` 的转码与探测实现取自 [AliceHub](https://github.com/TomorrowX6/AliceHub) 的 xsystem35，
-GPL-2.0-or-later，与本项目一致。其余三个由本项目编写。
+GPL-2.0-or-later，与本项目一致。`0001` / `0002` / `0003` / `0006` 由本项目编写。
 
 ## 为什么必须在这里而不是上游
 
@@ -26,8 +27,16 @@ GPL-2.0-or-later，与本项目一致。其余三个由本项目编写。
 
 ## 验证
 
-`0001`–`0005` 按顺序应用（补丁之间有依赖，必须先 0001 再 0005）。当前基线 `021536f` 上普通 `git apply` 顺序应用全部 clean，产物即主仓入库的 `libxsystem35.so`。
+`0001`–`0006` 必须按编号顺序应用（补丁之间有依赖：0005 的上下文来自 0004，0006 收尾 0001/0003/0004/0005
+里 review 指出的悬空指针与编码边界）。当前基线 `021536f` 上普通 `git apply` 顺序应用全部 clean，
+产物即主仓入库的 `libxsystem35.so`。
 
+验证记录随补丁一起放在 `evidence/`，路径是仓库内的相对路径，普通 checkout 即可查看：
 
-真机与单元验证见 `../../../../tyn-contrib/xsys35-page-bounds-20261208.md`、`ain-bounds-20260808.md`、
-`gbk-backport-20261208.md`、`gbk-falsepositive-test-20261208.md`。
+- [evidence/xsys35-page-bounds-20261208.md](evidence/xsys35-page-bounds-20261208.md)：页边界与跳转的越界加固。
+- [evidence/ain-bounds-20261208.md](evidence/ain-bounds-20261208.md)：`.ain` 加载器按文件大小设界。
+- [evidence/gbk-backport-20261208.md](evidence/gbk-backport-20261208.md)：GBK 作为第三种编码的移植说明。
+- [evidence/gbk-falsepositive-test-20261208.md](evidence/gbk-falsepositive-test-20261208.md)：编码判定的误判测试。
+- [evidence/real-game-acceptance-20261209.md](evidence/real-game-acceptance-20261209.md)：真实汉化作品在设备上的验收。
+
+**仍未执行**：完整游戏流程与存档读写的回归（各记录里已逐条列出未做项）。静态符号一致、编译通过不等于游戏兼容性验收。

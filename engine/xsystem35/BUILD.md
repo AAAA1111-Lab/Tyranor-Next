@@ -161,17 +161,39 @@ patch -p1 < <repo>/engine/xsystem35/patches/0002-sdl2-hidapi-jni-prefix-app32.pa
 | `0003-ain-loader-bounds.patch` | `s39ain_init()` 全部读操作由带边界的游标完成；尾部 4 字节显式清零；`malloc` 判 NULL；失败时 `free` 并清零结构体 |
 | `0004-gbk-encoding.patch` | `CharacterEncoding` 增加 GBK；`gbk2utf`/`utf2gbk` 镜像 SJIS 那对；`codeconv` 任意两编码经 UTF-8 互转；`gbk_table.h` 单向码表、反向表首次使用时构建 |
 | `0005-gbk-integration.patch` | 三处探测点（`.ain` MSGI 表、首条执行的消息、窗口标题）接入编码判定，均在 `sys_isCharacterEncodingLocked()` 之下；`cmd_check.c` 游程解码增加 GBK 分支；字体侧优先选带简体覆盖的系统字体（以 `这` U+8FD9 判定） |
+| `0006-review-hardening.patch` | 收尾复审指出的悬空指针与编码边界（见下） |
+
+`0006` 修的是复审在 `0001`/`0003`/`0004`/`0005` 里查出的具体缺陷，保持原补丁边界不变：
+
+- `cmdu.c` 的 `commandUP3` / `commandUP` 连续两次 `sl_getString()` 共用同一块可增长缓冲，
+  第二次的 `realloc` 会让第一个指针失效，而 `TRACE_UNIMPLEMENTED` 仍把它交给 `sys_message`；
+  改为先复制第一个串再读第二个，用完 `free`。
+- `v_set_names()` 从 VARI 段挪到全部表解析成功之后：`ain_discard()` 会连名称字符串所在的
+  `buf` 一起释放，提前发布会在失败路径上留下悬空名称指针。
+- GBK 扩展区字符（如「龘龜」= `FD 93 FD 94`）没有 GB2312 证据但 GBK 能完整解析、Shift_JIS 明确出错，
+  旧规则拒绝；补上「GBK 全通 + Shift_JIS 出错 + 无半角假名」这条判据。
+- 单个歧义两字节序列不再改判 UTF-8：`ﾂｰ` 的 `C2 B0` 在 UTF-8 里是 `°`，同时又是合法 Shift_JIS。
+- `utf2gbk` 把 U+20AC 编成单字节 `0x80`（解码端已映射，反向表只有双字节，用户输入的「€」原会变 `?`）。
+- 字体：`.xsys35rc` 指定的字体已覆盖简体时不再被系统字体顶掉；候选字库里没有探测字形时不再缓存
+  「第一个能打开的 face」，让后面的候选还有机会。
+- 探测按探测点每会话各做一次（消息路径与消息分发共享状态），`ZU` 走加锁入口，游戏内重启按
+  `default_encoding` 恢复并同步字体。
 
 **幂等**：脚本不靠「反向还原」判断已应用状态（补丁之间有先后依赖，判断不可靠），
 而是「先回到 pristine 再正向应用」——自动克隆的源码目录由脚本独占，直接 `git checkout -- .` +
-`git clean -fd` 回到固定 commit；`--src` 交来的目录不动它，发现未提交改动或未跟踪文件即拒绝并说明原因。
+`git clean -fd` 回到固定 commit。
+
+`--src` 交来的目录只用于校验干净与取基准 commit，**不在它上面打补丁**：打完它就脏了，同一个
+`--src` 第二次运行会因为「含未提交改动」被拒，连首次只是 cmake 失败都重试不了。脚本改在
+`<build-dir>/xsystem35-work` 建一个独立 git worktree 来应用补丁和构建，删掉 worktree 不碰
+用户 checkout 里的任何东西。原 checkout 有未提交改动或未跟踪文件时仍然拒绝并说明原因。
 
 **上游推进基线时**：把补丁 rebase 到新 commit，用新的 `--src` 干净 checkout 重跑
 `git apply --check`，然后按 §6 复核产物。补丁无法应用时脚本会在 `cmake` 之前失败并指明是哪一个，
 不会带着半套补丁继续构建。
 
 **来源**：`0004` / `0005` 的转码与探测实现取自 [AliceHub](https://github.com/TomorrowX6/AliceHub)
-的 xsystem35（GPL-2.0-or-later，与本项目一致），其余三个由本项目编写。详见 `source-patches/README.md`。
+的 xsystem35（GPL-2.0-or-later，与本项目一致），`0001` / `0002` / `0003` / `0006` 由本项目编写。详见 `source-patches/README.md`。
 
 ---
 
@@ -282,13 +304,13 @@ cp $BUILD/SDL2/libSDL2x.so \
 
 | 产物 | 体积（strip 后） | SHA-256 |
 | --- | --- | --- |
-| `libxsystem35.so` | 1 739 552 B（≈1.74 MB） | `790538426488ad359d54c6b521395f22f99c3b9fc56b59706aec1236fac3f449` |
+| `libxsystem35.so` | 1 740 224 B（≈1.74 MB） | `38971fd93856a341269ab4045f62c41f8a9a84e8d27edd91d09352f8ccc82aec` |
 | `libSDL2x.so` | 1 476 240 B（≈1.48 MB） | `cee53fbc5fd41a895658ce98401cd6aa033ad6039b426d4401f9ac1b3caba0c1` |
 | `libSDL2_mixer_xs35.so` | 201 408 B（≈0.20 MB） | `45123e7945ec780a19c41aea102ff893ed700d417b2ea86cc3b736a587afc2fe` |
 
 合计 ≈ 3.41 MB（arm64，strip 后）。
 
-> `libxsystem35.so` 已按 §3.5 的源码补丁重建（2026-12-09，基线 `021536f`，`--src` 指向该 commit 的干净 checkout，五个补丁顺序应用）。
+> `libxsystem35.so` 已按 §3.5 的源码补丁重建（2026-12-09，基线 `021536f`，六个补丁顺序应用；`--src` 交来的 checkout 只作基准，实际在 `<build-dir>/xsystem35-work` 工作树里打补丁并构建）。
 > 重建前后 `SDL2x` / `SDL2_mixer_xs35` 未变：同一份 SDL2 依赖与同一组 SDL2 patch，只是编译器
 > 布局略有差异时符号集合也保持一致（已核对 1232 个导出符号名逐字相同），但**入库仍保留原产物**，
 > 因为 `engine/xsystem4/scripts/build-xsys4.sh` 用 SHA-256 门禁固定了 `libSDL2x.so` 的字节
@@ -318,7 +340,7 @@ libSDL2_mixer_xs35.so    SONAME libSDL2_mixer_xs35.so
 ```bash
 $NM -D engine/src/main/jniLibs/arm64-v8a/libSDL2x.so | grep -c org_libsdl_app32   # → 52
 $NM -D engine/src/main/jniLibs/arm64-v8a/libSDL2x.so | grep -c org_libsdl_app_    # → 0
-$NM -D engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep -w SDL_main        # → 00000000000b8830 T SDL_main
+$NM -D engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep -w SDL_main        # → 在位即可（符号地址随编译布局漂移，不作为判据）
 # §3.5 的源码补丁是否进了产物
 $NM -D engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep -E 'gbk2utf|utf2gbk|cjk_looks_like_gbk'   # → 3 个符号
 $STRINGS engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep 'scenario jump out of range'            # → 1 行
@@ -334,7 +356,7 @@ grep -rn "org_libsdl_app"  <build-dir>/third_party/SDL2/src/ <build-dir>/third_p
 
 ### 6.4 重构后新流程复现验证（2026-10-13）
 
-`scripts/build-xsys35.sh`（`--src /Volumes/HUAWEI-M2LITE/app/xsystem35-sdl2`，产物输出到仓库外临时目录）从零构建：
+`scripts/build-xsys35.sh`（`--src <本机 xsystem35 checkout>`，产物输出到仓库外临时目录）从零构建：
 
 - 产物集合 3 个（脚本内置「计划外 `.so`」门禁通过）；
 - `llvm-readelf -d` 的 SONAME/NEEDED 与 §6.1 完全一致；
