@@ -71,6 +71,9 @@
 
 ## 工具与构建
 
+- [Android SDK 工具链升级实施计划](Android-SDK工具链升级实施计划.md)
+- [Android SDK 与构建依赖升级计划](Android-SDK与构建依赖升级计划.md)
+
 - [RPG Maker MV/MZ 游戏修改器实施方案](RPGMaker修改器实施方案.md)
 - [RPG Maker MZ 运行时移植实施方案（TynMZ-0.2）](RPGMaker-MZ-移植实施方案.md)
 - [RPG Maker MZ 移植评估（TynMV-0.2 → MZ 可行性）](RPGMaker-MZ-移植评估.md)

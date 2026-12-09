@@ -53,7 +53,7 @@ Room schema 变更须提交 `app/schemas/` 并添加显式 `Migration`；仅既�
 
 ## 构建
 
-- 使用仓库 Gradle Wrapper；CI 使用 JDK 17。安装 app 平台 `android-37.0`、engine 平台 `android-36`、Build Tools 37.0.0、NDK `28.0.13004108` 与 CMake `3.22.1`，通过未跟踪的 `local.properties`（`sdk.dir=...`）或 `ANDROID_HOME` 指定 SDK。`minSdk=26`、`targetSdk=36`，原生库仅 arm64-v8a。
+- 使用仓库 Gradle Wrapper 9.9.3 和 AGP 9.5.3。CI 使用 JDK 17。App 和 Engine 共用平台 `android-37.2`、Build Tools 37.0.0、NDK `30.0.16248370` 与 CMake `4.1.2`。通过未跟踪的 `local.properties`（`sdk.dir=...`）或 `ANDROID_HOME` 指定 SDK。`minSdk=26`、`targetSdk=36`，项目自编原生库仅 arm64-v8a。固定使用 NDK r28 的原生流程见[构建配置明细](docs/standards/build-and-release.md#android-sdk-与原生工具链)。
 
 | 命令（仓库根目录） | 用途 |
 | --- | --- |

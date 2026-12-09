@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 应用和引擎统一使用 Android SDK 37.2 编译，升级到 AGP 9.5.3、Gradle 9.9.3 和 Build Tools 37.0.0。JNI 桥改用 NDK r30 与 CMake 4.1.2，应用继续支持 API 26，目标版本为 API 36。
+
 - 更新 CMVS 运行库至 cmvs-rs `4f89392`，加入《アオイトリ》v1.03 启动配置，纳入上游字体、电影、渲染和存档恢复修复。补齐 Android 单显示器模式和游戏内高质量缩放，修复切回游戏时 AAudio 缓冲欠载导致退出的问题，打包时校验运行库哈希与两个入口符号。
 
 - 接入 AGE（OpenMaidEngine）外置 APK 引擎模块（#267）：支持读取宿主 `tyn/profiles.json`（回退内置 13 作品身份表）与 `SYS4INI.BIN`（`S4IC` 文件头 + `.alf` 回退）识别并保持与 `XSYS4` 互斥；引擎页 GAL 分类新增卡片横幅、下载与 `ExternalEngineUpdateChecker` 版本更新检查；提供渲染后端、中文文本模式、语言、禁用 Mod、BMP 作为 AGF 与虚拟按键的全局/单游戏覆盖设置。
