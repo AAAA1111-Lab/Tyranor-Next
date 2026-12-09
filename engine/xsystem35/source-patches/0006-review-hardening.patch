@@ -1,4 +1,4 @@
-From a36e29234e34c7ce4bf520ef19956d29b2766084 Mon Sep 17 00:00:00 2001
+From d2d6ea04f92556dd883c6678ed11160b40976e93 Mon Sep 17 00:00:00 2001
 From: kk208p <kk208p@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:50:24 +0800
 Subject: [PATCH] Harden the bounds and GBK patches against the review findings
@@ -57,21 +57,32 @@ Encoding decisions
   together with the probe flags on in-game restart, and restore
   default_encoding (not a hard-coded SHIFT_JIS) so the font selection
   follows.
+
+Text evidence gate
+- cjk_has_text_evidence decides two-byte pairs first: GBK hanzi
+  (lead 0xB0-0xF7 with trail 0xA1-0xFE), GBK extension area
+  (lead 0xF8-0xFE, e.g. 龘龜 = FD 93 FD 94) and Shift_JIS kanji
+  (lead 0x88-0x9F/0xE0-0xEA). Everything else that pairs is symbols or
+  full-width alphanumerics and carries no evidence; a byte counts as
+  half-width kana only when it cannot pair at all. Both cases matter:
+  the first keeps the gate from rejecting the GBK extension text this
+  patch set added support for, the second stops GBK full-width digits
+  (A3 B1 for １) from passing as half-width kana and burning the probe.
 ---
- src/cmd2F.c     |  7 ++++-
- src/cmd_check.c | 12 +++++++-
- src/cmdl.c      | 14 +++++++--
+ src/cmd2F.c     |  7 +++-
+ src/cmd_check.c | 12 ++++++-
+ src/cmdl.c      | 14 ++++++--
  src/cmdm.c      |  4 ++-
- src/cmdu.c      | 18 +++++++++--
- src/cmdz.c      | 14 +++++++--
- src/font.c      | 37 +++++++++++++++++-----
- src/nact.c      | 62 ++++++++++++++++++++++++++++++++++---
+ src/cmdu.c      | 18 ++++++++--
+ src/cmdz.c      | 14 ++++++--
+ src/font.c      | 37 ++++++++++++++++-----
+ src/nact.c      | 62 ++++++++++++++++++++++++++++++++---
  src/nact.h      |  2 ++
- src/s39ain.c    | 58 ++++++++++++++++++++++++++++------
- src/utfsjis.c   | 82 +++++++++++++++++++++++++++++++++++++++++++++++--
+ src/s39ain.c    | 58 +++++++++++++++++++++++++++------
+ src/utfsjis.c   | 87 +++++++++++++++++++++++++++++++++++++++++++++++--
  src/utfsjis.h   |  2 ++
  src/variable.c  |  2 +-
- 13 files changed, 280 insertions(+), 34 deletions(-)
+ 13 files changed, 285 insertions(+), 34 deletions(-)
 
 diff --git a/src/cmd2F.c b/src/cmd2F.c
 index 5c7534e..5278710 100644
@@ -553,7 +564,7 @@ index c99be6d..2fd780d 100644
  		resolve_module(&ain->dll[i]);
  
 diff --git a/src/utfsjis.c b/src/utfsjis.c
-index 46d9b34..0f70968 100644
+index 46d9b34..1873ba0 100644
 --- a/src/utfsjis.c
 +++ b/src/utfsjis.c
 @@ -327,6 +327,15 @@ uint8_t *utf2gbk(const uint8_t *src) {
@@ -572,7 +583,7 @@ index 46d9b34..0f70968 100644
  		uint16_t gbk = (u > 0 && u < 65536) ? unicode_to_gbk_tbl[u] : 0;
  		if (gbk) {
  			*dstp++ = (uint8_t)(gbk >> 8);
-@@ -339,6 +348,61 @@ uint8_t *utf2gbk(const uint8_t *src) {
+@@ -339,6 +348,66 @@ uint8_t *utf2gbk(const uint8_t *src) {
  	return dst;
  }
  
@@ -610,23 +621,28 @@ index 46d9b34..0f70968 100644
 +			continue;
 +		}
 +		uint8_t b2 = p[1];
-+		if (b2 == 0) {
-+			/* 末尾の孤立バイトは半角カナのときだけ証拠になる */
-+			return b >= 0xa1 && b <= 0xdf;
++		/* 二バイト対になるか（GBK と Shift_JIS の trail 範囲の共通部分） */
++		bool pair = b >= 0x81 && b <= 0xfe && b2 >= 0x40 && b2 <= 0xfe && b2 != 0x7f;
++		if (pair) {
++			if (b >= 0xb0 && b <= 0xf7 && b2 >= 0xa1 && b2 <= 0xfe)
++				return true;                   /* GBK 漢字（GB2312 漢字区） */
++			if (b >= 0xf8 && b <= 0xfe)
++				return true;                   /* GBK 拡張区（龘龜 = FD 93 FD 94） */
++			if (((b >= 0x88 && b <= 0x9f) || (b >= 0xe0 && b <= 0xea)) &&
++					b2 >= 0x40 && b2 <= 0xfc)
++				return true;                   /* Shift_JIS 漢字 */
++			/*
++			 * 残りは記号・全角英数（GBK の 0xA1–0xA3 台、Shift_JIS の 0x82/0x83 の
++			 * 0x4F–0x7A）なので証拠にしない。ここで対として読み飛ばすのが要点で、
++			 * さもないと GBK の全角数字 A3 B1 の 0xA3 が半角カナ扱いになってしまう。
++			 */
++			p += 2;
++			continue;
 +		}
-+		if (b >= 0xb0 && b <= 0xf7 && b2 >= 0xa1 && b2 <= 0xfe)
-+			return true;                       /* GBK 漢字 */
-+		if (((b >= 0x88 && b <= 0x9f) || (b >= 0xe0 && b <= 0xea)) &&
-+				b2 >= 0x40 && b2 <= 0xfc && b2 != 0x7f)
-+			return true;                       /* Shift_JIS 漢字 */
-+		if ((b >= 0x82 && b <= 0x83) && b2 >= 0x40 && b2 <= 0xfc)
-+			p += 2;                            /* 全角英数とかな：英数だけなら証拠にしない */
-+		else if (b >= 0xa1 && b <= 0xdf)
-+			return true;                       /* 半角カナ */
-+		else
-+			p++;
-+		if (p[0] == 0)
-+			break;
++		/* 二バイト対にならない孤立バイト：半角カナだけが証拠 */
++		if (b >= 0xa1 && b <= 0xdf)
++			return true;
++		p++;
 +	}
 +	return false;
 +}
@@ -634,7 +650,7 @@ index 46d9b34..0f70968 100644
  void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_valid) {
  	if (!src)
  		return;
-@@ -352,7 +416,12 @@ void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_
+@@ -352,7 +421,12 @@ void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_
  				(*sjis_err)++;
  			} else {
  				uint16_t u = s2u[*p - 0x80][b2 - 0x40];
@@ -648,7 +664,7 @@ index 46d9b34..0f70968 100644
  				if (u == 0x30fb && !(*p == 0x81 && b2 == 0x45) && !is_sjis_gaiji)
  					(*sjis_err)++;
  			}
-@@ -499,7 +568,16 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
+@@ -499,7 +573,16 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
  	}
  	if (gbk_err > 0 && (gb2312_valid < 4 || sjis_err <= gbk_err * 2))
  		return false;
