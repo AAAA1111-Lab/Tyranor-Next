@@ -1,5 +1,7 @@
 package com.tyranor.next.core.game.save
 
+import com.tyranor.next.core.diagnostics.AppDiagnosticOperation
+import com.tyranor.next.core.diagnostics.AppDiagnostics
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -459,6 +461,9 @@ class GameSaveManager(private val context: Context) {
                 withSystemNnnSaveFiles(game, expectedDirectory) { it }
             } catch (failure: GameSaveException) {
                 if (strict) throw failure
+                manualSaveFailureCode(failure)?.let { code ->
+                    AppDiagnostics.record(AppDiagnosticOperation.GAME_SAVE, "LIST", code)
+                }
                 emptyList()
             }
         }
@@ -478,9 +483,11 @@ class GameSaveManager(private val context: Context) {
                     else ethornellStore(game).listFiles()
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
-                } catch (_: IOException) {
+                } catch (failure: IOException) {
+                    AppDiagnostics.record(AppDiagnosticOperation.GAME_SAVE, "LIST", error = failure)
                     emptyList()
-                } catch (_: SecurityException) {
+                } catch (failure: SecurityException) {
+                    AppDiagnostics.record(AppDiagnosticOperation.GAME_SAVE, "LIST", "PERMISSION")
                     emptyList()
                 }
             }
@@ -531,46 +538,65 @@ class GameSaveManager(private val context: Context) {
         return SaveListSnapshot(location, files.size)
     }
 
+    internal enum class ManualSaveOperation { ACCESS, EXPORT, IMPORT, DELETE, IMPORT_LEGACY }
+
+    private fun manualSaveFailureCode(failure: Exception): String? = when (failure) {
+        is GameSaveException -> when (failure.code) {
+            SaveErrorCode.ENGINE_RUNNING, SaveErrorCode.SAVE_DIR_IN_USE -> null
+            else -> failure.code.name
+        }
+        is SaveSyncException -> failure.code.name
+        else -> "FAILED"
+    }
+
     /** Manual operations for these engines share save-directory admission with launch and sync. */
-    internal suspend fun <T> withManualSaveAccess(game: ScanGame, action: suspend () -> T): T {
-        if (game.engine != EngineType.RENPY && game.engine != EngineType.EASYRPG &&
-            game.engine != EngineType.RUNTIME_MODULE && game.engine != EngineType.XSYS4) return action()
-        val runtimeBefore = if (game.engine == EngineType.RUNTIME_MODULE) {
-            runtimeSaveCapability(game).takeIf { it.status == RuntimeSaveCapability.AVAILABLE }
-                ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
-        } else null
-        val directory = runtimeBefore?.location?.directory ?: syncSaveDirectory(game)
-        val key = SAVE_DIRECTORY_KEY_PREFIX + directory.canonicalPath
-        return SaveSyncLocks.active(key) {
-            SaveSyncLocks.mutation(key) {
-                currentCoroutineContext().ensureActive()
-                if (game.engine == EngineType.RUNTIME_MODULE) {
-                    val current = runtimeSaveCapability(game)
-                    if (current.status != RuntimeSaveCapability.AVAILABLE ||
-                        current.modulePackageName != runtimeBefore?.modulePackageName ||
-                        current.declarationFingerprint != runtimeBefore?.declarationFingerprint ||
-                        current.location?.directory?.canonicalPath != directory.canonicalPath) {
-                        throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
-                    }
-                } else if (syncSaveDirectory(game) != directory) {
-                    throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
-                }
-                if (SaveSyncRuntime.isGameRunning(appContext, game)) throw GameSaveException(SaveErrorCode.ENGINE_RUNNING)
-                if (game.engine == EngineType.XSYS4) SaveSyncRuntime.requireLaunchAvailable(appContext, key)
-                val result = if (runtimeBefore != null) {
-                    withContext(runtimeSaveAccess.asContextElement(RuntimeSaveAccess(game.uri, runtimeBefore))) { action() }
-                } else action()
-                if (runtimeBefore != null) {
+    internal suspend fun <T> withManualSaveAccess(
+        game: ScanGame,
+        operation: ManualSaveOperation = ManualSaveOperation.ACCESS,
+        action: suspend () -> T,
+    ): T {
+        return AppDiagnostics.observeFailure(
+            AppDiagnosticOperation.GAME_SAVE, operation.name, reason = ::manualSaveFailureCode,
+        ) {
+            if (game.engine != EngineType.RENPY && game.engine != EngineType.EASYRPG &&
+                game.engine != EngineType.RUNTIME_MODULE && game.engine != EngineType.XSYS4) return@observeFailure action()
+            val runtimeBefore = if (game.engine == EngineType.RUNTIME_MODULE) {
+                runtimeSaveCapability(game).takeIf { it.status == RuntimeSaveCapability.AVAILABLE }
+                    ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
+            } else null
+            val directory = runtimeBefore?.location?.directory ?: syncSaveDirectory(game)
+            val key = SAVE_DIRECTORY_KEY_PREFIX + directory.canonicalPath
+            SaveSyncLocks.active(key) {
+                SaveSyncLocks.mutation(key) {
                     currentCoroutineContext().ensureActive()
-                    val current = runtimeSaveCapability(game)
-                    if (current.status != RuntimeSaveCapability.AVAILABLE ||
-                        current.modulePackageName != runtimeBefore.modulePackageName ||
-                        current.declarationFingerprint != runtimeBefore.declarationFingerprint ||
-                        current.location?.directory?.canonicalPath != directory.canonicalPath) {
+                    if (game.engine == EngineType.RUNTIME_MODULE) {
+                        val current = runtimeSaveCapability(game)
+                        if (current.status != RuntimeSaveCapability.AVAILABLE ||
+                            current.modulePackageName != runtimeBefore?.modulePackageName ||
+                            current.declarationFingerprint != runtimeBefore?.declarationFingerprint ||
+                            current.location?.directory?.canonicalPath != directory.canonicalPath) {
+                            throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
+                        }
+                    } else if (syncSaveDirectory(game) != directory) {
                         throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
                     }
+                    if (SaveSyncRuntime.isGameRunning(appContext, game)) throw GameSaveException(SaveErrorCode.ENGINE_RUNNING)
+                    if (game.engine == EngineType.XSYS4) SaveSyncRuntime.requireLaunchAvailable(appContext, key)
+                    val result = if (runtimeBefore != null) {
+                        withContext(runtimeSaveAccess.asContextElement(RuntimeSaveAccess(game.uri, runtimeBefore))) { action() }
+                    } else action()
+                    if (runtimeBefore != null) {
+                        currentCoroutineContext().ensureActive()
+                        val current = runtimeSaveCapability(game)
+                        if (current.status != RuntimeSaveCapability.AVAILABLE ||
+                            current.modulePackageName != runtimeBefore.modulePackageName ||
+                            current.declarationFingerprint != runtimeBefore.declarationFingerprint ||
+                            current.location?.directory?.canonicalPath != directory.canonicalPath) {
+                            throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
+                        }
+                    }
+                    result
                 }
-                result
             }
         }
     }
@@ -578,7 +604,7 @@ class GameSaveManager(private val context: Context) {
     internal suspend fun importLegacyXs4Saves(game: ScanGame, sourceTree: Uri): Xs4LegacySaveImport.Result {
         if (game.engine != EngineType.XSYS4) throw GameSaveException(SaveErrorCode.RESOLVE_SAVE_DIR_FAILED)
         val caller = currentCoroutineContext()
-        return withManualSaveAccess(game) {
+        return withManualSaveAccess(game, ManualSaveOperation.IMPORT_LEGACY) {
             val target = syncSaveDirectory(game)
             val gameRoot = resolveGameDirectory(game)?.let(::File)
                 ?: throw GameSaveException(SaveErrorCode.RESOLVE_SAVE_DIR_FAILED)

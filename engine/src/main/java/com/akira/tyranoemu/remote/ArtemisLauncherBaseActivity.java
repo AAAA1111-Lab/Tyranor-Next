@@ -6,9 +6,13 @@ import android.util.Log;
 import android.content.Intent;
 import android.view.KeyEvent;
 import android.view.SurfaceHolder;
+import androidx.annotation.Keep;
 
+import com.core.diagnostics.DiagnosticDetails;
+import com.core.diagnostics.DiagnosticTermination;
 import com.core.engine.ArtemisVersion;
 import com.core.engine.DoubleBackExit;
+import com.core.engine.EngineHostDiagnostic;
 import com.core.engine.EnginePlayerOrientation;
 import com.core.engine.EngineSurfaceStartupController;
 import com.core.engine.EnginePrefs;
@@ -24,8 +28,15 @@ public abstract class ArtemisLauncherBaseActivity extends com.ies_net.artemis.Ar
     private boolean officialGraphics;
     private long createdAtElapsed;
     private boolean userRequestedFinish;
+    private int bootstrapFailure;
     private String resolvedLibraryName;
     private String resolvedLibraryPath;
+
+    @Keep
+    public final void recordArtemisBootstrapFailure(int status) {
+        // The fallback owner decides whether this attempt is recoverable.
+        if (status >= 1 && status <= 5) bootstrapFailure = status;
+    }
 
     /** Called by the native bootstrap before engine startup, then reused by System.load. */
     public final synchronized String resolveArtemisEngineLibraryPath(String engineLibName) throws java.io.IOException {
@@ -75,6 +86,7 @@ public abstract class ArtemisLauncherBaseActivity extends com.ies_net.artemis.Ar
 
     @Override
     public final void onCreate(Bundle bundle) {
+        EngineHostDiagnostic.bind(this);
         EnginePlayerOrientation.lockOnCreate(this, bundle);
         Log.i("YukiArtemis", "onCreate enter pid=" + android.os.Process.myPid());
         Intent intent = getIntent();
@@ -150,12 +162,18 @@ public abstract class ArtemisLauncherBaseActivity extends com.ies_net.artemis.Ar
         // （android_app/音频/GL/dlopen lib）被二次初始化污染——同进程二次 init 挂起黑屏
         // 是部分设备黑屏/闪退的根因，与 KRKR 退出即杀进程同策略。
         boolean retryStarted = maybeRetryWithCompatibleArtemis();
+        if (!retryStarted && bootstrapFailure != 0) {
+            EngineHostDiagnostic.ENGINE_ARTEMIS_BOOTSTRAP_FAILED.record(this, new DiagnosticDetails(bootstrapFailure));
+        }
         if (!retryStarted) recordSuccessfulArtemisVersionIfNeeded();
         Log.i("YukiArtemis", "onDestroy before super retry=" + retryStarted + " pid=" + android.os.Process.myPid());
         super.onDestroy();
         if (officialGraphics) com.core.gl.ArtemisOfficialBridge.close();
         Log.i("YukiArtemis", "onDestroy killing pid=" + android.os.Process.myPid());
         try {
+            if (retryStarted) EngineHostDiagnostic.recordTermination(this, DiagnosticTermination.REPLACED);
+            else if (bootstrapFailure != 0) EngineHostDiagnostic.recordTermination(this, DiagnosticTermination.STARTUP_FAILED);
+            else if (userRequestedFinish) EngineHostDiagnostic.recordTermination(this, DiagnosticTermination.NORMAL);
             android.os.Process.killProcess(android.os.Process.myPid());
         } catch (Throwable ignored) {
             // 进程终结失败可安全忽略：系统会回收进程，下次启动仍为全新进程
@@ -219,6 +237,7 @@ public abstract class ArtemisLauncherBaseActivity extends com.ies_net.artemis.Ar
 
         Intent retry = new Intent(this, next.activityClass);
         retry.putExtras(source);
+        retry.putExtra(LaunchContract.DIAGNOSTIC_ATTEMPT, source.getIntExtra(LaunchContract.DIAGNOSTIC_ATTEMPT, 1) + 1);
         EnginePlayerOrientation.forwardToIntent(this, retry);
         int nextIndex = currentIndex + 1;
         if (chainText != null) retry.putExtra(LaunchContract.ARTEMIS_FALLBACK_INDEX, nextIndex);
@@ -234,8 +253,11 @@ public abstract class ArtemisLauncherBaseActivity extends com.ies_net.artemis.Ar
             startActivity(retry);
         } catch (Throwable t) {
             Log.e("YukiArtemis", "Artemis compatibility retry failed", t);
+            EngineHostDiagnostic.ENGINE_ARTEMIS_COMPATIBILITY_RETRY_FAILED.record(this, DiagnosticDetails.fromException(t));
             return false;
         }
+        EngineHostDiagnostic.ENGINE_ARTEMIS_COMPATIBILITY_RETRY.record(this,
+                bootstrapFailure == 0 ? new DiagnosticDetails() : new DiagnosticDetails(bootstrapFailure));
         return true;
     }
 

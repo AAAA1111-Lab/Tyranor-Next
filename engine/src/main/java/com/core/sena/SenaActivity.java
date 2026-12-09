@@ -1,5 +1,8 @@
 package com.core.sena;
 
+import com.core.engine.EngineHostDiagnostic;
+import com.core.diagnostics.DiagnosticDetails;
+import com.core.diagnostics.DiagnosticTermination;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
@@ -72,6 +75,7 @@ public final class SenaActivity extends AppCompatActivity implements Choreograph
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        EngineHostDiagnostic.bind(this);
         EnginePlayerOrientation.lockOnCreate(this, savedInstanceState);
         super.onCreate(savedInstanceState);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -103,17 +107,17 @@ public final class SenaActivity extends AppCompatActivity implements Choreograph
         Intent intent = getIntent();
         if (!LaunchContract.LAUNCH_MODE_SOFTPAL.equals(
                 intent.getStringExtra(LaunchContract.LAUNCH_MODE))) {
-            failStartup(R.string.sena_host_invalid_launch);
+            failStartup(R.string.sena_host_invalid_launch, EngineHostDiagnostic.ENGINE_GAME_DIRECTORY_INVALID);
             return;
         }
         String gameRoot = gameRootOf(intent);
         if (gameRoot == null || gameRoot.isEmpty()) {
-            failStartup(R.string.sena_host_create_failed);
+            failStartup(R.string.sena_host_create_failed, EngineHostDiagnostic.ENGINE_GAME_DIRECTORY_INVALID);
             return;
         }
         String library = NativeRuntimePack.libraryPath(this, NativeRuntimePack.PACK_SENA, "libsena.so");
         if (library == null) {
-            failStartup(R.string.sena_host_library_missing);
+            failStartup(R.string.sena_host_library_missing, EngineHostDiagnostic.ENGINE_LIBRARY_UNAVAILABLE);
             return;
         }
         String nls = valueOrDefault(intent.getStringExtra(LaunchContract.EXTRA_SENA_NLS), "sjis");
@@ -125,16 +129,17 @@ public final class SenaActivity extends AppCompatActivity implements Choreograph
         try {
             NativeSena.nativeSetEngineLibraryPath(library);
             if (!NativeSena.nativeInitAndroidContext(getApplicationContext())) {
+                EngineHostDiagnostic.ENGINE_AUDIO_INITIALIZATION_FAILED.record(this);
                 Log.w(TAG, "initAndroidContext failed; audio may be unavailable");
             }
             handle = NativeSena.nativeCreate(gameRoot, nls, lang, width, height);
         } catch (LinkageError failure) {
             Log.e(TAG, "Unable to load the Sena JNI bridge", failure);
-            failStartup(R.string.sena_host_library_missing);
+            failStartup(R.string.sena_host_library_missing, EngineHostDiagnostic.ENGINE_LIBRARY_UNAVAILABLE);
             return;
         }
         if (handle == 0) {
-            failStartup(R.string.sena_host_create_failed);
+            failStartup(R.string.sena_host_create_failed, EngineHostDiagnostic.ENGINE_NATIVE_INITIALIZATION_FAILED);
             return;
         }
         EngineSessionRegistry.record(this, EngineSessionRegistry.HOST_SENA, gameRoot);
@@ -158,6 +163,7 @@ public final class SenaActivity extends AppCompatActivity implements Choreograph
                 }
                 long now = SystemClock.uptimeMillis();
                 if (lastBackMs != 0L && now - lastBackMs <= BACK_EXIT_WINDOW_MS) {
+                    userRequestedExit = true;
                     finish();
                     return;
                 }
@@ -217,11 +223,13 @@ public final class SenaActivity extends AppCompatActivity implements Choreograph
         return loadingOverlay.getVisibility() == View.VISIBLE;
     }
 
-    private void failStartup(int stringRes) {
+    private boolean userRequestedExit;
+
+    private void failStartup(int stringRes, EngineHostDiagnostic diagnostic) {
         startupFailed = true;
         running = false;
         if (handle != 0) NativeSena.nativeSetAudioPaused(handle, true);
-        loadingOverlay.fail(stringRes == 0 ? null : EngineUiText.get(this, stringRes));
+        loadingOverlay.fail(stringRes == 0 ? null : EngineUiText.get(this, stringRes), diagnostic);
         if (startupFailureListener != null) startupFailureListener.run();
     }
 
@@ -234,7 +242,9 @@ public final class SenaActivity extends AppCompatActivity implements Choreograph
         super.onNewIntent(intent);
         // singleInstance keeps the original game, settings, and playtime session.
         String requestedRoot = gameRootOf(intent);
-        if (requestedRoot != null && !requestedRoot.equals(gameRootOf(getIntent()))) {
+        boolean rejected = requestedRoot != null && !requestedRoot.equals(gameRootOf(getIntent()));
+        EngineHostDiagnostic.recordAdmission(intent, rejected);
+        if (rejected) {
             toast(R.string.engine_another_game_running, Toast.LENGTH_SHORT);
         }
     }
@@ -312,7 +322,11 @@ public final class SenaActivity extends AppCompatActivity implements Choreograph
         super.onDestroy();
         // The app's pause callback checkpoints playtime synchronously before normal teardown.
         // Let Android recreate the Activity in this process when configuration changes require it.
-        if (isFinishing()) android.os.Process.killProcess(android.os.Process.myPid());
+        if (isFinishing()) {
+            if (startupFailed) EngineHostDiagnostic.recordTermination(this, DiagnosticTermination.STARTUP_FAILED);
+            else if (userRequestedExit) EngineHostDiagnostic.recordTermination(this, DiagnosticTermination.NORMAL);
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
     }
 
     @Override
@@ -325,7 +339,7 @@ public final class SenaActivity extends AppCompatActivity implements Choreograph
             firstFrameRemainingNanos -= elapsedNanos;
             if (firstFrameRemainingNanos <= 0L) {
                 Log.w(TAG, "Timed out waiting for the first game frame");
-                failStartup(0);
+                failStartup(0, EngineHostDiagnostic.ENGINE_SENA_FIRST_FRAME_TIMEOUT);
                 return;
             }
         }
@@ -339,8 +353,13 @@ public final class SenaActivity extends AppCompatActivity implements Choreograph
         if (debug) Log.d(TAG, "step ms=" + stepMs + " status=" + status);
         if (status != 0) {
             Log.i(TAG, "native step ended status=" + status);
-            if (status == 2 && isStartupScreenVisible()) failStartup(0);
-            else finish();
+            if (status == 2 && isStartupScreenVisible()) {
+                failStartup(0, EngineHostDiagnostic.ENGINE_NATIVE_INITIALIZATION_FAILED);
+            } else {
+                if (status == 2) EngineHostDiagnostic.ENGINE_NATIVE_RUNTIME_FAILED.record(this, new DiagnosticDetails(status));
+                else if (status == 1) userRequestedExit = true; // Native orderly completion.
+                finish();
+            }
             return;
         }
         long generation = NativeSena.nativeFrameGeneration(handle);

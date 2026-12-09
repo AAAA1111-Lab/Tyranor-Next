@@ -336,7 +336,7 @@ private fun SaveManagementContent(
     fun exportTo(uri: Uri, format: GameSaveManager.ExportFormat) {
         runSaveTask {
             if (inBook && !bookSaveExportAllowed()) return@runSaveTask null
-            val count = manager.withManualSaveAccess(game) { manager.exportToZip(game, uri, format) }
+            val count = manager.withManualSaveAccess(game, GameSaveManager.ManualSaveOperation.EXPORT) { manager.exportToZip(game, uri, format) }
             saveExportedCountFormat.format(count)
         }
     }
@@ -354,7 +354,7 @@ private fun SaveManagementContent(
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             runSaveTask {
-                val count = manager.withManualSaveAccess(game) { manager.importFromZip(game, uri) }
+                val count = manager.withManualSaveAccess(game, GameSaveManager.ManualSaveOperation.IMPORT) { manager.importFromZip(game, uri) }
                 saveImportedCountFormat.format(count)
             }
         }
@@ -764,7 +764,7 @@ private fun SaveManagementContent(
                     onClick = {
                         showDeleteConfirm = false
                         runSaveTask {
-                            val count = manager.withManualSaveAccess(game) { manager.deleteSaves(game) }
+                            val count = manager.withManualSaveAccess(game, GameSaveManager.ManualSaveOperation.DELETE) { manager.deleteSaves(game) }
                             saveDeletedCountFormat.format(count)
                         }
                     },

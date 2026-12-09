@@ -18,6 +18,12 @@ import com.akira.tyranoemu.remote.ArtemisActivityClean
 import com.akira.tyranoemu.remote.Kirikiroid134
 import com.akira.tyranoemu.remote.Kirikiroid139
 import com.core.cmvs.CmvsActivity
+import com.core.diagnostics.DiagnosticCode
+import com.core.diagnostics.DiagnosticContext
+import com.core.diagnostics.DiagnosticDetails
+import com.core.diagnostics.DiagnosticSeverity
+import com.core.diagnostics.DiagnosticSource
+import com.core.diagnostics.Diagnostics
 import com.core.engine.ArtemisVersion
 import com.core.engine.EnginePrefs
 import com.core.engine.EngineSessionRegistry
@@ -124,6 +130,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object EngineLauncher {
     private const val TAG = "EngineLauncher"
+    private val HOST_REPLACED = DiagnosticCode("APP_HOST_REPLACED", DiagnosticSource.APP, "LAUNCH", "EXIT", DiagnosticSeverity.INFO)
     private const val KR_LEGACY_PATCH_MARKER = "// TYRANOR_NEXT_KRKR_LEGACY_PATCH_V1"
     private const val KR_FBF_STEAM_STUB_MARKER = "// TYRANOR_NEXT_FBF_STEAM_STUB_V1"
 
@@ -194,13 +201,13 @@ object EngineLauncher {
         context: Context,
         game: ScanGame,
         patchChoice: ArtemisPatchChoice? = null,
-    ): LaunchResult =
-        withContext(Dispatchers.IO) {
-            val entry = RuntimeModuleBindings.builtInSystemNnn(game)
+    ): LaunchResult {
+        val entry = RuntimeModuleBindings.builtInSystemNnn(game)
+        return withLaunchDiagnostics(entry.engine) {
             // Runtime save admission and dispatch must consume one discovered module identity.
             val runtimeModule = if (entry.engine == EngineType.RUNTIME_MODULE) {
                 when (val discovery = RuntimeModuleRegistry.refresh(context)) {
-                    is RuntimeModuleDiscoveryResult.Failure -> return@withContext LaunchResult.Failure.RuntimeModuleFailed(
+                    is RuntimeModuleDiscoveryResult.Failure -> return@withLaunchDiagnostics LaunchResult.Failure.RuntimeModuleFailed(
                         RuntimeModuleLaunchResult.StartFailed(discovery.detail),
                     )
                     is RuntimeModuleDiscoveryResult.Success -> Unit
@@ -208,7 +215,7 @@ object EngineLauncher {
                 val module = RuntimeModuleRegistry.find(entry.runtimeModulePackage)
                 if (module == null || !module.enabled) {
                     degradeRuntimeModuleGame(context, entry, entry.runtimeModulePackage)
-                    return@withContext LaunchResult.Failure.RuntimeModuleFailed(
+                    return@withLaunchDiagnostics LaunchResult.Failure.RuntimeModuleFailed(
                         if (module == null) RuntimeModuleLaunchResult.ModuleMissing else RuntimeModuleLaunchResult.ModuleDisabled,
                     )
                 }
@@ -234,19 +241,20 @@ object EngineLauncher {
                     if (currentGame != null) {
                         val requestedGame = resolveGameDirectory(context, entry)
                         if (requestedGame == null || !samePath(currentGame, requestedGame)) {
-                            return@withContext LaunchResult.Failure.SenaAlreadyRunning
+                            return@withLaunchDiagnostics LaunchResult.Failure.SenaAlreadyRunning
                         }
                     }
                 }
                 result = if (entry.engine == EngineType.SYSTEMNNN) {
-                    restoreSystemNnn(context, entry)?.let { return@withContext it }
-                    prepareSystemNnnResources(context, entry)?.let { return@withContext it }
+                    restoreSystemNnn(context, entry)?.let { return@withLaunchDiagnostics it }
+                    prepareSystemNnnResources(context, entry)?.let { return@withLaunchDiagnostics it }
                     // SystemNNN launch and save synchronization share the version checkpoint.
                     SaveSyncLocks.versions(entry.uri) { launchAdmitted() }
                 } else launchAdmitted()
             } while (result == null)
             result
         }
+    }
 
     /** Known directories share the operation fence; unknown directories hold it exclusively. */
     private suspend fun launchManaged(
@@ -316,24 +324,25 @@ object EngineLauncher {
      * （Kirikiroid139）展示原生 KR2 壳的文件浏览器；引擎侧命中 [LaunchContract.ORIGIN_MODE]
      * 后会跳过游戏启动分支（无 Loading 遮罩、不解析 path）。
      */
-    suspend fun launchNativeKirikiroidUi(context: Context): LaunchResult = withContext(Dispatchers.IO) {
+    suspend fun launchNativeKirikiroidUi(context: Context): LaunchResult = withLaunchDiagnostics(EngineType.KIRIKIRI) { diagnostics ->
         val app = context.applicationContext
         // 原生界面同样需要「所有文件访问」才能浏览共享存储中的游戏目录
         if (AllFilesAccess.isMissing()) {
-            return@withContext if (AllFilesAccess.openSettings(app)) {
+            return@withLaunchDiagnostics if (AllFilesAccess.openSettings(app)) {
                 LaunchResult.Failure.AllFilesAccessRequested
             } else {
                 LaunchResult.Failure.AllFilesAccessMissing
             }
         }
         EnginePluginBootstrap.ensureForLaunch(app, EngineType.KIRIKIRI)?.let {
-            return@withContext LaunchResult.Failure.PluginBootstrapFailed(it)
+            return@withLaunchDiagnostics LaunchResult.Failure.PluginBootstrapFailed(it)
         }
         val playerOrientation = LaunchOrientationMonitor.resolvePlayerOrientation(context)
         currentCoroutineContext().ensureActive()
-        return@withContext try {
+        return@withLaunchDiagnostics try {
             app.startActivity(
                 Intent(app, Kirikiroid139::class.java).apply {
+                    diagnostics.attach(this)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     putExtra(LaunchContract.ORIGIN_MODE, true)
                     putExtra(LaunchContract.UI_LANGUAGE_TAG, AppLocaleController.engineUiLanguageTag(app))
@@ -346,6 +355,8 @@ object EngineLauncher {
                 },
             )
             LaunchResult.Success
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (t: Throwable) {
             LaunchResult.Failure.StartFailed(t.message)
         }
@@ -413,6 +424,7 @@ object EngineLauncher {
     ): LaunchResult {
         // 未知引擎（含第三方运行时模块卸载/禁用后的降级条目）不再落入 Tyrano 宿主兜底；请用户重新扫描。
         if (game.engine == EngineType.UNKNOWN) return LaunchResult.Failure.EngineUnknown
+        val diagnostics = LaunchDiagnostics.current()
         if (game.engine == EngineType.ETHORNELL) {
             currentCoroutineContext().ensureActive()
             val live = EngineSessionRegistry.currentLiveGame(context, EngineSessionRegistry.HOST_ETHORNELL)
@@ -612,7 +624,7 @@ object EngineLauncher {
             }
         }
         // CMVS（cmvs-rs）：NativeActivity + loader；启动前固定顶层 launch.cfg，禁止旧实例复用
-        if (game.engine == EngineType.CMVS) {
+        val cmvsToken = if (game.engine == EngineType.CMVS) {
             if (CmvsLaunchFiles.isRunning(context)) {
                 return LaunchResult.Failure.CmvsAlreadyRunning
             }
@@ -621,11 +633,11 @@ object EngineLauncher {
             CmvsPreflight.check(context, game, File(path), cmvsFont, cmvsFace)?.let { return it }
             if (cmvsFont == null) return LaunchResult.Failure.CmvsFontUnavailable
             val token = java.util.UUID.randomUUID().toString()
-            cmvsLaunchToken = token
             if (!CmvsLaunchFiles.write(context, game, File(path), cmvsFont, cmvsFace, settings.cmvsProfile, token)) {
                 return LaunchResult.Failure.CmvsLaunchConfigUnavailable
             }
-        }
+            token
+        } else null
         // SoftPAL（sena-rs）固定写 <游戏根>/save，与存档管理共用可用性判断。
         if (game.engine == EngineType.SOFTPAL && !GameSaveManager.softpalSaveLocation(File(path)).available) {
             return LaunchResult.Failure.SenaSaveLocationUnavailable
@@ -650,6 +662,7 @@ object EngineLauncher {
                 throw ce
             } catch (t: Throwable) {
                 Log.w(TAG, "input legacy migration failed uri=${game.uri}", t)
+                diagnostics?.record("INPUT_MIGRATION_FAILED", "PREPARE", DiagnosticSeverity.WARN, DiagnosticDetails.fromException(t))
             }
         }
         // 阻塞准备（镜像/overlay/PFS）完成后统一检查取消：已取消则不执行任何启动副作用
@@ -662,6 +675,7 @@ object EngineLauncher {
             if (NativeRuntimePack.ensure(context.applicationContext, packId)) continue
             if (packId == NativeRuntimePack.PACK_IJK) {
                 Log.w(TAG, "IJK runtime pack unavailable, launching without video overlay uri=${game.uri}")
+                diagnostics?.record("VIDEO_RUNTIME_UNAVAILABLE", "PREPARE", DiagnosticSeverity.WARN)
                 continue
             }
             Log.w(TAG, "engine runtime pack unavailable pack=$packId uri=${game.uri}")
@@ -670,6 +684,8 @@ object EngineLauncher {
         return try {
             val intent = buildIntent(context, game.engine, path, game, patchChoice, krSafMirror, settings).apply {
                 putExtra(LaunchContract.ROOT_URI, game.uri)
+                diagnostics?.attach(this)
+                cmvsToken?.let { putExtra(LaunchContract.CMVS_LAUNCH_TOKEN, it) }
                 if (GamePlaytimeRepository.supports(game.engine) && game.uri.isNotBlank()) {
                     val wallStartedAt = System.currentTimeMillis()
                     val sessionOrder = GamePlaytimeRepository.nextSessionOrder(context, wallStartedAt)
@@ -684,21 +700,18 @@ object EngineLauncher {
             if (game.engine == EngineType.ETHORNELL) {
                 intent.putExtra(LaunchContract.ETHORNELL_DISPATCH_TOKEN, EthornellOperationGate.issue(context, game.uri))
             }
-            File(context.filesDir, "launch-error.txt").delete()
+            val dispatchedAt = System.currentTimeMillis()
             context.startActivity(intent)
-            if (game.engine == EngineType.CMVS) {
+            if (cmvsToken != null) {
                 // 宿主进程与 App 解耦；即使用户离开本页/启动协程被取消，也要把失败送到常驻 UI。
-                val code = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                val error = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     kotlinx.coroutines.delay(1800)
-                    runCatching {
-                        File(context.filesDir, "launch-error.txt").takeIf { it.isFile }
-                            ?.readLines()
-                            ?.firstOrNull { it.startsWith("code=") }
-                            ?.substringAfter("code=")?.trim()
-                    }.getOrNull()
+                    readCmvsDiagnosticFailure(context.filesDir, cmvsToken, dispatchedAt)
                 }
-                if (!code.isNullOrEmpty()) {
-                    val failure = LaunchResult.Failure.CmvsInitFailed(code)
+                if (error != null) {
+                    diagnostics?.cmvsErrorReportedByHost = error.reported
+                    diagnostics?.cmvsErrorUnassociated = !error.associated
+                    val failure = LaunchResult.Failure.CmvsInitFailed(error.code)
                     LaunchFailureBus.publish(failure)
                     return failure
                 }
@@ -1710,8 +1723,6 @@ object EngineLauncher {
         }
     }
 
-    private var cmvsLaunchToken: String? = null
-
     private fun buildCmvsIntent(
         context: Context,
         path: String,
@@ -1724,7 +1735,6 @@ object EngineLauncher {
         putExtra(LaunchContract.ROOT_URI, game.uri)
         putExtra(LaunchContract.LAUNCH_TARGET, game.launchTarget)
         putExtra(LaunchContract.LAUNCH_MODE, LaunchContract.LAUNCH_MODE_CMVS)
-        cmvsLaunchToken?.let { putExtra(LaunchContract.CMVS_LAUNCH_TOKEN, it) }
     }
 
     private fun buildEthornellIntent(
@@ -1878,20 +1888,21 @@ object EngineLauncher {
         }
     }
 
-    internal suspend fun auditXs4(context: Context, game: ScanGame): LaunchResult = withContext(Dispatchers.IO) {
+    internal suspend fun auditXs4(context: Context, game: ScanGame): LaunchResult = withLaunchDiagnostics(EngineType.XSYS4, "AIN_AUDIT") { diagnostics ->
         require(game.engine == EngineType.XSYS4)
         val path = resolveGameDirectory(context, game)
-        requestGameStorageAccess(context, game, path)?.let { return@withContext it }
-        if (path == null) return@withContext LaunchResult.Failure.GameDirUnresolved
+        requestGameStorageAccess(context, game, path)?.let { return@withLaunchDiagnostics it }
+        if (path == null) return@withLaunchDiagnostics LaunchResult.Failure.GameDirUnresolved
         if (Xs4Entry.resolve(File(path), game.launchFile) == null) {
-            return@withContext LaunchResult.Failure.Xs4IniMissing
+            return@withLaunchDiagnostics LaunchResult.Failure.Xs4IniMissing
         }
         val pack = NativeRuntimePack.PACK_XSYSTEM
         if (!NativeRuntimePack.ensure(context.applicationContext, pack)) {
-            return@withContext LaunchResult.Failure.EngineLibraryPackFailed(pack)
+            return@withLaunchDiagnostics LaunchResult.Failure.EngineLibraryPackFailed(pack)
         }
         val settings = EngineSettingsResolver.resolve(context, game, path)
         val intent = Intent(context, Xs4AuditActivity::class.java).apply {
+            diagnostics.attach(this)
             putXs4Options(path, game, settings)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -2454,7 +2465,11 @@ object EngineLauncher {
             am?.runningAppProcesses
                 ?.filter { it.processName.endsWith(oppositeSuffix) }
                 ?.forEach { processInfo ->
-                    runCatching { android.os.Process.killProcess(processInfo.pid) }
+                    runCatching {
+                        Diagnostics.record(HOST_REPLACED, DiagnosticContext(engine = oppositeSuffix.drop(1).uppercase()),
+                            DiagnosticDetails(status = processInfo.pid))
+                        android.os.Process.killProcess(processInfo.pid)
+                    }
                 }
         }
     }
