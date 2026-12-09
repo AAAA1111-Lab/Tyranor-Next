@@ -1,47 +1,89 @@
-From 3d89136f9e3cd1ffdbc045e6ec0b11f87fc83f08 Mon Sep 17 00:00:00 2001
+From 6617ed3636fdf1c5cab72f6d972ca01061b26b30 Mon Sep 17 00:00:00 2001
 From: kk208p <kk208p@users.noreply.github.com>
-Date: Wed, 9 Dec 2026 16:17:19 +0800
-Subject: [PATCH] Fix the review findings in the bounds and GBK patches
+Date: Wed, 9 Dec 2026 16:45:28 +0800
+Subject: [PATCH] Harden the bounds and GBK patches against the review findings
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-- cmdu.c: duplicate the first string before reading the second. Two
-  consecutive sl_getString calls share one growing buffer, so a realloc in
-  the second call invalidates the first pointer that TRACE_UNIMPLEMENTED
-  still passes to sys_message.
+Dangling pointers
+- cmdu.c, cmd2F.c, cmdl.c: two consecutive sl_getString calls share one
+  growing buffer, so a realloc in the second call invalidates the first
+  pointer that TRACE_UNIMPLEMENTED still passes to sys_message. Copy the
+  first string, check strdup for NULL, free after use. Fixes UP3/UP,
+  sysAddWebMenu, LXG and LXF.
 - s39ain.c: publish the VARI name table only after every table parsed.
-  ain_discard frees the buffer the names live in, so publishing early left
-  dangling name pointers on the failure path.
-- s39ain.c, utfsjis.c: recognise GBK-only characters such as 龘龜
-  (FD 93 FD 94). They decode cleanly as GBK and are explicit Shift_JIS
-  errors, but carry no GB2312 evidence, so the old rule refused them.
-- s39ain.c: do not switch to UTF-8 on a single ambiguous two-byte sequence.
-  ﾂｰ is C2 B0, valid UTF-8 for U+00B0 as well as valid Shift_JIS.
+  ain_discard frees the buffer the names live in, so publishing early
+  left dangling name pointers on the failure path. Publish it
+  unconditionally (varnum == 0 clears the table) and let v_name tolerate
+  a null table so no stale names survive a reload.
+
+Encoding decisions
+- Do not spend the one-shot probe on pure ASCII: a status bar "100" used
+  to switch message probing off for the whole session, and that path is
+  the only detection route for games whose MSGI table is empty
+  (cjk_has_non_ascii gates both the message and title probes, and both
+  check the current encoding before claiming).
+- s39ain.c: keep tolerating a few non-UTF-8 messages when deciding the
+  MSGI table is UTF-8, otherwise one stray record dropped the table into
+  the GBK branch. Still require real evidence so a lone ambiguous pair
+  does not switch.
+- utfsjis.c: recognise GBK-only characters such as 龘龜 (FD 93 FD 94).
+  They decode cleanly as GBK and s2u reports Shift_JIS errors, but carry
+  no GB2312 evidence. Also stop counting Shift_JIS gaiji (0xEB-0xFC,
+  0xF0-0xF9) as errors — s2u uses 0x30FB as its undefined sentinel, so
+  valid "kanji + user-defined char" text looked like an error and could
+  be taken for GBK.
 - utfsjis.c: encode U+20AC as the single byte 0x80 in GBK. The decoder
-  already maps 0x80 to it, but the reverse table only holds two-byte pairs,
-  so typed euro signs turned into '?'.
+  already maps 0x80 to it, but the reverse table only holds two-byte
+  pairs, so typed euro signs turned into '?'.
 - font.c: keep a font configured through .xsys35rc when it already covers
   Simplified Chinese; only fall back to a system face when it does not.
-  Also stop caching the first openable face when no face carries the probe
+  Stop caching the first openable face when no face carries the probe
   glyph, so a later candidate can still win.
-- nact.c, cmdm.c, cmd_check.c: probe the encoding once per probe point per
-  session instead of on every message, and let the ZU command lock the
-  declared encoding so automatic detection cannot override it.
-- nact.c: restore the session encoding through sys_setCharacterEncoding on
-  in-game restart so the font selection follows.
+- cmdz.c: bound ZU from below as well — a negative value would index
+  tables by nact->encoding. ZU now locks the declared encoding, so
+  automatic detection cannot override a game that declared its own.
+- nact.c: probe once per probe point per session, and restore
+  default_encoding (not a hard-coded SHIFT_JIS) on in-game restart so the
+  font selection follows.
 ---
+ src/cmd2F.c     |  7 ++++++-
  src/cmd_check.c | 14 +++++++++++++-
- src/cmdm.c      |  2 +-
- src/cmdu.c      | 14 ++++++++++++--
- src/cmdz.c      | 17 +++++++++++------
- src/font.c      | 37 +++++++++++++++++++++++++++++--------
- src/nact.c      | 37 ++++++++++++++++++++++++++++++++++---
+ src/cmdl.c      | 14 ++++++++++++--
+ src/cmdm.c      |  4 +++-
+ src/cmdu.c      | 18 ++++++++++++++++--
+ src/cmdz.c      | 18 ++++++++++++------
+ src/font.c      | 37 ++++++++++++++++++++++++++++--------
+ src/nact.c      | 50 +++++++++++++++++++++++++++++++++++++++++++++----
  src/nact.h      |  1 +
- src/s39ain.c    | 26 ++++++++++++++++++++++++--
- src/utfsjis.c   | 19 ++++++++++++++++++-
- 9 files changed, 143 insertions(+), 24 deletions(-)
+ src/s39ain.c    | 33 ++++++++++++++++++++++++++++++--
+ src/utfsjis.c   | 39 ++++++++++++++++++++++++++++++++++++--
+ src/utfsjis.h   |  1 +
+ src/variable.c  |  2 +-
+ 13 files changed, 208 insertions(+), 30 deletions(-)
 
+diff --git a/src/cmd2F.c b/src/cmd2F.c
+index 5c7534e..5278710 100644
+--- a/src/cmd2F.c
++++ b/src/cmd2F.c
+@@ -513,10 +513,15 @@ void commands2F48() {
+ }
+ 
+ void commands2F49() {
+-	const char *sTitle = sl_getString(0);
++	/* 二つ目の sl_getString がバッファを拡張すると一つ目が無効になるため先に複製する */
++	char *sTitle = strdup(sl_getString(0));
++	if (sTitle == NULL)
++		NOMEMERR();
+ 	const char *sUrl = sl_getString(0);
+ 	
+ 	TRACE_UNIMPLEMENTED("sysAddWebMenu %s, %s:", sTitle, sUrl);
++
++	free(sTitle);
+ }
+ 
+ void commands2F4A() {
 diff --git a/src/cmd_check.c b/src/cmd_check.c
 index 9b5c2a9..0a854bf 100644
 --- a/src/cmd_check.c
@@ -82,21 +124,66 @@ index 9b5c2a9..0a854bf 100644
  	if (cjk_looks_like_gbk(probe)) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  	}
+diff --git a/src/cmdl.c b/src/cmdl.c
+index 18a2ea7..b0cbcfb 100644
+--- a/src/cmdl.c
++++ b/src/cmdl.c
+@@ -25,6 +25,7 @@
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
+ #include <sys/stat.h>
+ #include <unistd.h>
+ #include <time.h>
+@@ -287,10 +288,15 @@ void commandLC(char terminator) {
+ void commandLXG(char terminator) {
+ 	/* ファイルを選択する */
+ 	int file_name = getCaliValue();
+-	const char *title = sl_getString(terminator);
++	/* 二つ目の sl_getString がバッファを拡張すると一つ目が無効になるため先に複製する */
++	char *title = strdup(sl_getString(terminator));
++	if (title == NULL)
++		NOMEMERR();
+ 	const char *filter = sl_getString(terminator);
+ 
+ 	TRACE_UNIMPLEMENTED("LXG %d,%s,%s:", file_name, title, filter);
++
++	free(title);
+ }
+ 
+ void commandLXO() {
+@@ -434,8 +440,12 @@ void commandLXWHH() {
+ 
+ void commandLXF() {
+ 	int file_name = getCaliValue();
+-	const char *title = sl_getString(0);
++	char *title = strdup(sl_getString(0));
++	if (title == NULL)
++		NOMEMERR();
+ 	const char *folder = sl_getString(0);
+ 
+ 	TRACE_UNIMPLEMENTED("LXF %d, %s, %s:", file_name, title, folder);
++
++	free(title);
+ }
 diff --git a/src/cmdm.c b/src/cmdm.c
-index a73b660..a348da2 100644
+index a73b660..1f44bcd 100644
 --- a/src/cmdm.c
 +++ b/src/cmdm.c
-@@ -153,7 +153,7 @@ void commandMT(char terminator) {
+@@ -153,7 +153,9 @@ void commandMT(char terminator) {
  	/* ウインドウのタイトル文字列を設定する */
  	const char *str = sl_getString(terminator);
  	
 -	if (!sys_isCharacterEncodingLocked() && nact->encoding == SHIFT_JIS && cjk_looks_like_gbk((const uint8_t *)str)) {
-+	if (sys_claimEncodingProbe(true) && nact->encoding == SHIFT_JIS && cjk_looks_like_gbk((const uint8_t *)str)) {
++	/* 与消息探测一致：编码已定或标题是纯 ASCII 时不消耗这次机会 */
++	if (nact->encoding == SHIFT_JIS && cjk_has_non_ascii((const uint8_t *)str) &&
++			sys_claimEncodingProbe(true) && cjk_looks_like_gbk((const uint8_t *)str)) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  	}
  	if (nact->game_title_utf8)
 diff --git a/src/cmdu.c b/src/cmdu.c
-index 8ab624c..d7b3b6f 100644
+index 8ab624c..05e2073 100644
 --- a/src/cmdu.c
 +++ b/src/cmdu.c
 @@ -22,6 +22,8 @@
@@ -108,7 +195,7 @@ index 8ab624c..d7b3b6f 100644
  #include "portab.h"
  #include "xsystem35.h"
  #include "scenario.h"
-@@ -117,16 +119,24 @@ void commandUP1() {
+@@ -117,16 +119,28 @@ void commandUP1() {
  
  void commandUP3() {
  	/* 外部プログラム起動後SYSTEM3.6終了*/
@@ -117,6 +204,8 @@ index 8ab624c..d7b3b6f 100644
 +	   無効になる。TRACE_UNIMPLEMENTED は詳細度しきい値の判定後にも %s を読むため、
 +	   先に複製してから次を読む。 */
 +	char *str1 = strdup(sl_getString(':'));
++	if (str1 == NULL)
++		NOMEMERR();
  	const char *str2 = sl_getString(':');
  	
  	TRACE_UNIMPLEMENTED("UP3 %s,%s:",str1,str2);
@@ -129,6 +218,8 @@ index 8ab624c..d7b3b6f 100644
 -	const char *work_dir = sl_getString(0);
 +	/* commandUP3 と同じ理由で、2つ目を読む前に複製する */
 +	char *work_dir = strdup(sl_getString(0));
++	if (work_dir == NULL)
++		NOMEMERR();
  	const char *file_name = sl_getString(0);
  
  	TRACE_UNIMPLEMENTED("UP(new) %d, %s, %s:", type, work_dir, file_name);
@@ -136,10 +227,10 @@ index 8ab624c..d7b3b6f 100644
 +	free(work_dir);
  }
 diff --git a/src/cmdz.c b/src/cmdz.c
-index 8ea55bb..5b613e5 100644
+index 8ea55bb..63bd83e 100644
 --- a/src/cmdz.c
 +++ b/src/cmdz.c
-@@ -530,13 +530,18 @@ void commandZR() {
+@@ -530,13 +530,19 @@ void commandZR() {
  }
  
  void commandZU() {
@@ -157,7 +248,8 @@ index 8ea55bb..5b613e5 100644
 + * （例如「ﾊﾛﾊﾛﾊﾛ｡｣」）会被判成 GBK 显示成乱码。sys_setCharacterEncoding 不置锁，
 + * 所以这里走 sys_setDefaultCharacterEncoding(sw, true)。
 + */
-+if (sw <= CHARACTER_ENCODING_MAX)
++/* 下界也要卡：sw 来自表达式求值，可能为负；nact->encoding 之后会被当数组下标用 */
++if (sw >= SHIFT_JIS && sw <= CHARACTER_ENCODING_MAX)
 +sys_setDefaultCharacterEncoding(sw, true);
 +
 +TRACE("ZU %d:",sw);
@@ -245,7 +337,7 @@ index d5291e0..adffd55 100644
  		if (cjk)
  			face = cjk;
 diff --git a/src/nact.c b/src/nact.c
-index 0c3380e..1084450 100644
+index 0c3380e..4ecc4ea 100644
 --- a/src/nact.c
 +++ b/src/nact.c
 @@ -60,6 +60,15 @@ MG コマンド: 表示時の ZH に依存
@@ -264,15 +356,21 @@ index 0c3380e..1084450 100644
  
  /* ゲームシステム情報 */
  static NACTINFO nactprv;
-@@ -89,14 +98,30 @@ bool sys_isCharacterEncodingLocked(void) {
+@@ -89,14 +98,41 @@ bool sys_isCharacterEncodingLocked(void) {
  
  void sys_resetCharacterEncoding(void) {
  	encoding_locked = false;
+-	sys_setDefaultCharacterEncoding(SHIFT_JIS, false);
 +	msg_probe_done = false;
 +	title_probe_done = false;
- 	sys_setDefaultCharacterEncoding(SHIFT_JIS, false);
- }
- 
++	/*
++	 * 回到本次会话的默认编码，而不是硬编码 SHIFT_JIS：.ain 阶段探测出的 UTF-8 只有
++	 * MSGI 一处能选中，退回 SHIFT_JIS 会让整局再也判不回 UTF-8（.ain 不会重载）。
++	 * 只允许在会话开始前调用。
++	 */
++	sys_setDefaultCharacterEncoding(default_encoding, false);
++}
++
 +/*
 + * 探测点先来认领这一次机会：该探测点已经试过、或者游戏自己声明过编码，就都不再探测。
 + * [title] 区分窗口标题探测与消息探测。返回 true 表示调用方可以执行探测。
@@ -285,18 +383,24 @@ index 0c3380e..1084450 100644
 +		return false;
 +	*done = true;
 +	return true;
-+}
-+
+ }
+ 
  /* 選択肢・通常メッセージ振り分け */
  void sys_addMsg(const char *str) {
  	const char *msg = NULL;
  
 -	if (!encoding_locked && nact->encoding == SHIFT_JIS && cjk_looks_like_gbk((const uint8_t *)str)) {
-+	if (sys_claimEncodingProbe(false) && nact->encoding == SHIFT_JIS && cjk_looks_like_gbk((const uint8_t *)str)) {
++	/*
++	 * 纯 ASCII 的串（状态栏数字、空白填充、变量名等）既不能证明是 GBK 也不能证明不是，
++	 * 不能在它上面消耗探测机会——否则一局里最先打印的 "100" 就永久关掉消息探测，
++	 * 而 MSGI 为空的汉化作品只能靠这条路径识别。
++	 */
++	if (nact->encoding == SHIFT_JIS && cjk_has_non_ascii((const uint8_t *)str) &&
++			sys_claimEncodingProbe(false) && cjk_looks_like_gbk((const uint8_t *)str)) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  	}
  
-@@ -170,8 +195,14 @@ void nact_init() {
+@@ -170,8 +206,14 @@ void nact_init() {
  	nact->callback = nact_callback;
  	nact->is_va_animation = false;
  	nact->is_cursor_animation = false;
@@ -326,7 +430,7 @@ index 20d9f75..175d99f 100644
  extern void nact_main();
  extern void nact_init();
 diff --git a/src/s39ain.c b/src/s39ain.c
-index c99be6d..2794499 100644
+index c99be6d..ed9ac9e 100644
 --- a/src/s39ain.c
 +++ b/src/s39ain.c
 @@ -277,7 +277,6 @@ bool s39ain_init(const char *path_to_ain, S39AIN *ain) {
@@ -337,7 +441,7 @@ index c99be6d..2794499 100644
  	}
  	
  	/* check MSGI */
-@@ -331,12 +330,35 @@ bool s39ain_init(const char *path_to_ain, S39AIN *ain) {
+@@ -331,12 +330,42 @@ bool s39ain_init(const char *path_to_ain, S39AIN *ain) {
  				}
  			}
  		}
@@ -348,7 +452,14 @@ index c99be6d..2794499 100644
 +		 * 否则原本显示「ﾂｰ」的日文游戏会变成「°」。要求非 ASCII 字符达到一定
 +		 * 数量，或同时出现 Shift_JIS 解析错误，才认为 UTF-8 有实质证据。
 +		 */
-+		if (utf8_err == 0 && utf8_non_ascii > 0 &&
++		/*
++		 * 容忍少量坏串：整表里有一条不是合法 UTF-8 的消息（残留的 SJIS 片段、坏字节）
++		 * 不足以否决「这张表是 UTF-8」，否则会落到下面的 GBK 分支按 GBK 解码。
++		 * 同时要求非 ASCII 字符够多、或出现 Shift_JIS 解析错误，才认为证据充分——
++		 * 单个 `ﾂｰ`（C2 B0，`°`）这种同时合法的序列不触发改判。
++		 */
++		if (utf8_non_ascii > 0 &&
++				(utf8_err == 0 || (utf8_non_ascii >= 8 && utf8_non_ascii > utf8_err * 4)) &&
 +				(sjis_err > 0 || utf8_non_ascii >= 4))
  			sys_setDefaultCharacterEncoding(UTF8, false);
  		else if (gb2312_valid >= 16 && gbk_valid > 0 && sjis_err > gbk_err)
@@ -368,14 +479,14 @@ index c99be6d..2794499 100644
 +	 * 否则失败路径上会留下指向已释放内存的名称指针（脚本随后访问 VARn[...] 时，
 +	 * 日志格式化会读到它）。
 +	 */
-+	if (ain->varnum > 0 && ain->var != NULL)
-+		v_set_names(ain->varnum, ain->var);
++	/* 无条件发布（含 varnum == 0）：否则会留着上一局名称表的指针 */
++	v_set_names(ain->varnum, ain->varnum > 0 ? ain->var : NULL);
 +
  	for (i = 0; i < ain->dllnum; i++)
  		resolve_module(&ain->dll[i]);
  
 diff --git a/src/utfsjis.c b/src/utfsjis.c
-index 46d9b34..b815fb2 100644
+index 46d9b34..45d09b5 100644
 --- a/src/utfsjis.c
 +++ b/src/utfsjis.c
 @@ -327,6 +327,15 @@ uint8_t *utf2gbk(const uint8_t *src) {
@@ -394,7 +505,40 @@ index 46d9b34..b815fb2 100644
  		uint16_t gbk = (u > 0 && u < 65536) ? unicode_to_gbk_tbl[u] : 0;
  		if (gbk) {
  			*dstp++ = (uint8_t)(gbk >> 8);
-@@ -499,7 +508,15 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
+@@ -339,6 +348,18 @@ uint8_t *utf2gbk(const uint8_t *src) {
+ 	return dst;
+ }
+ 
++/* 文字列に非 ASCII バイトが含まれるか。含まない標本はどちらの符号化でも成立するので、
++   自動判定の「証拠」にはならない（偵測チャンスを消費させないためのゲート）。 */
++bool cjk_has_non_ascii(const uint8_t *src) {
++	if (!src)
++		return false;
++	for (const uint8_t *p = src; *p; p++) {
++		if (*p >= 0x80)
++			return true;
++	}
++	return false;
++}
++
+ void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_valid) {
+ 	if (!src)
+ 		return;
+@@ -352,7 +373,12 @@ void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_
+ 				(*sjis_err)++;
+ 			} else {
+ 				uint16_t u = s2u[*p - 0x80][b2 - 0x40];
+-				bool is_sjis_gaiji = (*p >= 0xeb && *p <= 0xfc) && (b2 <= 0xa0);
++				/*
++				 * s2u 用 0x30FB 当「未定义」哨兵，而 Shift_JIS 的外字区（0xEB–0xFC 的
++				 * 低位，以及 IBM 扩展 0xF0–0xF9）本来就查不到 Unicode，属于合法日文用法。
++				 * 把它们算成解析错误，会让「漢字 + 外字」的纯日文文本被后面的 GBK 判据吃掉。
++				 */
++				bool is_sjis_gaiji = (*p >= 0xeb && *p <= 0xfc) || (*p >= 0xf0 && *p <= 0xf9);
+ 				if (u == 0x30fb && !(*p == 0x81 && b2 == 0x45) && !is_sjis_gaiji)
+ 					(*sjis_err)++;
+ 			}
+@@ -499,7 +525,16 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
  	}
  	if (gbk_err > 0 && (gb2312_valid < 4 || sjis_err <= gbk_err * 2))
  		return false;
@@ -405,9 +549,35 @@ index 46d9b34..b815fb2 100644
 +	 * GBK 扩展区（非 GB2312）的字符也要能识别：「龘龜」的字节是 FD 93 FD 94，
 +	 * GBK 解出两个合法汉字、零个错误，而这两个字节在 Shift_JIS 里都是显式错误；
 +	 * 但 gb2312_valid 为 0，上面的规则会拒绝。这里用「GBK 全通 + Shift_JIS 明确
-+	 * 出错」作为证据，并要求没有半角假名——半角假名是日文文本的强特征。
++	 * 出错」作为证据，并要求没有全角假名——0x82/0x83 区的假名是日文文本的强特征
++	 * （sjis_kana 统计的是全角假名；半角假名由 sjis_err 与 gb2312 判据另行区分）。
 +	 */
 +	return gbk_err == 0 && sjis_err >= 2 && gbk_valid >= 2 && sjis_kana == 0;
  }
  
  /* src 内に半角カナもしくはASCII文字があるかどうか */
+diff --git a/src/utfsjis.h b/src/utfsjis.h
+index 84b510e..1b44e2b 100644
+--- a/src/utfsjis.h
++++ b/src/utfsjis.h
+@@ -55,6 +55,7 @@ extern bool chs_tbl_load(const char *path);
+ extern bool chs_tbl_load_from_dir(const char *dir_path);
+ extern void chs_tbl_reset(void);
+ extern bool chs_tbl_is_loaded(void);
++extern bool cjk_has_non_ascii(const uint8_t *src);
+ extern void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_valid);
+ extern bool cjk_looks_like_gbk(const uint8_t *src);
+ extern bool sjis_has_hankaku(const uint8_t *src);
+diff --git a/src/variable.c b/src/variable.c
+index 15b6adf..bbc35c9 100644
+--- a/src/variable.c
++++ b/src/variable.c
+@@ -70,7 +70,7 @@ void v_set_names(int count, char **names) {
+ }
+ 
+ const char *v_name(int var) {
+-	if (var < varname_cnt)
++	if (varnames != NULL && var >= 0 && var < varname_cnt)
+ 		return varnames[var];
+ 	static char buf[10];
+ 	sprintf(buf, "VAR%d", var);

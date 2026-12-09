@@ -351,19 +351,19 @@ if [ -d "${SOURCE_PATCH_DIR}" ]; then
                 WORKTREE="${BUILD_DIR}/xsystem35-work"
                 external_src="${SRC_DIR}"
                 if [ -e "${WORKTREE}" ]; then
-                    # 只删本脚本建的工作树：先要求它确实是 git 工作树、且登记在这个仓里。
-                    # 达不到就拒绝，不 rm -rf 一个来路不明的路径（--build-dir 由用户给）。
-                    if [ -e "${WORKTREE}/.git" ] \
-                        && git -C "${SRC_DIR}" worktree list --porcelain \
-                            | grep -qx "worktree $(cd "${WORKTREE}" && pwd -P)"; then
-                        git -C "${SRC_DIR}" worktree remove --force "${WORKTREE}" \
-                            || rm -rf "${WORKTREE}"
-                    else
-                        die "${WORKTREE} 已存在但不是本脚本登记的 git 工作树，拒绝删除；请手动清理或换 --build-dir"
-                    fi
+                    # 归属判定交给 git 自己：`worktree remove` 会校验该路径是不是本仓登记的工作树。
+                    # 不要拿 `worktree list --porcelain` 的路径和 `pwd -P` 比字符串——Windows 上
+                    # git 打印 C:/… 而 pwd 给 /d/… 的 MSYS 形式，比对恒失败，第二次运行必死。
+                    git -C "${SRC_DIR}" worktree remove --force "${WORKTREE}" 2>/dev/null || true
+                    [ -e "${WORKTREE}" ] \
+                        && die "${WORKTREE} 已存在且不是本仓登记的工作树（或删不掉），拒绝继续。
+请先 git -C ${SRC_DIR} worktree prune，或换一个 --build-dir。"
                 fi
-                base_commit="$(git -C "${SRC_DIR}" rev-parse "${FORK_COMMIT}^{commit}" 2>/dev/null \
-                    || git -C "${SRC_DIR}" rev-parse HEAD)"
+                # 必须用 --verify --quiet：不加时 rev-parse 解析失败会把原始实参回显到 stdout，
+                # base_commit 变成两行，worktree add 报 invalid reference，看起来像工作树的问题。
+                base_commit="$(git -C "${SRC_DIR}" rev-parse --verify --quiet "${FORK_COMMIT}^{commit}")" || \
+                    die "源码 checkout 里没有固定基线 ${FORK_COMMIT}（当前 HEAD=$(git -C "${SRC_DIR}" rev-parse --short HEAD 2>/dev/null || echo 未知)）。
+--src 必须指向含该 commit 的 checkout（本项目的 fork clone）；要构建其它基线请先 clone 对应 commit。"
                 git -C "${SRC_DIR}" worktree add --force --detach "${WORKTREE}" "${base_commit}" >/dev/null \
                     || die "无法在 ${WORKTREE} 建立工作树"
                 SRC_DIR="${WORKTREE}"
