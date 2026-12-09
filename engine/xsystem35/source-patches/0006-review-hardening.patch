@@ -1,4 +1,4 @@
-From d2d6ea04f92556dd883c6678ed11160b40976e93 Mon Sep 17 00:00:00 2001
+From 44509d71ff0053ee9d52001d75871e9a024dea61 Mon Sep 17 00:00:00 2001
 From: kk208p <kk208p@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:50:24 +0800
 Subject: [PATCH] Harden the bounds and GBK patches against the review findings
@@ -68,21 +68,38 @@ Text evidence gate
   the first keeps the gate from rejecting the GBK extension text this
   patch set added support for, the second stops GBK full-width digits
   (A3 B1 for １) from passing as half-width kana and burning the probe.
+
+Probe timing
+- The one-shot probe was claimed before cjk_looks_like_gbk ran, so a
+  message the detector could not decide on still used up the session's
+  only chance. cjk_looks_like_gbk returns false both for "this is not
+  GBK" and for "not enough material": two or three hanzi with no GB2312
+  punctuation and no Shift_JIS parse errors land in the second case.
+  Before this patch the detector ran on every message and converged on a
+  later one; claiming first made the first short line final. Measured on
+  17 real GBK lines: 11 burned the chance, including a 7-hanzi sentence.
+  All three sites (sys_addMsg, commandMT, probe_message_encoding) now
+  judge first and claim only when the encoding really changes.
+- cjk_has_text_evidence now also counts Shift_JIS hiragana/katakana
+  (lead 0x82 trail 0x9F-0xF1, lead 0x83 trail 0x40-0x96). The comment
+  claimed kana counted, but only kanji ranges were matched, so kana-only
+  messages never produced evidence. Full-width alphanumerics
+  (0x824F-0x8258, 0x8260-0x8279, 0x8281-0x829A) stay outside.
 ---
  src/cmd2F.c     |  7 +++-
- src/cmd_check.c | 12 ++++++-
+ src/cmd_check.c | 19 +++++++---
  src/cmdl.c      | 14 ++++++--
- src/cmdm.c      |  4 ++-
+ src/cmdm.c      |  7 +++-
  src/cmdu.c      | 18 ++++++++--
  src/cmdz.c      | 14 ++++++--
- src/font.c      | 37 ++++++++++++++++-----
- src/nact.c      | 62 ++++++++++++++++++++++++++++++++---
+ src/font.c      | 37 ++++++++++++++-----
+ src/nact.c      | 67 ++++++++++++++++++++++++++++++++---
  src/nact.h      |  2 ++
- src/s39ain.c    | 58 +++++++++++++++++++++++++++------
- src/utfsjis.c   | 87 +++++++++++++++++++++++++++++++++++++++++++++++--
+ src/s39ain.c    | 58 ++++++++++++++++++++++++------
+ src/utfsjis.c   | 94 +++++++++++++++++++++++++++++++++++++++++++++++--
  src/utfsjis.h   |  2 ++
  src/variable.c  |  2 +-
- 13 files changed, 285 insertions(+), 34 deletions(-)
+ 13 files changed, 304 insertions(+), 37 deletions(-)
 
 diff --git a/src/cmd2F.c b/src/cmd2F.c
 index 5c7534e..5278710 100644
@@ -106,7 +123,7 @@ index 5c7534e..5278710 100644
  
  void commands2F4A() {
 diff --git a/src/cmd_check.c b/src/cmd_check.c
-index 9b5c2a9..33c42e6 100644
+index 9b5c2a9..6d92585 100644
 --- a/src/cmd_check.c
 +++ b/src/cmd_check.c
 @@ -166,7 +166,9 @@ static void undeferr() {
@@ -120,21 +137,28 @@ index 9b5c2a9..33c42e6 100644
  		return;
  	int page_size = sl_sco_size;
  	int pos = sl_getIndex();
-@@ -185,6 +187,14 @@ static void probe_message_encoding(int c0) {
+@@ -185,9 +187,18 @@ static void probe_message_encoding(int c0) {
  		b = sl_getcAt(pos++);
  	}
  	probe[n] = '\0';
+-	if (cjk_looks_like_gbk(probe)) {
+-		sys_setDefaultCharacterEncoding(GBK, false);
+-	}
 +	/*
 +	 * 这一段没有非 ASCII 字节时不能消耗探测机会：纯 ASCII 的消息既不能证明是 GBK，
 +	 * 也不能证明不是，后面的消息仍需要机会。与消息分发（sys_addMsg）共享同一个探测点，
 +	 * 同一条消息不会既在这里预读、又在那里再探一次。
 +	 */
 +	/* 只有全角数字（引擎自己输出的「１２３」）不算证据，见 cjk_has_text_evidence */
-+	if (!cjk_has_text_evidence(probe) || !sys_claimEncodingProbe(false))
++	if (!cjk_has_text_evidence(probe))
 +		return;
- 	if (cjk_looks_like_gbk(probe)) {
- 		sys_setDefaultCharacterEncoding(GBK, false);
- 	}
++	/* 判不清就不认领：只在真的改判时才消耗这次机会，否则后面的消息还要再试 */
++	if (!cjk_looks_like_gbk(probe) || !sys_claimEncodingProbe(false))
++		return;
++	sys_setDefaultCharacterEncoding(GBK, false);
+ }
+ 
+ static void message(int c0) {
 diff --git a/src/cmdl.c b/src/cmdl.c
 index 18a2ea7..b0cbcfb 100644
 --- a/src/cmdl.c
@@ -179,17 +203,20 @@ index 18a2ea7..b0cbcfb 100644
 +	free(title);
  }
 diff --git a/src/cmdm.c b/src/cmdm.c
-index a73b660..aa67dd8 100644
+index a73b660..8d14ed0 100644
 --- a/src/cmdm.c
 +++ b/src/cmdm.c
-@@ -153,7 +153,9 @@ void commandMT(char terminator) {
+@@ -153,7 +153,12 @@ void commandMT(char terminator) {
  	/* ウインドウのタイトル文字列を設定する */
  	const char *str = sl_getString(terminator);
  	
 -	if (!sys_isCharacterEncodingLocked() && nact->encoding == SHIFT_JIS && cjk_looks_like_gbk((const uint8_t *)str)) {
-+	/* 与消息探测一致：编码已定、或标题里没有真正文字（纯 ASCII、只有全角数字）时不消耗这次机会 */
++	/*
++	 * 与消息探测一致：编码已定、或标题里没有真正文字（纯 ASCII、只有全角数字）时不消耗这次机会；
++	 * 认领同样放在判定之后，判不清就不算用掉机会。
++	 */
 +	if (nact->encoding == SHIFT_JIS && cjk_has_text_evidence((const uint8_t *)str) &&
-+			sys_claimEncodingProbe(true) && cjk_looks_like_gbk((const uint8_t *)str)) {
++			cjk_looks_like_gbk((const uint8_t *)str) && sys_claimEncodingProbe(true)) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  	}
  	if (nact->game_title_utf8)
@@ -343,7 +370,7 @@ index d5291e0..adffd55 100644
  		if (cjk)
  			face = cjk;
 diff --git a/src/nact.c b/src/nact.c
-index 0c3380e..02f3499 100644
+index 0c3380e..3fe88b3 100644
 --- a/src/nact.c
 +++ b/src/nact.c
 @@ -60,6 +60,15 @@ MG コマンド: 表示時の ZH に依存
@@ -362,7 +389,7 @@ index 0c3380e..02f3499 100644
  
  /* ゲームシステム情報 */
  static NACTINFO nactprv;
-@@ -83,20 +92,57 @@ void sys_setDefaultCharacterEncoding(CharacterEncoding encoding, bool locked) {
+@@ -83,20 +92,62 @@ void sys_setDefaultCharacterEncoding(CharacterEncoding encoding, bool locked) {
  	sys_setCharacterEncoding(encoding);
  }
  
@@ -416,13 +443,18 @@ index 0c3380e..02f3499 100644
 +	 * 纯 ASCII 的串（状态栏数字、空白填充、变量名等）既不能证明是 GBK 也不能证明不是，
 +	 * 不能在它上面消耗探测机会——否则一局里最先打印的 "100" 就永久关掉消息探测，
 +	 * 而 MSGI 为空的汉化作品只能靠这条路径识别。
++	 *
++	 * 认领放在**判定之后**：cjk_looks_like_gbk 返回 false 时多半只是「材料不够」
++	 * （两三个汉字的短句没有 GB2312 标点、也不产生 Shift_JIS 解析错误），不是「已证否」。
++	 * 先认领再判定的话，这种句子会把整局唯一一次机会用掉，后面再出现可判定的长句也
++	 * 没机会了——0006 之前每条消息都会重试，正是靠这个才纠得回来。
 +	 */
 +	if (nact->encoding == SHIFT_JIS && cjk_has_text_evidence((const uint8_t *)str) &&
-+			sys_claimEncodingProbe(false) && cjk_looks_like_gbk((const uint8_t *)str)) {
++			cjk_looks_like_gbk((const uint8_t *)str) && sys_claimEncodingProbe(false)) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  	}
  
-@@ -170,8 +216,16 @@ void nact_init() {
+@@ -170,8 +221,16 @@ void nact_init() {
  	nact->callback = nact_callback;
  	nact->is_va_animation = false;
  	nact->is_cursor_animation = false;
@@ -564,7 +596,7 @@ index c99be6d..2fd780d 100644
  		resolve_module(&ain->dll[i]);
  
 diff --git a/src/utfsjis.c b/src/utfsjis.c
-index 46d9b34..1873ba0 100644
+index 46d9b34..d28d846 100644
 --- a/src/utfsjis.c
 +++ b/src/utfsjis.c
 @@ -327,6 +327,15 @@ uint8_t *utf2gbk(const uint8_t *src) {
@@ -583,7 +615,7 @@ index 46d9b34..1873ba0 100644
  		uint16_t gbk = (u > 0 && u < 65536) ? unicode_to_gbk_tbl[u] : 0;
  		if (gbk) {
  			*dstp++ = (uint8_t)(gbk >> 8);
-@@ -339,6 +348,66 @@ uint8_t *utf2gbk(const uint8_t *src) {
+@@ -339,6 +348,73 @@ uint8_t *utf2gbk(const uint8_t *src) {
  	return dst;
  }
  
@@ -632,6 +664,13 @@ index 46d9b34..1873ba0 100644
 +					b2 >= 0x40 && b2 <= 0xfc)
 +				return true;                   /* Shift_JIS 漢字 */
 +			/*
++			 * Shift_JIS の平仮名・片仮名。全角英数（0x824F–0x8258 数字、
++			 * 0x8260–0x8279 / 0x8281–0x829A 英字）はこの範囲の外なので拾わない。
++			 */
++			if ((b == 0x82 && b2 >= 0x9f && b2 <= 0xf1) ||
++					(b == 0x83 && b2 >= 0x40 && b2 <= 0x96))
++				return true;                   /* Shift_JIS 平仮名・片仮名 */
++			/*
 +			 * 残りは記号・全角英数（GBK の 0xA1–0xA3 台、Shift_JIS の 0x82/0x83 の
 +			 * 0x4F–0x7A）なので証拠にしない。ここで対として読み飛ばすのが要点で、
 +			 * さもないと GBK の全角数字 A3 B1 の 0xA3 が半角カナ扱いになってしまう。
@@ -650,7 +689,7 @@ index 46d9b34..1873ba0 100644
  void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_valid) {
  	if (!src)
  		return;
-@@ -352,7 +421,12 @@ void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_
+@@ -352,7 +428,12 @@ void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_
  				(*sjis_err)++;
  			} else {
  				uint16_t u = s2u[*p - 0x80][b2 - 0x40];
@@ -664,7 +703,7 @@ index 46d9b34..1873ba0 100644
  				if (u == 0x30fb && !(*p == 0x81 && b2 == 0x45) && !is_sjis_gaiji)
  					(*sjis_err)++;
  			}
-@@ -499,7 +573,16 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
+@@ -499,7 +580,16 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
  	}
  	if (gbk_err > 0 && (gb2312_valid < 4 || sjis_err <= gbk_err * 2))
  		return false;
