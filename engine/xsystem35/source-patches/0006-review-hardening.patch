@@ -1,4 +1,4 @@
-From 71fa5827de2e17fbed84b430335457d24af40bd4 Mon Sep 17 00:00:00 2001
+From a36e29234e34c7ce4bf520ef19956d29b2766084 Mon Sep 17 00:00:00 2001
 From: kk208p <kk208p@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:50:24 +0800
 Subject: [PATCH] Harden the bounds and GBK patches against the review findings
@@ -19,11 +19,14 @@ Dangling pointers
   a null table so no stale names survive a reload.
 
 Encoding decisions
-- Do not spend the one-shot probe on pure ASCII: a status bar "100" used
-  to switch message probing off for the whole session, and that path is
-  the only detection route for games whose MSGI table is empty
-  (cjk_has_non_ascii gates both the message and title probes, and both
-  check the current encoding before claiming).
+- Do not spend the one-shot probe on text that carries no evidence. The
+  H command prints full-width digits through sys_addMsg; those bytes are
+  non-ASCII, so a game without an MSGI table that printed a number first
+  burned its only detection chance on "１２３". New cjk_has_text_evidence
+  counts only CJK ideographs (GBK lead 0xB0-0xF7 with trail 0xA1-0xFE,
+  Shift_JIS lead 0x88-0x9F/0xE0-0xEA) and half-width kana; full-width
+  alphanumerics do not qualify. The message, title and pre-read probes
+  all use it, and all check the current encoding before claiming.
 - s39ain.c: count UTF-8 evidence in characters, not messages. The helper
   used to report a boolean, so "non_ascii >= 4" really meant "four
   messages carrying any non-ASCII byte" and a table of one or two UTF-8
@@ -55,20 +58,20 @@ Encoding decisions
   default_encoding (not a hard-coded SHIFT_JIS) so the font selection
   follows.
 ---
- src/cmd2F.c     |  7 +++++-
- src/cmd_check.c | 14 ++++++++++-
- src/cmdl.c      | 14 +++++++++--
- src/cmdm.c      |  4 +++-
- src/cmdu.c      | 18 ++++++++++++--
- src/cmdz.c      | 14 +++++++++--
- src/font.c      | 37 ++++++++++++++++++++++-------
- src/nact.c      | 62 +++++++++++++++++++++++++++++++++++++++++++++----
+ src/cmd2F.c     |  7 ++++-
+ src/cmd_check.c | 12 +++++++-
+ src/cmdl.c      | 14 +++++++--
+ src/cmdm.c      |  4 ++-
+ src/cmdu.c      | 18 +++++++++--
+ src/cmdz.c      | 14 +++++++--
+ src/font.c      | 37 +++++++++++++++++-----
+ src/nact.c      | 62 ++++++++++++++++++++++++++++++++++---
  src/nact.h      |  2 ++
- src/s39ain.c    | 58 +++++++++++++++++++++++++++++++++++++--------
- src/utfsjis.c   | 39 +++++++++++++++++++++++++++++--
- src/utfsjis.h   |  1 +
+ src/s39ain.c    | 58 ++++++++++++++++++++++++++++------
+ src/utfsjis.c   | 82 +++++++++++++++++++++++++++++++++++++++++++++++--
+ src/utfsjis.h   |  2 ++
  src/variable.c  |  2 +-
- 13 files changed, 238 insertions(+), 34 deletions(-)
+ 13 files changed, 280 insertions(+), 34 deletions(-)
 
 diff --git a/src/cmd2F.c b/src/cmd2F.c
 index 5c7534e..5278710 100644
@@ -92,10 +95,10 @@ index 5c7534e..5278710 100644
  
  void commands2F4A() {
 diff --git a/src/cmd_check.c b/src/cmd_check.c
-index 9b5c2a9..0a854bf 100644
+index 9b5c2a9..33c42e6 100644
 --- a/src/cmd_check.c
 +++ b/src/cmd_check.c
-@@ -166,15 +166,20 @@ static void undeferr() {
+@@ -166,7 +166,9 @@ static void undeferr() {
   * left alone, and so is a run we have already decoded under UTF-8.
   */
  static void probe_message_encoding(int c0) {
@@ -106,18 +109,7 @@ index 9b5c2a9..0a854bf 100644
  		return;
  	int page_size = sl_sco_size;
  	int pos = sl_getIndex();
- 	uint8_t probe[512];
- 	size_t n = 0;
-+	bool has_non_ascii = false;
- 	int b = c0;
- 	while ((b == 0x20 || b >= 0x80) && n + 3 < sizeof(probe)) {
- 		probe[n++] = (uint8_t)b;
-+		if (b >= 0x80)
-+			has_non_ascii = true;
- 		if (CHECKGBK1BYTE(b)) {
- 			if (pos >= page_size)
- 				break;
-@@ -185,6 +190,13 @@ static void probe_message_encoding(int c0) {
+@@ -185,6 +187,14 @@ static void probe_message_encoding(int c0) {
  		b = sl_getcAt(pos++);
  	}
  	probe[n] = '\0';
@@ -126,7 +118,8 @@ index 9b5c2a9..0a854bf 100644
 +	 * 也不能证明不是，后面的消息仍需要机会。与消息分发（sys_addMsg）共享同一个探测点，
 +	 * 同一条消息不会既在这里预读、又在那里再探一次。
 +	 */
-+	if (!has_non_ascii || !sys_claimEncodingProbe(false))
++	/* 只有全角数字（引擎自己输出的「１２３」）不算证据，见 cjk_has_text_evidence */
++	if (!cjk_has_text_evidence(probe) || !sys_claimEncodingProbe(false))
 +		return;
  	if (cjk_looks_like_gbk(probe)) {
  		sys_setDefaultCharacterEncoding(GBK, false);
@@ -175,7 +168,7 @@ index 18a2ea7..b0cbcfb 100644
 +	free(title);
  }
 diff --git a/src/cmdm.c b/src/cmdm.c
-index a73b660..1f44bcd 100644
+index a73b660..aa67dd8 100644
 --- a/src/cmdm.c
 +++ b/src/cmdm.c
 @@ -153,7 +153,9 @@ void commandMT(char terminator) {
@@ -183,8 +176,8 @@ index a73b660..1f44bcd 100644
  	const char *str = sl_getString(terminator);
  	
 -	if (!sys_isCharacterEncodingLocked() && nact->encoding == SHIFT_JIS && cjk_looks_like_gbk((const uint8_t *)str)) {
-+	/* 与消息探测一致：编码已定或标题是纯 ASCII 时不消耗这次机会 */
-+	if (nact->encoding == SHIFT_JIS && cjk_has_non_ascii((const uint8_t *)str) &&
++	/* 与消息探测一致：编码已定、或标题里没有真正文字（纯 ASCII、只有全角数字）时不消耗这次机会 */
++	if (nact->encoding == SHIFT_JIS && cjk_has_text_evidence((const uint8_t *)str) &&
 +			sys_claimEncodingProbe(true) && cjk_looks_like_gbk((const uint8_t *)str)) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  	}
@@ -339,7 +332,7 @@ index d5291e0..adffd55 100644
  		if (cjk)
  			face = cjk;
 diff --git a/src/nact.c b/src/nact.c
-index 0c3380e..dc69058 100644
+index 0c3380e..02f3499 100644
 --- a/src/nact.c
 +++ b/src/nact.c
 @@ -60,6 +60,15 @@ MG コマンド: 表示時の ZH に依存
@@ -413,7 +406,7 @@ index 0c3380e..dc69058 100644
 +	 * 不能在它上面消耗探测机会——否则一局里最先打印的 "100" 就永久关掉消息探测，
 +	 * 而 MSGI 为空的汉化作品只能靠这条路径识别。
 +	 */
-+	if (nact->encoding == SHIFT_JIS && cjk_has_non_ascii((const uint8_t *)str) &&
++	if (nact->encoding == SHIFT_JIS && cjk_has_text_evidence((const uint8_t *)str) &&
 +			sys_claimEncodingProbe(false) && cjk_looks_like_gbk((const uint8_t *)str)) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  	}
@@ -560,7 +553,7 @@ index c99be6d..2fd780d 100644
  		resolve_module(&ain->dll[i]);
  
 diff --git a/src/utfsjis.c b/src/utfsjis.c
-index 46d9b34..45d09b5 100644
+index 46d9b34..0f70968 100644
 --- a/src/utfsjis.c
 +++ b/src/utfsjis.c
 @@ -327,6 +327,15 @@ uint8_t *utf2gbk(const uint8_t *src) {
@@ -579,7 +572,7 @@ index 46d9b34..45d09b5 100644
  		uint16_t gbk = (u > 0 && u < 65536) ? unicode_to_gbk_tbl[u] : 0;
  		if (gbk) {
  			*dstp++ = (uint8_t)(gbk >> 8);
-@@ -339,6 +348,18 @@ uint8_t *utf2gbk(const uint8_t *src) {
+@@ -339,6 +348,61 @@ uint8_t *utf2gbk(const uint8_t *src) {
  	return dst;
  }
  
@@ -595,10 +588,53 @@ index 46d9b34..45d09b5 100644
 +	return false;
 +}
 +
++/*
++ * 「文字らしい」バイトが含まれるか。cjk_has_non_ascii だと全角数字だけで真になる——
++ * エンジン自身が H 命令で出力する全角数字（１２３）は非 ASCII だが、どちらの符号化でも
++ * 成立するので判定の証拠にならず、それで偵測チャンスを消費すると MSGI が空の作品が
++ * 判定できなくなる。
++ *
++ * ここでは漢字・かな・半角カナだけを証拠として数える：
++ *   - GBK の漢字領域（lead 0xB0–0xF7 / trail 0xA1–0xFE）
++ *   - Shift_JIS の漢字領域（lead 0x88–0x9F, 0xE0–0xEA / trail 0x40–0xFC, 0x7F 除く）
++ *   - 半角カナ（0xA1–0xDF）
++ * 全角英数字（GBK は 0xA3 台、Shift_JIS は 0x82/0x83 の 0x4F–0x7A）は除外される。
++ */
++bool cjk_has_text_evidence(const uint8_t *src) {
++	if (!src)
++		return false;
++	for (const uint8_t *p = src; *p;) {
++		uint8_t b = *p;
++		if (b < 0x80) {
++			p++;
++			continue;
++		}
++		uint8_t b2 = p[1];
++		if (b2 == 0) {
++			/* 末尾の孤立バイトは半角カナのときだけ証拠になる */
++			return b >= 0xa1 && b <= 0xdf;
++		}
++		if (b >= 0xb0 && b <= 0xf7 && b2 >= 0xa1 && b2 <= 0xfe)
++			return true;                       /* GBK 漢字 */
++		if (((b >= 0x88 && b <= 0x9f) || (b >= 0xe0 && b <= 0xea)) &&
++				b2 >= 0x40 && b2 <= 0xfc && b2 != 0x7f)
++			return true;                       /* Shift_JIS 漢字 */
++		if ((b >= 0x82 && b <= 0x83) && b2 >= 0x40 && b2 <= 0xfc)
++			p += 2;                            /* 全角英数とかな：英数だけなら証拠にしない */
++		else if (b >= 0xa1 && b <= 0xdf)
++			return true;                       /* 半角カナ */
++		else
++			p++;
++		if (p[0] == 0)
++			break;
++	}
++	return false;
++}
++
  void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_valid) {
  	if (!src)
  		return;
-@@ -352,7 +373,12 @@ void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_
+@@ -352,7 +416,12 @@ void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_
  				(*sjis_err)++;
  			} else {
  				uint16_t u = s2u[*p - 0x80][b2 - 0x40];
@@ -612,7 +648,7 @@ index 46d9b34..45d09b5 100644
  				if (u == 0x30fb && !(*p == 0x81 && b2 == 0x45) && !is_sjis_gaiji)
  					(*sjis_err)++;
  			}
-@@ -499,7 +525,16 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
+@@ -499,7 +568,16 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
  	}
  	if (gbk_err > 0 && (gb2312_valid < 4 || sjis_err <= gbk_err * 2))
  		return false;
@@ -631,14 +667,15 @@ index 46d9b34..45d09b5 100644
  
  /* src 内に半角カナもしくはASCII文字があるかどうか */
 diff --git a/src/utfsjis.h b/src/utfsjis.h
-index 84b510e..1b44e2b 100644
+index 84b510e..a0fb16d 100644
 --- a/src/utfsjis.h
 +++ b/src/utfsjis.h
-@@ -55,6 +55,7 @@ extern bool chs_tbl_load(const char *path);
+@@ -55,6 +55,8 @@ extern bool chs_tbl_load(const char *path);
  extern bool chs_tbl_load_from_dir(const char *dir_path);
  extern void chs_tbl_reset(void);
  extern bool chs_tbl_is_loaded(void);
 +extern bool cjk_has_non_ascii(const uint8_t *src);
++extern bool cjk_has_text_evidence(const uint8_t *src);
  extern void cjk_score_sample(const uint8_t *src, int *sjis_err, int *gbk_err, int *gbk_valid);
  extern bool cjk_looks_like_gbk(const uint8_t *src);
  extern bool sjis_has_hankaku(const uint8_t *src);
