@@ -141,6 +141,17 @@ static void codeconv_paths(void) {
         free(zh_back);
         free(zh_sjis);
     }
+    /* Shift_JIS -> GBK 的另一个中转方向（「あい」） */
+    const char *jp = "\x82\xa0\x82\xa2";
+    char *jp_gbk = codeconv(GBK, SHIFT_JIS, jp);
+    if (!jp_gbk) {
+        fail("codeconv SJIS->GBK", "NULL");
+    } else {
+        char *jp_back = codeconv(SHIFT_JIS, GBK, jp_gbk);
+        if (!jp_back || strcmp(jp_back, jp) != 0) fail("codeconv SJIS->GBK roundtrip", "did not return to source");
+        free(jp_back);
+        free(jp_gbk);
+    }
     printf("codeconv paths ok\n");
 }
 
