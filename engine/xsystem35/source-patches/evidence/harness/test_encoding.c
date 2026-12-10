@@ -134,7 +134,7 @@ static void codeconv_paths(void) {
 static void fuzz(int iterations) {
     unsigned seed = 987654321u;
     char buf[64];
-    int bad_utf8 = 0;
+    int bad_utf8 = 0, bad_gbk = 0;
     for (int it = 0; it < iterations; it++) {
         int len = 1 + (int)((seed = seed * 1103515245u + 12345u) >> 16) % 32;
         for (int i = 0; i < len; i++) {
@@ -150,15 +150,19 @@ static void fuzz(int iterations) {
         if (g) { if (!utf8_ok(g)) bad_utf8++; free(g); }
         uint8_t *s = sjis2utf((const uint8_t *)buf);
         if (s) { if (!utf8_ok(s)) bad_utf8++; free(s); }
+        /* 只有目标是 UTF-8 的 codeconv 输出该做 UTF-8 校验；另两个方向的输出是
+           GBK / Shift_JIS 字节，拿去当 UTF-8 校验只会误报。 */
         char *cv = codeconv(UTF8, GBK, buf);
-        free(cv);
+        if (cv) { if (!utf8_ok((const uint8_t *)cv)) bad_utf8++; free(cv); }
         char *cv2 = codeconv(UTF8, SHIFT_JIS, buf);
-        free(cv2);
+        if (cv2) { if (!utf8_ok((const uint8_t *)cv2)) bad_utf8++; free(cv2); }
         char *cv3 = codeconv(GBK, SHIFT_JIS, buf);
+        if (cv3 && !gbk_shaped((const uint8_t *)cv3)) bad_gbk++;
         free(cv3);
     }
-    printf("fuzz: iterations=%d invalid_utf8=%d\n", iterations, bad_utf8);
+    printf("fuzz: iterations=%d invalid_utf8=%d invalid_gbk=%d\n", iterations, bad_utf8, bad_gbk);
     if (bad_utf8) fail("fuzz", "decoder emitted invalid UTF-8");
+    if (bad_gbk) fail("fuzz", "GBK-output codeconv produced non-GBK bytes");
 }
 
 

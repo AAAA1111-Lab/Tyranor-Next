@@ -24,15 +24,31 @@ WORK=<临时目录>            # 拷入 src/ 下被打补丁的 .c 与依赖头
 $CC -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
     -o test_encoding test_encoding.c "$WORK/utfsjis.c" -lm
 
-# 2) .ain 加载器：以真实 .ain 为种子的截断/位翻转/长度字段破坏
+# 2) 三态判定（YES / NO / 未决）的语义检查
+$CC -O1 -w -fsanitize=address,undefined -I"$WORK" \
+    -o test_verdict test_verdict.c "$WORK/utfsjis.c" -lm
+
+# 3) .ain 加载器：以真实 .ain 为种子的截断/位翻转/长度字段破坏
 $CC -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
     -o fuzz_ain fuzz_ain.c stubs.c "$WORK/s39ain.c" "$WORK/utfsjis.c" -lm
 
-adb push test_encoding fuzz_ain /data/local/tmp/
-adb shell chmod 755 /data/local/tmp/{test_encoding,fuzz_ain}
-adb shell /data/local/tmp/test_encoding 200000
+adb push test_encoding test_verdict fuzz_ain /data/local/tmp/
+adb shell chmod 755 /data/local/tmp/{test_encoding,test_verdict,fuzz_ain}
+adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_encoding 200000"
+adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_verdict"
 adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/fuzz_ain 400 /sdcard/<game>/System39.ain"
 ```
+
+**ASan 运行时**：这三个程序都是 `-fsanitize=address` 构建，依赖
+`libclang_rt.asan-aarch64-android.so`。有的 ROM 在 `/system/lib64/` 自带（本机就是），
+不一定的设备要在推送时一起带上：
+
+```bash
+adb push "$(dirname "$NDK")/clang/lib/linux/libclang_rt.asan-aarch64-android.so" /data/local/tmp/
+adb shell "cd /data/local/tmp && LD_LIBRARY_PATH=/data/local/tmp ./test_encoding 200000"
+```
+
+没有这个库时加载器会在测试开始前就失败，表现是 `library ... not found`，不是被测代码的问题。
 
 `fuzz_ain` 的第二个参数就是要跑多少轮位翻转（`harness-results` 里记的是 400），第三个是种子 `.ain`。
 `fuzz_ain` 需要 `s39ain.c` 的四个外部符号（`resolve_module`、`v_set_names`、

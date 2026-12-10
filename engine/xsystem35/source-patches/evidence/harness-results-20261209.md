@@ -50,15 +50,18 @@ ASCII / empty                gate=0 gbk=0
 三态（YES / NO / 未决）能保证「未决才重试、YES/NO 只消费一次」，所以这类误判在一局里
 至多发生一次，但它仍然是误判——缓解不是消除。
 
-三态语义的实测（`cjk_gbk_verdict`，真机）：
+三态语义的实测来自 `harness/test_verdict.c`（真机跑 `test_verdict`，13 个用例，0 mismatch）：
 
 ```
 GBK 盗贼据点。            YES
 GBK 旅人走进了酒馆(无标点) 未决     ← 靠后续长句仍可判出
 GBK 是（1字）             未决
 SJIS 漢字 / あいう / 長文   未决     ← 日语没有否定证据，机会留给后面的消息
+GBK 谢谢（= 合法 UTF-8「лл」）  未决     ← 不能判成 NO，否则这种第一句就永不再试
 SJIS ﾊﾛﾊﾛﾊﾛ｡｣             YES（误判，已知限制）
 ```
+
+复现：`harness/README.md` 的第 2 步构建 `test_verdict` 并直接运行，期望输出 `RESULT: 0 mismatch(es)`。
 字节层面无法两全：收紧到「两个字节都在 `0xA1–0xDF` 就不算」会把 GBK 的「盗」（`B5 C1`）
 一起否掉。0005 时代就存在，不是本轮引入；对付它需要语料级或显式声明（`ZU`），不是字节规则。
 

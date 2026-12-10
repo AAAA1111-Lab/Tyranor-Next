@@ -163,6 +163,14 @@ sha256_of() {
 [ -n "${CMAKE_BIN}" ] || CMAKE_BIN="${SDK_DIR}/cmake/3.31.1/bin/cmake"
 [ -n "${NDK_DIR}" ]   || NDK_DIR="${SDK_DIR}/ndk/28.0.13004108"
 
+# CMake 把 -DCMAKE_C_FLAGS 的值按空格再切一次，所以 -ffile-prefix-map 里带空格的路径
+# 会被拆成两段（外层双引号只保护 Bash 传参，保护不到 flags 字符串内部）。整条工具链
+# 对空格路径都不友好，这里直接拒绝并说清楚，比构建到一半报奇怪的编译错误好。
+case "${BUILD_DIR}" in
+    *" "*|*"	"*) die "--build-dir 不能包含空格（当前：${BUILD_DIR}）。
+源码路径映射（-ffile-prefix-map）与 CMake 的 flags 传参都会被空格拆开，换一个不含空格的目录。" ;;
+esac
+
 [ -x "${CMAKE_BIN}" ] || die "找不到 cmake：${CMAKE_BIN}（用 --cmake 或 --sdk 指定）"
 [ -f "${NDK_DIR}/build/cmake/android.toolchain.cmake" ] || die "无效的 NDK：${NDK_DIR}（用 --ndk 指定，需 r28+）"
 

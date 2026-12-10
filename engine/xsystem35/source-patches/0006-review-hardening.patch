@@ -1,4 +1,4 @@
-From 49cb9887b669ef374de318519c58b1a80398afde Mon Sep 17 00:00:00 2001
+From 511e290a10e8bc8e191c3a79daad84407c3bce91 Mon Sep 17 00:00:00 2001
 From: kk208p <kk208p@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:50:24 +0800
 Subject: [PATCH] Harden the bounds and GBK patches against the review findings
@@ -128,22 +128,29 @@ String-variable boundaries
   leads, so under GBK or UTF-8 it reported the wrong character width and
   cmdf/cmd2F sliced a string mid-sequence at a script-provided position.
   Follow advance_char(), which already handles all three encodings.
+
+Valid UTF-8 is not evidence against GBK
+- 谢谢 in GBK is D0 BB D0 BB, which is also well-formed UTF-8 (лл).
+  The verdict short-circuited on valid UTF-8 and returned NO, so a GBK
+  game starting with such a word consumed the probe as "definitely not
+  GBK" and could never be detected. That case is INCONCLUSIVE now; the
+  .ain message table is what selects UTF-8.
 ---
  src/cmd2F.c     |   7 ++-
- src/cmd2F60.c   |  12 ++++-
- src/cmd_check.c |  22 ++++++--
+ src/cmd2F60.c   |  12 +++-
+ src/cmd_check.c |  22 ++++++-
  src/cmdl.c      |  14 ++++-
- src/cmdm.c      |  12 ++++-
- src/cmdu.c      |  18 ++++++-
+ src/cmdm.c      |  12 +++-
+ src/cmdu.c      |  18 +++++-
  src/cmdz.c      |  14 ++++-
- src/font.c      |  37 ++++++++++---
- src/nact.c      |  78 +++++++++++++++++++++++++--
+ src/font.c      |  37 +++++++++---
+ src/nact.c      |  78 +++++++++++++++++++++++--
  src/nact.h      |   2 +
- src/s39ain.c    |  80 ++++++++++++++++++++++++----
- src/utfsjis.c   | 137 ++++++++++++++++++++++++++++++++++++++++++++----
- src/utfsjis.h   |  12 +++++
- src/variable.c  |  17 ++++--
- 14 files changed, 413 insertions(+), 49 deletions(-)
+ src/s39ain.c    |  80 ++++++++++++++++++++++----
+ src/utfsjis.c   | 148 ++++++++++++++++++++++++++++++++++++++++++++----
+ src/utfsjis.h   |  12 ++++
+ src/variable.c  |  17 +++++-
+ 14 files changed, 423 insertions(+), 50 deletions(-)
 
 diff --git a/src/cmd2F.c b/src/cmd2F.c
 index 5c7534e..5278710 100644
@@ -716,7 +723,7 @@ index c99be6d..831ca01 100644
  		resolve_module(&ain->dll[i]);
  
 diff --git a/src/utfsjis.c b/src/utfsjis.c
-index 46d9b34..a8cf11c 100644
+index 46d9b34..e90e96d 100644
 --- a/src/utfsjis.c
 +++ b/src/utfsjis.c
 @@ -222,7 +222,12 @@ uint8_t *sjis2utf(const uint8_t *src) {
@@ -849,11 +856,13 @@ index 46d9b34..a8cf11c 100644
  				if (u == 0x30fb && !(*p == 0x81 && b2 == 0x45) && !is_sjis_gaiji)
  					(*sjis_err)++;
  			}
-@@ -424,13 +514,19 @@ static bool cjk_is_valid_utf8_multibyte(const uint8_t *src) {
+@@ -424,13 +514,28 @@ static bool cjk_is_valid_utf8_multibyte(const uint8_t *src) {
  	return has_3plus || two_byte_non_gb2312 > 0 || two_byte_cyrillic_greek >= 2;
  }
  
 -bool cjk_looks_like_gbk(const uint8_t *src) {
+-	if (!src || cjk_is_valid_utf8_multibyte(src))
+-		return false;
 +/*
 + * 三態判定。bool では「GBK だと確信した」と「材料が足りない」を区別できず、
 + * 呼び出し側がどちらでも同じ扱いをしてしまう——材料不足で機会を消費すると
@@ -861,9 +870,17 @@ index 46d9b34..a8cf11c 100644
 + * 半角仮名のように毎行わずかな確率で誤判定する入力で何度でも引き直せてしまう。
 + */
 +CjkVerdict cjk_gbk_verdict(const uint8_t *src) {
- 	if (!src || cjk_is_valid_utf8_multibyte(src))
--		return false;
++	if (!src)
 +		return CJK_VERDICT_NO;
++	if (cjk_is_valid_utf8_multibyte(src)) {
++		/*
++		 * 合法 UTF-8 不等于「不是 GBK」：GBK 的「谢谢」（D0 BB D0 BB）本身就是合法
++		 * UTF-8（解出「лл」）。判成确定的 NO 会让这条消息永久关掉探测机会，而它
++		 * 恰好是 GBK 作品的第一句时整局都判不出来。回「未决」，让后续消息继续试；
++		 * 真正的 UTF-8 作品由 .ain 消息表那条路选中。
++		 */
++		return CJK_VERDICT_INCONCLUSIVE;
++	}
  	int sjis_err = 0, gbk_err = 0, gbk_valid = 0;
  	cjk_score_sample(src, &sjis_err, &gbk_err, &gbk_valid);
  	if (gbk_valid <= 0)
@@ -872,7 +889,7 @@ index 46d9b34..a8cf11c 100644
  
  	int sjis_kana = 0, gb2312_valid = 0, gbk_low_trail = 0;
  	int hankaku_voiced = 0, hankaku_kata_marks = 0, gb2312_punct = 0;
-@@ -489,17 +585,40 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
+@@ -489,17 +594,40 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
  		}
  	}
  	if (gbk_low_trail > gb2312_valid)
