@@ -37,6 +37,10 @@ int main(void) {
        永久に判定できなくなる。 */
     show("GBK 谢谢(=合法UTF8)", "\xd0\xbb\xd0\xbb", CJK_VERDICT_INCONCLUSIVE);
 
+    /* 拡張区＋低 trail（0x40-0x7E）は GB2312 らしくないだけで、GBK ではない証拠ではない */
+    show("GBK ext + low trail", "\xfd\x93\xfd\x94\xb0\x41", CJK_VERDICT_INCONCLUSIVE);
+    show("GBK ext + 中文", "\xfd\x93\xfd\x94\xd6\xd0\xce\xc4", CJK_VERDICT_YES);
+
     /* 既知の限界：半角仮名は GBK 漢字とバイト域が重なり、確信を持って YES になる */
     printf("\n-- known limitation (documented, not fixed) --\n");
     CjkVerdict hard = cjk_gbk_verdict((const uint8_t *)"\xca\xdb\xca\xdb\xca\xdb\xa1\xa3");

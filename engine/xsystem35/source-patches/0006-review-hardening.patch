@@ -1,4 +1,4 @@
-From 511e290a10e8bc8e191c3a79daad84407c3bce91 Mon Sep 17 00:00:00 2001
+From c40dec0f926c2f36dcb80b9bc36e5cc0e4fc642c Mon Sep 17 00:00:00 2001
 From: kk208p <kk208p@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:50:24 +0800
 Subject: [PATCH] Harden the bounds and GBK patches against the review findings
@@ -135,6 +135,13 @@ Valid UTF-8 is not evidence against GBK
   game starting with such a word consumed the probe as "definitely not
   GBK" and could never be detected. That case is INCONCLUSIVE now; the
   .ain message table is what selects UTF-8.
+
+Low trail is not evidence against GBK
+- GBK text can contain pairs whose second byte is 0x40-0x7E: the
+  extension area FD 93 FD 94 followed by B0 41 gives gbk_low_trail=1
+  with gb2312_valid=0. The old rule returned a definite NO, so such a
+  title consumed the probe and a cleaner later title was never tried.
+  INCONCLUSIVE now; low trail only means "not plain GB2312".
 ---
  src/cmd2F.c     |   7 ++-
  src/cmd2F60.c   |  12 +++-
@@ -144,13 +151,13 @@ Valid UTF-8 is not evidence against GBK
  src/cmdu.c      |  18 +++++-
  src/cmdz.c      |  14 ++++-
  src/font.c      |  37 +++++++++---
- src/nact.c      |  78 +++++++++++++++++++++++--
+ src/nact.c      |  78 ++++++++++++++++++++++--
  src/nact.h      |   2 +
- src/s39ain.c    |  80 ++++++++++++++++++++++----
- src/utfsjis.c   | 148 ++++++++++++++++++++++++++++++++++++++++++++----
+ src/s39ain.c    |  80 +++++++++++++++++++++----
+ src/utfsjis.c   | 154 ++++++++++++++++++++++++++++++++++++++++++++----
  src/utfsjis.h   |  12 ++++
  src/variable.c  |  17 +++++-
- 14 files changed, 423 insertions(+), 50 deletions(-)
+ 14 files changed, 429 insertions(+), 50 deletions(-)
 
 diff --git a/src/cmd2F.c b/src/cmd2F.c
 index 5c7534e..5278710 100644
@@ -723,7 +730,7 @@ index c99be6d..831ca01 100644
  		resolve_module(&ain->dll[i]);
  
 diff --git a/src/utfsjis.c b/src/utfsjis.c
-index 46d9b34..e90e96d 100644
+index 46d9b34..6e930d4 100644
 --- a/src/utfsjis.c
 +++ b/src/utfsjis.c
 @@ -222,7 +222,12 @@ uint8_t *sjis2utf(const uint8_t *src) {
@@ -889,12 +896,19 @@ index 46d9b34..e90e96d 100644
  
  	int sjis_kana = 0, gb2312_valid = 0, gbk_low_trail = 0;
  	int hankaku_voiced = 0, hankaku_kata_marks = 0, gb2312_punct = 0;
-@@ -489,17 +594,40 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
+@@ -488,18 +593,47 @@ bool cjk_looks_like_gbk(const uint8_t *src) {
+ 			p++;
  		}
  	}
++	/*
++	 * 低 trail（0x40-0x7E）が多いのは「典型的な GB2312 テキストらしくない」というだけで、
++	 * GBK ではない証拠にはならない。FD 93 FD 94 B0 41 のような拡張区の語は
++	 * gb2312_valid が 0 のまま低 trail だけ立つので、ここで確定 NO にすると
++	 * 後続のもっと判りやすい題名を試す機会を失う。未決にして残す。
++	 */
  	if (gbk_low_trail > gb2312_valid)
 -		return false;
-+		return CJK_VERDICT_NO;
++		return CJK_VERDICT_INCONCLUSIVE;
  	if (sjis_err <= gbk_err) {
  		// Pure GB2312 sentences whose bytes fall in 0xA1..0xDF parse as 1-byte halfwidth katakana in SJIS
  		// with sjis_err == 0; accept on a tie when GB2312 punctuation is present, no voiced halfwidth
