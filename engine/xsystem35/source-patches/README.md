@@ -29,7 +29,7 @@ GPL-2.0-or-later，与本项目一致。`0001` / `0002` / `0003` / `0006` / `000
 
 ## 验证
 
-`0001`–`0007` 必须按编号顺序应用（补丁之间有依赖：0005 的上下文来自 0004，0006 收尾 0001/0003/0004/0005
+`0001`–`0008` 必须按编号顺序应用（补丁之间有依赖：0005 的上下文来自 0004，0006 收尾 0001/0003/0004/0005
 里 review 指出的悬空指针与编码边界）。当前基线 `021536f` 上普通 `git apply` 顺序应用全部 clean，
 产物即主仓入库的 `libxsystem35.so`。
 
@@ -41,14 +41,15 @@ GPL-2.0-or-later，与本项目一致。`0001` / `0002` / `0003` / `0006` / `000
 - [evidence/gbk-falsepositive-test-20261208.md](evidence/gbk-falsepositive-test-20261208.md)：编码判定的误判测试。
 - [evidence/real-game-acceptance-20261209.md](evidence/real-game-acceptance-20261209.md)：真实汉化作品在设备上的验收。
 - [evidence/message-run-20261210.md](evidence/message-run-20261210.md)：未决游程按 GBK 配对的判定门槛与 17 条设备用例；含端到端确认与已知边界。
+- [evidence/message-dispatch-20261211.md](evidence/message-dispatch-20261211.md)：生产 `cmd_check.c::message()` 的 0008 字节分派边界设备回归及源码身份。
 
 **仍未执行**：完整游戏流程与存档读写的回归（各记录里已逐条列出未做项）。静态符号一致、编译通过不等于游戏兼容性验收。
 
 ## 本地验证工具
 
 `evidence/harness/` 下是把补丁后的真实 C 源码交叉编译到 aarch64、在设备上用 ASan + UBSan
-跑的程序（编码层往返与 fuzz、`.ain` 加载器的畸形输入）。实测数字见
+跑的程序（编码层往返与 fuzz、`.ain` 加载器的畸形输入、生产消息分派字节边界）。实测数字见
 [evidence/harness-results-20261209.md](evidence/harness-results-20261209.md)，复现步骤见
 [evidence/harness/README.md](evidence/harness/README.md)。
 
-可执行程序有四个：`test_encoding`（编码往返与全码位 fuzz）、`test_verdict`（三态判定语义）、`fuzz_ain`（`.ain` 加载器的畸形输入）、`test_message_run`（未决游程的配对判定）。
+可执行程序有五个：`test_encoding`（编码往返与全码位 fuzz）、`test_verdict`（三态判定语义）、`fuzz_ain`（`.ain` 加载器的畸形输入）、`test_message_run`（未决游程的配对判定）、`test_message_dispatch`（真实 `cmd_check.c::message()` 的消费边界）。最新一次生产分派边界实测见 [evidence/message-dispatch-20261211.md](evidence/message-dispatch-20261211.md)。

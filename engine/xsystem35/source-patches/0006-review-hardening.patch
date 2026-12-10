@@ -35,10 +35,11 @@ Encoding decisions
   the whole table into the GBK branch.
 - utfsjis.c: recognise GBK-only characters such as 龘龜 (FD 93 FD 94).
   They decode cleanly as GBK and s2u reports Shift_JIS errors, but carry
-  no GB2312 evidence. Also stop counting Shift_JIS gaiji (0xEB-0xFC,
-  0xF0-0xF9) as errors — s2u uses 0x30FB as its undefined sentinel, so
-  valid "kanji + user-defined char" text looked like an error and could
-  be taken for GBK.
+  no GB2312 evidence. Also stop counting Shift_JIS gaiji leads 0xEB-0xFC
+  as errors — s2u uses 0x30FB as its undefined sentinel, so valid
+  "kanji + user-defined char" text looked like an error and could be taken
+  for GBK. The whole lead range is exempt; the separate 0xF0-0xF9 clause
+  was redundant because that range is already inside 0xEB-0xFC.
 - utfsjis.c: encode U+20AC as the single byte 0x80 in GBK. The decoder
   already maps 0x80 to it, but the reverse table only holds two-byte
   pairs, so typed euro signs turned into '?'.
@@ -859,7 +860,7 @@ index 46d9b34..6e930d4 100644
 +				 * 低位，以及 IBM 扩展 0xF0–0xF9）本来就查不到 Unicode，属于合法日文用法。
 +				 * 把它们算成解析错误，会让「漢字 + 外字」的纯日文文本被后面的 GBK 判据吃掉。
 +				 */
-+				bool is_sjis_gaiji = (*p >= 0xeb && *p <= 0xfc) || (*p >= 0xf0 && *p <= 0xf9);
++				bool is_sjis_gaiji = (*p >= 0xeb && *p <= 0xfc);
  				if (u == 0x30fb && !(*p == 0x81 && b2 == 0x45) && !is_sjis_gaiji)
  					(*sjis_err)++;
  			}

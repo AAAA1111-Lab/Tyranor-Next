@@ -9,6 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <errno.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include "utfsjis.h"
 #include "s39ain.h"
 #include "stubs.h"
@@ -78,8 +82,50 @@ static int run_one(const char *tmp, const uint8_t *data, size_t len) {
     write_file(tmp, data, len);
     S39AIN ain;
     memset(&ain, 0, sizeof ain);
-    if (s39ain_init(tmp, &ain)) { s39ain_reset(&ain); return 1; }
-    return 0;
+    if (!s39ain_init(tmp, &ain))
+        return 0;
+    s39ain_reset(&ain);
+    return 1;
+}
+
+/* The decoded image lives for the game lifetime; isolate one fuzz case per process. */
+static int run_one_isolated(const char *tmp, const uint8_t *data, size_t len) {
+    char case_path[128];
+    int n = snprintf(case_path, sizeof case_path, "%s.%ld", tmp, (long)getpid());
+    if (n < 0 || (size_t)n >= sizeof case_path) {
+        fprintf(stderr, "case path too long\n");
+        return -1;
+    }
+    pid_t child = fork();
+    if (child < 0) {
+        perror("fork");
+        return -1;
+    }
+    if (child == 0) {
+        /* The loader WARNINGs on every rejected case; the parent keeps the counts. */
+        FILE *sink = freopen("/dev/null", "w", stderr);
+        (void)sink;
+        int accepted = run_one(case_path, data, len);
+        _exit(accepted ? 10 : 11);
+    }
+
+    int status;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno == EINTR)
+            continue;
+        perror("waitpid");
+        return -1;
+    }
+    if (!WIFEXITED(status)) {
+        fprintf(stderr, "case terminated abnormally (status=%d)\n", status);
+        return -1;
+    }
+    if (WEXITSTATUS(status) == 10)
+        return 1;
+    if (WEXITSTATUS(status) == 11)
+        return 0;
+    fprintf(stderr, "case harness error (exit=%d)\n", WEXITSTATUS(status));
+    return -1;
 }
 
 int main(int argc, char **argv) {
@@ -90,6 +136,11 @@ int main(int argc, char **argv) {
     FILE *f = fopen(seed_path, "rb");
     if (!f) { fprintf(stderr, "cannot open seed %s\n", seed_path); return 2; }
     uint8_t *seed = malloc(MAXINPUT);
+    if (!seed) {
+        fprintf(stderr, "cannot allocate seed buffer (%d bytes)\n", MAXINPUT);
+        fclose(f);
+        return 2;
+    }
     size_t seedlen = fread(seed, 1, MAXINPUT, f);
     int read_err = ferror(f);
     int too_long = !feof(f);
@@ -116,17 +167,28 @@ int main(int argc, char **argv) {
     printf("seed=%s bytes=%zu\n", seed_path, seedlen);
 
     uint8_t *work = malloc(MAXINPUT);
+    if (!work) {
+        fprintf(stderr, "cannot allocate work buffer (%d bytes)\n", MAXINPUT);
+        free(seed);
+        return 2;
+    }
     int acc = 0, rej = 0;
 
     /* 1) 截断：0..20 逐字节，然后等分点，最后恰好全长 */
     for (size_t cut = 0; cut <= 20 && cut <= seedlen; cut++) {
-        if (run_one(tmp, seed, cut)) acc++; else rej++;
+        int result = run_one_isolated(tmp, seed, cut);
+        if (result < 0) { free(seed); free(work); return 2; }
+        if (result) acc++; else rej++;
     }
     size_t step = seedlen / 400 ? seedlen / 400 : 1;
     for (size_t cut = 21; cut < seedlen; cut += step) {
-        if (run_one(tmp, seed, cut)) acc++; else rej++;
+        int result = run_one_isolated(tmp, seed, cut);
+        if (result < 0) { free(seed); free(work); return 2; }
+        if (result) acc++; else rej++;
     }
-    if (run_one(tmp, seed, seedlen)) acc++; else rej++;      /* 恰好全长 */
+    int full_result = run_one_isolated(tmp, seed, seedlen);
+    if (full_result < 0) { free(seed); free(work); return 2; }
+    if (full_result) acc++; else rej++;                      /* 恰好全长 */
     printf("truncation: accepted=%d rejected=%d (total %d, incl. 0..20 and full length)\n",
            acc, rej, acc + rej);
 
@@ -139,7 +201,9 @@ int main(int argc, char **argv) {
             size_t pos = rnd() % seedlen;
             work[pos] ^= (uint8_t)(1u << (rnd() % 8));
         }
-        if (run_one(tmp, work, seedlen)) acc++; else rej++;
+        int result = run_one_isolated(tmp, work, seedlen);
+        if (result < 0) { free(seed); free(work); return 2; }
+        if (result) acc++; else rej++;
     }
     printf("bitflip: rounds=%d accepted=%d rejected=%d\n", rounds, acc, rej);
 
@@ -156,7 +220,9 @@ int main(int argc, char **argv) {
             decode_ain(work, seedlen);
             memcpy(work + pos, &extremes[ei], 4);
             encode_ain(work, seedlen);
-            if (run_one(tmp, work, seedlen)) acc++; else rej++;
+            int result = run_one_isolated(tmp, work, seedlen);
+            if (result < 0) { free(seed); free(work); return 2; }
+            if (result) acc++; else rej++;
         }
     }
     printf("length-table: offsets=%zu cases=%d accepted=%d rejected=%d\n",

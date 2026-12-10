@@ -12,7 +12,7 @@ aarch64 可执行文件，推到设备上跑，用 ASan + UBSan 抓越界与未�
 ## 构建
 
 需要 NDK（本仓约定 `28.0.13004108`，见 `engine/xsystem35/BUILD.md`）。表头 `s2utbl.h` 来自基线
-`021536f`，`gbk_table.h` 是 0004 **新建**的文件——所以先把七个补丁按序应用到 `<src>`，再从
+`021536f`，`gbk_table.h` 是 0004 **新建**的文件——所以先把八个补丁按序应用到 `<src>`，再从
 打完补丁的树里取 `utfsjis.c` / `s39ain.c` 和这些头，构建的就是「最终入库代码」：
 
 ```bash
@@ -58,6 +58,10 @@ adb shell "cd /data/local/tmp && LD_LIBRARY_PATH=/data/local/tmp ./test_encoding
 没有这个库时加载器会在测试开始前就失败，表现是 `library ... not found`，不是被测代码的问题。
 
 `fuzz_ain` 的第二个参数就是要跑多少轮位翻转（`harness-results` 里记的是 400），第三个是种子 `.ain`。
+`fuzz_ain` 在 Android 上对每个输入用子进程隔离，因为成功的 `s39ain_init()` 镜像由整局生命周期持有，
+`s39ain_reset()` 只重置 DLL，不释放镜像；子进程退出由内核回收其堆，父进程分别记录接受、拒绝和异常终止。
+临时 `.ain` 文件每个父进程唯一命名，避免并行实例互相覆盖。
+
 `fuzz_ain` 需要 `s39ain.c` 的四个外部符号（`resolve_module`、`v_set_names`、
 `sys_setDefaultCharacterEncoding`、`sys_isCharacterEncodingLocked`）与 `sys_error` /
 `sys_message` —— `stubs.c` 提供后两者，其余在 `fuzz_ain.c` 里打桩。**这些桩是手抄的原型，
@@ -86,3 +90,42 @@ adb shell "cd /data/local/tmp && LD_LIBRARY_PATH=/data/local/tmp ./test_encoding
 `test_message_run.c` 覆盖 `cjk_run_reads_as_gbk()`：两个以上「GBK 首字节 + ASCII 尾字节」的歧义对、
 且每对后面还接正文时，这条消息按 GBK 解码；半角假名紧跟 ASCII 数字必须保持 Shift_JIS。
 构建方式同上（同样需要 `config.h`），只有 `test_encoding` 接受迭代次数参数。
+
+## 生产消息分派边界（0008）
+
+`test_message_dispatch.c` 在同一翻译单元直接包含构建树中的真实 `cmd_check.c`，调用其 `message()`；
+它不复制判定或字节消费算法。它检查会话切换后采样窗外的 GBK 单字节 `0x80` 不吞掉后续 `0x5D`，
+已是 GBK 的 `0x80` 与普通 GBK 双字节对也都把 `]` 留给后续命令读取，并覆盖探测认领失败时不切换会话。
+该夹具 stub 掉会话/UI/消息输出边界，验证生产消息函数提交的原始字节与 scenario 游标；不执行完整 `exec_command()`、
+选择渲染或游戏流程。
+
+构建树必须已在基线 `021536f` 上顺序应用当前全部源码补丁（含 0008）。`BUILD` 指向已有构建目录，
+`WORK` 指向其补丁后源码树。SDL2 include 目录来自已解压的依赖：
+
+先校验源码身份，不能只看目录名。当前实测树的 HEAD 是固定基线，且补丁后 `cmd_check.c` 的
+SHA-256 必须匹配下方证据记录；marker 检查确认 0008 的收窄条件在被测源码里。任一条件不匹配就先重建/重放补丁，
+不要继续编译：
+
+```bash
+BASE=021536ffe8a0ec09cfd2ff6a75d276fe1744c290
+EXPECTED_CMD_CHECK_SHA256=e0c4f520198e63cbd9a26d592bc7ec76d465f6717366789a4d72c3a7782b2bed
+test "$(git -C "$WORK" rev-parse HEAD)" = "$BASE"
+test "$(sha256sum "$WORK/src/cmd_check.c" | cut -d' ' -f1)" = "$EXPECTED_CMD_CHECK_SHA256"
+grep -Fq 'if (CHECKGBK1BYTE(c0))' "$WORK/src/cmd_check.c"
+! grep -Fq 'if (CHECKGBK1BYTE(c0) || gbk_run)' "$WORK/src/cmd_check.c"
+
+CLANG=<ndk-root>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang
+CC=("$CLANG" --target=aarch64-linux-android26)
+WORK=<build-dir>/xsystem35-work
+BUILD=<build-dir>
+SDL2_INCLUDE=<build-dir>/third_party/SDL2/include
+
+"${CC[@]}" -O1 -g -fsanitize=address,undefined \
+    -ffunction-sections -fdata-sections \
+    -I"$WORK/src" -I"$WORK" -I"$BUILD/xsystem35" -I"$SDL2_INCLUDE" \
+    -o test_message_dispatch test_message_dispatch.c \
+    "$WORK/src/utfsjis.c" -Wl,--gc-sections -lm
+adb push test_message_dispatch /data/local/tmp/
+adb shell chmod 755 /data/local/tmp/test_message_dispatch
+adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_dispatch"
+```

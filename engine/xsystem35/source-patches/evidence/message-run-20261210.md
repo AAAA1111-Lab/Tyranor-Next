@@ -68,9 +68,9 @@
 
 ```bash
 NDK=<ndk>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang
-CC="$NDK --target=aarch64-linux-android26"
-WORK=<已应用 0001–0007 的源码树>        # 另需 config.h（取自构建树）
-$CC -O1 -g -w -fsanitize=address,undefined -I"$WORK/src" -I"$WORK/config" \
+CC=("$NDK" --target=aarch64-linux-android26)
+WORK=<已应用 0001–0008 的源码树>        # 另需 config.h（取自构建树）
+"${CC[@]}" -O1 -g -w -fsanitize=address,undefined -I"$WORK/src" -I"$WORK/config" \
     -o test_message_run test_message_run.c "$WORK/src/utfsjis.c" -lm
 adb push test_message_run /data/local/tmp/
 adb shell chmod 755 /data/local/tmp/test_message_run

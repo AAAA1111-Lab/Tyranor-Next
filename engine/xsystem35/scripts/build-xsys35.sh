@@ -197,6 +197,26 @@ fi
 mkdir -p "${BUILD_DIR}"
 BUILD_DIR="$(cd "${BUILD_DIR}" && pwd)"
 
+# 构建目录独占：<build-dir>/xsystem35-work 是共享源码树，并发运行会互相还原/重打补丁。
+BUILD_LOCK="${BUILD_DIR}/.build.lock"
+BUILD_LOCK_HELD=0
+release_build_lock() {
+    if [ "${BUILD_LOCK_HELD}" -eq 1 ]; then
+        rm -rf -- "${BUILD_LOCK}"
+        BUILD_LOCK_HELD=0
+    fi
+}
+trap release_build_lock EXIT INT TERM
+if ! mkdir "${BUILD_LOCK}" 2>/dev/null; then
+    lock_owner=""
+    [ -f "${BUILD_LOCK}/pid" ] && lock_owner="$(cat "${BUILD_LOCK}/pid" 2>/dev/null || true)"
+    die "构建目录正在被另一个构建使用（PID ${lock_owner:-未知}）：${BUILD_DIR}
+并发运行会重置共享源码树。请等待该构建结束，或换一个 --build-dir。
+若确认没有构建在运行（上次异常退出），删除 ${BUILD_LOCK} 后重试。"
+fi
+printf '%s\n' "$$" > "${BUILD_LOCK}/pid"
+BUILD_LOCK_HELD=1
+
 log "构建根目录：${BUILD_DIR}"
 log "输出目录：${OUT_DIR}"
 log "工具链：cmake=${CMAKE_BIN} ndk=${NDK_DIR}"

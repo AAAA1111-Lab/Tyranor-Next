@@ -16,7 +16,7 @@
 
 ## 2. 判定逻辑为什么安全
 
-`cjk_looks_like_gbk()` 的最终判据是 `gb2312_valid >= 2 && gb2312_valid > sjis_kana`。
+`cjk_gbk_verdict()` 的判据按分支不同（`cjk_looks_like_gbk()` 只是 `== YES` 的薄包装）：平局分支（`sjis_err <= gbk_err`）要求 `gbk_err == 0`、`gb2312_valid >= 4`、`gb2312_punct > 0` 且半角浊音/半浊音不占多数；非平局分支才使用 `gb2312_valid >= 2 && gb2312_valid > sjis_kana`。所以不能把后者当所有情况下的统一门槛。
 
 关键在 `sjis_kana`：它统计**日文片假名**（SJIS 首字节 `0x82`+`0x9F..0xF1`、`0x83`+`0x40..0x96`）。正常日文只要有假名，`sjis_kana` 就为正；**在本轮已测样本里**，GBK 文本没有产生这种模式。所以：
 
@@ -44,9 +44,14 @@ sentence with punct  sjis_err=2 gbk_err=0 gbk_valid= 8 -> GBK      PASS
 mixed ascii          sjis_err=0 gbk_err=0 gbk_valid= 2 -> not GBK  FAIL
 ```
 
-唯一失败的是 `HP: 100 你好` 这种**只有 2 个汉字**的短文本，`gb2312_valid=2` 未达到 `gb2312_valid >= 2` 与 `> sjis_kana` 的双重门槛。这是**漏检（false negative）**，不是误判——后果是中文没被识别、显示成乱码，但**不会破坏正常日文游戏**。
+唯一失败的是 `HP: 100 你好` 这种**只有 2 个汉字**的短文本：它的 `sjis_err=0`、`gbk_err=0`，走的是平局分支，而平局分支要求 `gb2312_valid >= 4` 且 `gb2312_punct > 0`，所以 `gb2312_valid=2` 被拒绝并返回未决。这是**漏检（false negative）**，不是误判——后果是中文没被识别、显示成乱码，但**不会破坏正常日文游戏**。
 
-### 3.2 真实 `.ain` 的 MSGI 表（`ain_probe.c`）
+### 3.2 真实 `.ain` 的 MSGI 表（历史观察，探针未入库）
+
+> **工件未入库**：本节数字来自当时的离线探针 `ain_probe.c`，该源文件与 `jp*.ain`、`jp5.adv` 夹具都**不在仓库里**，
+> 因此这里的命令不可直接复现。保留它只作为当时的观察记录；要复核当前判定行为，以
+> `harness/test_verdict.c`（三态语义）与 `harness/test_message_run.c`（未决游程）为准。
+> 下面「拼接后整体判 GBK」也不等于引擎 MSGI 分支的结论，理由见本节末段。
 
 用 `xsys35c -Es` 编的真实 SJIS 场景：
 
@@ -96,16 +101,18 @@ file: xsys35-sjis/System39.ain  entries=37571  flagged=18112  concatenated -> GB
 
 ## 6. 复现
 
+本节 3.1 / 3.2 的原始探针（`probe_test.c`、`ain_probe.c`）与场景夹具（`jp*.ain`、`jp5.adv`）**均未入库**，
+原命令无法在当前仓库中直接执行，因此不再给出会被误当成可运行步骤的片段。
+
+当前可复现的替代入口：
+
 ```bash
-# 编 SJIS 场景（注意源文件必须是 SJIS 字节，不能是 UTF-8）
-iconv -f UTF-8 -t SHIFT_JIS jp5.adv > jp5_sjis.adv
-xsys35c -Es -a System39.ain -o testSA jp5_sjis.adv
+# 三态判定语义（YES / NO / 未决），设备 ASan+UBSan
+# 构建命令见 harness/README.md 的「2) 三态判定」
+adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_verdict"
 
-# 对 real .ain 逐条判定
-gcc -O1 -std=c11 -I. -o ain_probe ain_probe.c utfsjis.c
-./ain_probe System39.ain      # 期望 entries=N flagged=0
-
-# 部署
-adb push System39.ain /sdcard/Test/xsys35-jp/
-adb push testSASA.ALD /sdcard/Test/xsys35-jp/
+# 未决游程按 GBK 配对的判定门槛
+adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_run"
 ```
+
+真机端到端结论见 `real-game-acceptance-20261209.md`（含库身份与未验证项）。
