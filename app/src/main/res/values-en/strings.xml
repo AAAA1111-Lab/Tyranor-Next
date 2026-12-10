@@ -342,7 +342,7 @@
     <string name="engine_settings_xsys35_renderer_software">Software</string>
     <string name="engine_settings_xsys35_integer_scale_title">Integer scaling</string>
     <string name="engine_settings_xsys35_mute_unfocus_title">Mute when unfocused</string>
-    <string name="engine_settings_xsys35_note">Text encoding is detected (Shift-JIS / GBK); UTF-8 relies on the game's message table or its own declaration (a game with neither will not be detected as UTF-8). A game that declares its own encoding wins. Saves live in the app save dir when scoped saves are on, otherwise in the game\'s save/</string>
+    <string name="engine_settings_xsys35_note">Text encoding is detected (Shift-JIS / GBK); UTF-8 relies on the message table of the game or on its own declaration (with neither, the text will not be detected as UTF-8). A game that declares its own encoding wins. Saves live in the app save dir when scoped saves are on, otherwise in the game\'s save/</string>
     <string name="engine_settings_xsys35_uninstall_hint">Uninstalling or removing the game clears its scoped save directory</string>
     <string name="engine_settings_xsys4_title">System4 engine settings</string>
     <string name="engine_settings_xsys4_encoding_title">Text encoding</string>
