@@ -493,4 +493,8 @@ for so in "${ARTIFACTS[@]}"; do
     echo "   SHA256 $(sha256_of "${so}")"
 done
 echo
-echo "完成：3 个产物已输出到 ${OUT_DIR}"
+if [ "${OUT_REAL}" = "${DEFAULT_OUT}" ]; then
+    echo "完成：已更新 ${OUT_DIR}/libxsystem35.so（两份 SDL2 库保留入库版本）"
+else
+    echo "完成：3 个产物已输出到 ${OUT_DIR}"
+fi

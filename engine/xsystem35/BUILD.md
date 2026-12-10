@@ -235,19 +235,31 @@ bash engine/xsystem35/scripts/build-xsys35.sh \
 # 其它参数：--build-dir / --sdk / --cmake / --ndk / --jobs / --clean（--help 查看全部）
 ```
 
-脚本流程：依赖下载（SHA1）→ 对干净 SDL2 应用 patch → 源码（clone/checkout 固定 commit，
-在独立 worktree 顺序应用六个源码补丁）→ cmake 配置 → 构建 → `llvm-strip --strip-unneeded` →
-打印三个产物 SONAME/NEEDED 与 SHA256。默认只把 `libxsystem35.so` 复制到
-`engine/src/main/jniLibs/arm64-v8a`；两份 SDL2 库保留入库版本，避免覆盖 System4 固定哈希依赖。
-传入仓库外的 `--out` 时会复制三个构建产物供审核。
-源码、依赖、构建树与中间件全部位于仓库外；默认只有预期的 System35 库会更新入库。
+脚本流程：依赖下载（SHA1）→ 对干净 SDL2 应用 patch → 源码（clone/checkout 固定 commit）→
+按编号顺序应用六个源码补丁 → cmake 配置 → 构建 → `llvm-strip --strip-unneeded` → 打印三个产物
+SONAME/NEEDED 与 SHA256。
+
+源码补丁的落点取决于源码来源：`--src` 交来的 checkout **只作基准**，补丁打在
+`<build-dir>/xsystem35-work` 独立 worktree 里；缺省 clone 到 `<build-dir>/xsystem35-src` 时，
+该目录由脚本独占，重跑先 `git checkout -- .` + `git clean -fd` 回到 pristine 再原地重放。
+
+输出：默认只把 `libxsystem35.so` 复制到 `engine/src/main/jniLibs/arm64-v8a`（两份 SDL2 库保留
+入库版本，避免覆盖 System4 的 `SDL2X_SO_SHA256` 门禁）；`--out` 指向 jniLibs 之外的目录时复制
+三个产物供审核。源码、依赖、构建树与中间件全部位于仓库外。
 
 ### 5.2 等价手工命令
 
-优先使用 §5.1 的一键脚本。手工构建时，源码必须是固定 commit `021536f` 的干净 git checkout，
-依赖按 §2 下载并校验；在 CMake 前先按编号顺序检查并应用 SDL2 的 `patches/`，再对独立源码副本
-顺序检查并应用全部 `source-patches/`。以下命令从仓库根目录执行。任何 `git apply --check` 或
-`git apply` 失败都必须立即停止，不能继续构建或复制产物。
+优先使用 §5.1 的一键脚本；下面的手工流程是它的等价展开，用于审计或改动依赖版本时对照。
+以下命令**用 bash 执行**（用到 `pipefail`），工作目录是仓库根。手工流程不提供脚本的幂等性：
+每一步都假定输入是 pristine 的——
+
+- 源码必须是固定 commit `021536f` 的干净 git checkout（无未提交改动、无未跟踪文件）；
+- `DEPS` 必须是**刚刚从 §2 的 tar 包解压出来**的目录。直接复用 §5.1 脚本的 `<build-dir>/third_party`
+  会在第一条 `git apply --check` 上失败——那里已经打过补丁，脚本靠 marker 与重解压保证幂等，手工流程没有。
+
+任何 `git apply --check` 或 `git apply` 失败都必须立即停止（`set -e` 负责），不能继续构建或复制产物。
+本流程的产物与 §6 记录的入库产物**逐字节相同**的前提是带上同一组复现开关（见下方 cmake 行），
+否则只能作为审核对照，不能覆盖 `jniLibs`。
 
 ```bash
 set -euo pipefail
@@ -259,18 +271,23 @@ SRC=/path/to/xsystem35-sdl2                 # 固定 commit 的干净 fork check
 SRC_WORK="$BUILD/../xsystem35-work"        # 独立源码副本
 DEPS=/path/to/third_party                   # 含 SDL2/freetype/SDL2_mixer/libwebp 的目录
 
-# 对 pristine SDL2 应用依赖补丁。
+# 对 pristine SDL2 应用依赖补丁（DEPS 必须是刚解压的干净依赖）。
 for p in "$PWD"/engine/xsystem35/patches/*.patch; do
   (cd "$DEPS/SDL2" && git apply --check "$p")
   (cd "$DEPS/SDL2" && git apply "$p")
 done
 
 # 固定基线建独立 worktree；SRC 保持干净，便于审计与重试。
-git -C "$SRC" diff --quiet --ignore-submodules=all HEAD
-test -z "$(git -C "$SRC" ls-files --others --exclude-standard)"
+# 残留目录的归属交给 git 判断：`worktree remove` 只删本仓登记的 worktree，未登记时返回 128，
+# 因此用 `|| true` 兜住后显式 prune + 检查；不要用 `worktree list` 的字符串比路径（Windows 上格式不同）。
+git -C "$SRC" diff --quiet --ignore-submodules=all HEAD \
+  || { echo "error: $SRC 有未提交改动，不能作为基准" >&2; exit 1; }
+test -z "$(git -C "$SRC" ls-files --others --exclude-standard)" \
+  || { echo "error: $SRC 有未跟踪文件，不能作为基准" >&2; exit 1; }
 if [ -e "$SRC_WORK" ]; then
-  git -C "$SRC" worktree remove --force "$SRC_WORK"
-  test ! -e "$SRC_WORK"
+  git -C "$SRC" worktree remove --force "$SRC_WORK" 2>/dev/null || true
+  [ -e "$SRC_WORK" ] && { git -C "$SRC" worktree prune; }
+  [ -e "$SRC_WORK" ] && { echo "error: $SRC_WORK 已存在且不是本仓登记的 worktree，请手工删除或换 --build-dir" >&2; exit 1; }
 fi
 git -C "$SRC" worktree add --force --detach "$SRC_WORK" 021536ffe8a0ec09cfd2ff6a75d276fe1744c290
 for p in "$PWD"/engine/xsystem35/source-patches/*.patch; do
@@ -278,19 +295,27 @@ for p in "$PWD"/engine/xsystem35/source-patches/*.patch; do
   git -C "$SRC_WORK" apply "$p"
 done
 
+# 复现开关：抹平源码/依赖路径，并去掉链接器 build-id，否则换机/换 --build-dir 就换字节。
+# 少了这两组，产物与 §6 的 SHA-256 不一致，不能覆盖入库文件。
 PATH=~/Library/Android/sdk/cmake/3.31.1/bin:$PATH $CM -S engine/xsystem35/android-host -B "$BUILD" -G Ninja \
-  -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
+  -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
   -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_FLAGS="-ffile-prefix-map=$SRC_WORK/=/xsys35/src/ -fmacro-prefix-map=$SRC_WORK/=/xsys35/src/ \
+-ffile-prefix-map=$DEPS/=/xsys35/third_party/ -fmacro-prefix-map=$DEPS/=/xsys35/third_party/" \
+  -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$SRC_WORK/=/xsys35/src/ -fmacro-prefix-map=$SRC_WORK/=/xsys35/src/ \
+-ffile-prefix-map=$DEPS/=/xsys35/third_party/ -fmacro-prefix-map=$DEPS/=/xsys35/third_party/" \
+  -DCMAKE_SHARED_LINKER_FLAGS="-Wl,--build-id=none" \
+  -DCMAKE_EXE_LINKER_FLAGS="-Wl,--build-id=none" \
   -DXSYS35_SRC="$SRC_WORK" -DXSYS35_THIRD_PARTY_DIR="$DEPS"
 
 PATH=~/Library/Android/sdk/cmake/3.31.1/bin:$PATH $CM --build "$BUILD" -j
 
 # strip
 $NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip --strip-unneeded \
-  $BUILD/SDL2/libSDL2x.so \
-  $BUILD/SDL2_mixer/libSDL2_mixer_xs35.so \
-  $BUILD/xsystem35/src/libxsystem35.so
+  "$BUILD/SDL2/libSDL2x.so" \
+  "$BUILD/SDL2_mixer/libSDL2_mixer_xs35.so" \
+  "$BUILD/xsystem35/src/libxsystem35.so"
 
 # 仅更新 System35 运行库。不要复制两个重新构建的 SDL2 库到 jniLibs：
 # libSDL2x.so 的字节受 System4 构建哈希门禁保护。
@@ -343,7 +368,8 @@ git -C "$SRC" worktree remove --force "$SRC_WORK"
 > （`SDL2X_SO_SHA256`），换掉会连带 System4。新的 `libxsystem35.so` 对 SDL2 的 243 个未定义符号
 > 逐个核对，全部由这两个入库产物提供，无需同步替换。
 >
-> 重构后用 `scripts/build-xsys35.sh` 新流程（fork 源码 + 外部依赖目录）从零复现验证，具体实测见 §6.4。
+> 当前的逐字节复现结论见 §6.5（两个不同 `--build-dir` 得到同一 SHA-256）。§6.4 是 2026-10-13 的历史记录，
+> 结论只对当时的 1 692 320 B 产物成立，不能作为现入库产物的证据。
 
 ### 6.1 `llvm-readelf -d`（SONAME / NEEDED）
 
@@ -460,7 +486,7 @@ Gradle 同步任务）：
 
 ### 9.1 Gradle 链路实测（AGP 9.2.1）
 
-> 下面这份 `unzip -v` 清单取自**补丁前**的产物（1 692 320 B）。当前入库产物见 §6（1 741 520 B）。
+> 下面这份 `unzip -v` 清单取自**补丁前**的产物（1 692 320 B）。当前入库产物见 §6（1 741 552 B）。
 
 ```bash
 ./gradlew :app:mergeDebugAssets --no-daemon     # BUILD SUCCESSFUL
