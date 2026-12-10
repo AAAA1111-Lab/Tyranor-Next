@@ -1609,7 +1609,7 @@ internal fun GameActions(
         }
         if ((game.engine == EngineType.RUNTIME_MODULE && runtimeModule?.enabled == true &&
                 (runtimeModule.settings?.items?.isNotEmpty() == true || runtimeModule.fileImports.isNotEmpty())) ||
-            (game.engine != EngineType.RUNTIME_MODULE && game.engine != EngineType.UNKNOWN && game.engine != EngineType.MINORI)
+            (game.engine != EngineType.RUNTIME_MODULE && game.engine != EngineType.UNKNOWN)
         ) {
             add(
                 GameActionItem(

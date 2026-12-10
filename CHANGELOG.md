@@ -8,7 +8,7 @@
 
 - 应用和引擎统一使用 Android SDK 37.2 编译，升级到 AGP 9.5.3、Gradle 9.9.3 和 Build Tools 37.0.0。JNI 桥改用 NDK r30 与 CMake 4.1.2，应用继续支持 API 26，目标版本为 API 36。
 
-- 接入 Minori（PAZ / Musica）外置 APK 引擎模块：扫描层通过根目录 `scr.paz` + 至少 2 个伴生核心 `.paz` 与 PAZ（v1+ / v0）XOR 头部结构通用识别 Minori 作品（忽略大小写、不依赖宿主安装、排在既有引擎之后防误判）；启动前经 `MinoriHostProfiles` 校验宿主可运行 profile（当前支持《eden*》，未支持作品明确提示），通过 `com.tyranor.next.minori.action.RUN` 显式拉起 `com.tyranor.next.minori.MinoriLaunchActivity`（下发规范化 `GAME_DIR`、`GAME_KEY`、`TITLE`、`PROFILE`、`LANGUAGE=auto`）；引擎页 GAL 分类展示安装状态、版本与 `SIRENA-Core/Tyranor-Next-Minori` 更新检查，存档由宿主私有目录管理。
+- 接入 Minori（PAZ / Musica）外置 APK 引擎模块：扫描层通过根目录 `scr.paz` + 至少 2 个伴生核心 `.paz` 与 PAZ（v1+ / v0）XOR 头部结构通用识别 Minori 作品（忽略大小写、不依赖宿主安装、排在既有引擎之后防误判）；启动不按作品白名单拦截，通过 `com.tyranor.next.minori.action.RUN` 显式拉起 `com.tyranor.next.minori.MinoriLaunchActivity`（下发规范化 `GAME_DIR`、`TITLE`、`PROFILE=auto`、`LANGUAGE`，要求宿主 `versionCode` ≥ 2）；单游戏引擎设置可选自动 / 原版 / 汉化版；引擎页 GAL 分类展示安装状态、版本与 `SIRENA-Core/Tyranor-Next-Minori` 更新检查，存档由宿主私有目录管理。
 
 - 更新 CMVS 运行库至 cmvs-rs `4f89392`，加入《アオイトリ》v1.03 启动配置，纳入上游字体、电影、渲染和存档恢复修复。补齐 Android 单显示器模式和游戏内高质量缩放，修复切回游戏时 AAudio 缓冲欠载导致退出的问题，打包时校验运行库哈希与两个入口符号。
 

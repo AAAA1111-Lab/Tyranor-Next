@@ -78,8 +78,8 @@ Eushully（エウシュリー）的 System4 / AGE 引擎系列（根目录含 `S
 _Avoid_: 与 AliceSoft System4（`XSYS4`）混淆、把 OpenMaidEngine 直接当作终端显示名
 
 **Minori 引擎（EngineType.MINORI）**:
-minori（Musica / PAZ）视觉小说引擎，扫描层按根目录 `scr.paz` + 至少 2 个伴生核心 `.paz` 封包与 PAZ（v1+ / v0）头部结构通用识别；由独立外置宿主 APK `com.tyranor.next.minori`（`SIRENA-Core/Tyranor-Next-Minori` 承载 ReMinori）运行，启动前按 `MinoriHostProfiles` 校验宿主当前支持的 profile（当前支持《eden*》）。
-_Avoid_: 把 ReMinori 直接当作终端显示名、将扫描识别范围与当前宿主已支持作品列表混为一谈
+minori（Musica / PAZ）视觉小说引擎，扫描层按根目录 `scr.paz` + 至少 2 个伴生核心 `.paz` 封包与 PAZ（v1+ / v0）头部结构通用识别；由独立外置宿主 APK `com.tyranor.next.minori`（`SIRENA-Core/Tyranor-Next-Minori` 承载 ReMinori）运行，主 App 不维护作品清单，以 `PROFILE=auto` 启动，能否运行由宿主判定。
+_Avoid_: 把 ReMinori 直接当作终端显示名、在主 App 按作品名单限制启动
 
 **第三方 APK 运行时模块（Third-party APK Runtime Module）**:
 用户自行安装、以 `com.tyranor.runtime.` 包名前缀并声明 `com.tyranor.runtime.action.LAUNCH` 的独立 APK，接收游戏文件夹路径自行运行游戏。主 App 负责发现、启用、扫描与交棒，并按模块可选声明提供单游戏配置及游戏目录内的统一存档管理。

@@ -91,6 +91,7 @@ internal object GameOverridePartitions {
     const val KEY_RENPY_VERSION = "renpy_engine_version"
     // Siglus 无独立分区：语言覆盖随 tyrano 分区持久化（与 RPG Maker 会话键同策略）
     const val KEY_SIGLUS_LANGUAGE = "siglus_language"
+    const val KEY_MINORI_LANGUAGE = "minori_language"
     // framebuffer 引擎（RealLive / AVG32 / UK2）无独立分区：文本编码覆盖随 tyrano 分区持久化
     const val KEY_FB_NLS = "fb_nls"
     // FVP 无独立分区：编码/字体开关覆盖同样随 tyrano 分区持久化
@@ -238,7 +239,7 @@ internal object GameOverridePartitions {
         KEY_RPG_CHEATS, KEY_RPG_USE_CJK_FONT, KEY_RPG_ENABLE_POSTLOAD_SCRIPTS,
         KEY_RPG_CUSTOM_FONT, KEY_RPG_VERTICAL_SCREEN_ALIGN, KEY_RPG_WINDOW_SIZE,
         KEY_RPG_SPEED_UP, KEY_RPG_FONT_SCALE,
-        KEY_SIGLUS_LANGUAGE, KEY_SIGLUS_GRAPHICS,
+        KEY_SIGLUS_LANGUAGE, KEY_SIGLUS_GRAPHICS, KEY_MINORI_LANGUAGE,
         KEY_FB_NLS,
         KEY_ETHORNELL_NLS, KEY_ETHORNELL_FONT, KEY_CMVS_FONT, KEY_CMVS_PROFILE,
         KEY_FVP_NLS, KEY_FVP_SYSTEM_FONT, KEY_FVP_TEXT_HIDPI, KEY_FVP_FONT,

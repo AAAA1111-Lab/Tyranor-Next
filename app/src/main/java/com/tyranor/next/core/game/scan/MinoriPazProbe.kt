@@ -16,8 +16,9 @@ package com.tyranor.next.core.game.scan
  *      须满足 `>= 8`、8 字节对齐、`<= 16 MiB` 且 `4 + index_size < fileSize`；同目录命中的全部核心包
  *      须共享同一 `xorKey`。
  *
- * 本工具只负责「识别 Minori 引擎」，不限制具体作品；宿主当前能否运行由
- * `MinoriHostProfiles` 在启动前单独判定。
+ * 分卷档案（`bg.paz` 后续的 `bg.pazA`…）只由首卷 `bg.paz` 参与识别，续卷名不在核心包集合内。
+ *
+ * 本工具只负责「识别 Minori 引擎」，不限制具体作品；能否运行由外置宿主在启动时判定。
  */
 internal object MinoriPazProbe {
     const val PAZ_V1_HEADER_LEN = 36

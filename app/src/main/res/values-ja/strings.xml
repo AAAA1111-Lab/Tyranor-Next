@@ -936,8 +936,11 @@
     <string name="engine_settings_shiinario_follow_app">アプリの言語に従う</string>
     <string name="external_age_module_name">AGE</string>
     <string name="external_minori_module_name">Minori</string>
-    <string name="external_minori_settings_hint">Minori は外部ホスト側でゲーム内設定とセーブを管理し、言語は既定で自動判別されます。</string>
-    <string name="external_minori_unsupported_game">現在の Minori ホストはこのゲームに未対応です</string>
+    <string name="external_minori_settings_hint">Minori は外部ホスト側でゲーム内設定とセーブを管理します。言語は次回起動時に反映されます。</string>
+    <string name="external_minori_language">ゲーム言語</string>
+    <string name="external_minori_language_auto">自動（中国語化があれば中国語）</string>
+    <string name="external_minori_language_ja">オリジナル版（日本語）</string>
+    <string name="external_minori_language_zh">中国語化版（簡体字）</string>
     <string name="engine_settings_age_title">AGE エンジン設定</string>
     <string name="engine_settings_age_runtime">ランタイム設定</string>
     <string name="engine_settings_age_renderer_gl">OpenGL ES 3</string>

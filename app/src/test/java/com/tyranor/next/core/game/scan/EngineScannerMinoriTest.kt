@@ -79,6 +79,25 @@ class EngineScannerMinoriTest {
     }
 
     @Test
+    fun splitVolumesProduceExactlyOneGameAndNeverCountOnTheirOwn() {
+        val library = temporaryFolder.newFolder("library")
+        val game = library.resolve("perseus").apply { mkdir() }
+        createV1Archives(game, listOf("scr.paz", "bg.paz", "sys.paz"), "perseus", 0x87, 64, 64)
+        // 续卷是无头的裸数据，bg.pazA … bg.pazJ
+        ('A'..'J').forEach { game.resolve("bg.paz$it").writeBytes(ByteArray(64) { 0x5A }) }
+        val detection = EngineScanner.detectEngine(game)
+        assertEquals(EngineType.MINORI, detection.engine)
+        assertEquals(EngineScanner.LAUNCH_TARGET_GAME_DIR, detection.launchTarget)
+        assertEquals(EngineType.UNKNOWN, EngineScanner.detectEngine(library).engine)
+
+        val volumesOnly = temporaryFolder.newFolder("volumes_only")
+        listOf("scr.pazA", "bg.pazA", "sys.pazA").forEach {
+            volumesOnly.resolve(it).writeBytes(syntheticV1Paz("perseus", 0x87, 64, 64))
+        }
+        assertEquals(EngineType.UNKNOWN, EngineScanner.detectEngine(volumesOnly).engine)
+    }
+
+    @Test
     fun rejectsSingleOrIncompleteArchiveSets() {
         val singlePaz = temporaryFolder.newFolder("single_paz")
         singlePaz.resolve("scr.paz").writeBytes(syntheticV1Paz("eden_main", xorKey = 0xAA, indexSize = 64, extraBodyBytes = 64))

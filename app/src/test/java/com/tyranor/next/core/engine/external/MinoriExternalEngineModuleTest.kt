@@ -14,8 +14,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.security.MessageDigest
-import java.util.Locale
 
 class MinoriExternalEngineModuleTest {
     @get:Rule
@@ -35,9 +33,9 @@ class MinoriExternalEngineModuleTest {
         assertEquals("com.tyranor.next.minori", module.packageName)
         assertEquals("com.tyranor.next.minori.action.RUN", module.action)
         assertEquals("com.tyranor.next.minori.MinoriLaunchActivity", MinoriHostContract.LAUNCH_ACTIVITY)
-        assertEquals(1L, module.minimumVersionCode)
-        assertEquals(ExternalEngineErrorCode.PACKAGE_OUTDATED, ExternalEngineLauncher.versionCodeError(0L, module))
-        assertNull(ExternalEngineLauncher.versionCodeError(1L, module))
+        assertEquals(2L, module.minimumVersionCode)
+        assertEquals(ExternalEngineErrorCode.PACKAGE_OUTDATED, ExternalEngineLauncher.versionCodeError(1L, module))
+        assertNull(ExternalEngineLauncher.versionCodeError(2L, module))
         assertEquals(
             "https://github.com/SIRENA-Core/Tyranor-Next-Minori/releases/latest/download/Tyranor-Next-Minori.apk",
             module.installUrl,
@@ -46,21 +44,6 @@ class MinoriExternalEngineModuleTest {
         assertEquals("0.1.0", ExternalEngineUpdateChecker.versionFromRelease(module.updateSource, release))
         assertNull(ExternalEngineUpdateChecker.versionFromRelease(module.updateSource, JSONObject("""{"message":"Not Found"}""")))
         assertFalse(GameSaveManager.supportsFileSaves(EngineType.MINORI, 36))
-    }
-
-    @Test
-    fun computesGameKeyMatchingHostAlgorithm() {
-        val path = "/storage/emulated/0/TYN-Minori/eden"
-        val expectedDigest = MessageDigest.getInstance("SHA-256")
-            .digest("eden\u0000$path".toByteArray(Charsets.UTF_8))
-        val expectedKey = (0 until 12).joinToString("") { index ->
-            "%02x".format(Locale.ROOT, expectedDigest[index].toInt() and 0xFF)
-        }
-
-        val actualKey = MinoriExternalEngineModule.gameKeyFor(path)
-        assertEquals(24, actualKey.length)
-        assertEquals(expectedKey, actualKey)
-        assertEquals(expectedKey, MinoriExternalEngineModule.gameKeyFor("$path///"))
     }
 
     @Test
@@ -84,42 +67,76 @@ class MinoriExternalEngineModuleTest {
     }
 
     @Test
-    fun validatesLaunchDirectoryAndDistinguishesSupportedProfileFromOtherMinoriGames() {
-        val edenDir = temporaryFolder.newFolder("eden_ready")
-        listOf("scr.paz", "bg.paz", "sys.paz", "bgm.paz", "voice.paz", "se.paz", "mov.paz").forEach { name ->
-            edenDir.resolve(name).writeBytes(syntheticV1Paz("eden_main", xorKey = 0xAA, indexSize = 64, bodyBytes = 64))
-        }
-        val otherMinoriDir = temporaryFolder.newFolder("other_minori_game")
-        listOf("scr.paz", "bg.paz", "sys.paz").forEach { name ->
-            otherMinoriDir.resolve(name).writeBytes(syntheticV1Paz("supipara", xorKey = 0x55, indexSize = 64, bodyBytes = 64))
-        }
-        val regularFile = temporaryFolder.newFile("not_a_dir.paz")
-        val missingDir = temporaryFolder.root.resolve("does_not_exist")
+    fun launchesAnyMinoriTitleWithAutoProfile() {
+        // eden、夏空的英仙座、未收录前缀：主 App 都放行并交给宿主解析。
+        listOf("eden_main" to 0xAA, "perseus" to 0x87, "supipara" to 0x55).forEach { (prefix, xorKey) ->
+            val dir = temporaryFolder.newFolder("game_$prefix")
+            listOf("scr.paz", "bg.paz", "sys.paz").forEach { name ->
+                dir.resolve(name).writeBytes(syntheticV1Paz(prefix, xorKey, indexSize = 64, bodyBytes = 64))
+            }
+            assertNull(MinoriExternalEngineModule.validateGameDirectoryForLaunch(dir.path))
 
-        assertEquals("eden", MinoriHostProfiles.resolveSupportedProfile(edenDir))
-        assertNull(MinoriHostProfiles.resolveSupportedProfile(otherMinoriDir))
-
-        assertNull(MinoriExternalEngineModule.validateGameDirectoryForLaunch(edenDir.path))
-        val unsupportedResult = MinoriExternalEngineModule.validateGameDirectoryForLaunch(otherMinoriDir.path)
-        assertEquals(ExternalEngineErrorCode.PREPARE_FAILED, unsupportedResult?.error)
-        assertEquals(com.tyranor.next.R.string.external_minori_unsupported_game, unsupportedResult?.messageRes)
-        assertEquals(
-            ExternalEngineErrorCode.INVALID_GAME_PATH,
-            MinoriExternalEngineModule.validateGameDirectoryForLaunch("")?.error,
-        )
-        assertEquals(
-            ExternalEngineErrorCode.INVALID_GAME_PATH,
-            MinoriExternalEngineModule.validateGameDirectoryForLaunch(regularFile.path)?.error,
-        )
-        assertEquals(
-            ExternalEngineErrorCode.INVALID_GAME_PATH,
-            MinoriExternalEngineModule.validateGameDirectoryForLaunch(missingDir.path)?.error,
-        )
-        assertEquals(
-            ExternalEngineErrorCode.INVALID_GAME_PATH,
-            MinoriExternalEngineModule.validateGameDirectoryForLaunch("/storage/emulated/0/Android/data/foo")?.error,
-        )
+            val spec = MinoriExternalEngineModule.buildLaunchIntentSpec(request(dir.path, title = prefix))
+            assertEquals("com.tyranor.next.minori.action.RUN", spec.action)
+            assertEquals("com.tyranor.next.minori", spec.packageName)
+            assertEquals("com.tyranor.next.minori.MinoriLaunchActivity", spec.launchActivity)
+            assertEquals(
+                mapOf(
+                    "com.tyranor.next.minori.extra.GAME_DIR" to dir.canonicalFile.path,
+                    "com.tyranor.next.minori.extra.PROFILE" to "auto",
+                    "com.tyranor.next.minori.extra.LANGUAGE" to "auto",
+                    "com.tyranor.next.minori.extra.TITLE" to prefix,
+                ),
+                spec.extras,
+            )
+        }
     }
+
+    @Test
+    fun passesSelectedLanguageAndFallsBackToAuto() {
+        val dir = temporaryFolder.newFolder("language")
+        mapOf(null to "auto", "ja" to "ja", "zh-CN" to "zh-CN", "fr" to "auto").forEach { (selected, expected) ->
+            val spec = MinoriExternalEngineModule.buildLaunchIntentSpec(request(dir.path), selected)
+            assertEquals(expected, spec.extras["com.tyranor.next.minori.extra.LANGUAGE"])
+        }
+    }
+
+    @Test
+    fun rejectsInvalidLaunchDirectories() {
+        val regularFile = temporaryFolder.newFile("not_a_dir.paz")
+        listOf(
+            "",
+            regularFile.path,
+            temporaryFolder.root.resolve("does_not_exist").path,
+            "/storage/emulated/0/Android/data/foo",
+        ).forEach { path ->
+            assertEquals(
+                ExternalEngineErrorCode.INVALID_GAME_PATH,
+                MinoriExternalEngineModule.validateGameDirectoryForLaunch(path)?.error,
+            )
+        }
+    }
+
+    @Test
+    fun trimsAndTruncatesTitleAndOmitsBlankTitle() {
+        val dir = temporaryFolder.newFolder("titles")
+        val long = MinoriExternalEngineModule.buildLaunchIntentSpec(request("${dir.path}/", "  ${"e".repeat(250)}  "))
+        assertEquals("e".repeat(200), long.extras["com.tyranor.next.minori.extra.TITLE"])
+        assertEquals(dir.canonicalFile.path, long.extras["com.tyranor.next.minori.extra.GAME_DIR"])
+        val blank = MinoriExternalEngineModule.buildLaunchIntentSpec(request(dir.path, "   "))
+        assertFalse(blank.extras.containsKey("com.tyranor.next.minori.extra.TITLE"))
+    }
+
+    private fun request(path: String, title: String = "") = ExternalEngineLaunchRequest(
+        game = ScanGame(
+            title = title,
+            uri = path,
+            engine = EngineType.MINORI,
+            launchTarget = EngineScanner.LAUNCH_TARGET_GAME_DIR,
+            externalModuleAlias = MinoriExternalEngineModule.defaultAlias,
+        ),
+        gameDirectoryPath = path,
+    )
 
     private fun syntheticV1Paz(prefix: String, xorKey: Int, indexSize: Int, bodyBytes: Int): ByteArray {
         val header = ByteArray(36)
@@ -133,63 +150,5 @@ class MinoriExternalEngineModuleTest {
             header[i] = ((header[i].toInt() and 0xFF) xor xorKey).toByte()
         }
         return header + ByteArray(bodyBytes)
-    }
-
-    @Test
-    fun computesGameKeyWithUnicodePath() {
-        val path = "/storage/emulated/0/游戏/eden* 中文版"
-        val expectedDigest = MessageDigest.getInstance("SHA-256")
-            .digest("eden\u0000$path".toByteArray(Charsets.UTF_8))
-        val expectedKey = (0 until 12).joinToString("") { index ->
-            "%02x".format(Locale.ROOT, expectedDigest[index].toInt() and 0xFF)
-        }
-        assertEquals(expectedKey, MinoriExternalEngineModule.gameKeyFor(path))
-    }
-
-    @Test
-    fun buildsLaunchIntentSpecMatchingHostContract() {
-        val gameDir = temporaryFolder.newFolder("eden")
-        val canonicalPath = gameDir.canonicalFile.path
-        val longTitle = "e".repeat(250)
-        val request = ExternalEngineLaunchRequest(
-            game = ScanGame(
-                title = "  $longTitle  ",
-                uri = gameDir.toURI().toString(),
-                engine = EngineType.MINORI,
-                launchTarget = EngineScanner.LAUNCH_TARGET_GAME_DIR,
-                externalModuleAlias = MinoriExternalEngineModule.defaultAlias,
-            ),
-            gameDirectoryPath = "${gameDir.path}/",
-        )
-
-        val spec = MinoriExternalEngineModule.buildLaunchIntentSpec(request)
-        assertEquals("com.tyranor.next.minori.action.RUN", spec.action)
-        assertEquals("com.tyranor.next.minori", spec.packageName)
-        assertEquals("com.tyranor.next.minori.MinoriLaunchActivity", spec.launchActivity)
-        assertEquals(canonicalPath, spec.extras["com.tyranor.next.minori.extra.GAME_DIR"])
-        assertEquals(
-            MinoriExternalEngineModule.gameKeyFor(canonicalPath, "eden"),
-            spec.extras["com.tyranor.next.minori.extra.GAME_KEY"],
-        )
-        assertEquals("eden", spec.extras["com.tyranor.next.minori.extra.PROFILE"])
-        assertEquals("auto", spec.extras["com.tyranor.next.minori.extra.LANGUAGE"])
-        assertEquals("e".repeat(200), spec.extras["com.tyranor.next.minori.extra.TITLE"])
-    }
-
-    @Test
-    fun omitsBlankTitleFromLaunchIntentSpec() {
-        val gameDir = temporaryFolder.newFolder("eden_blank_title")
-        val request = ExternalEngineLaunchRequest(
-            game = ScanGame(
-                title = "   ",
-                uri = gameDir.toURI().toString(),
-                engine = EngineType.MINORI,
-                launchTarget = EngineScanner.LAUNCH_TARGET_GAME_DIR,
-            ),
-            gameDirectoryPath = gameDir.path,
-        )
-
-        val spec = MinoriExternalEngineModule.buildLaunchIntentSpec(request)
-        assertFalse(spec.extras.containsKey("com.tyranor.next.minori.extra.TITLE"))
     }
 }

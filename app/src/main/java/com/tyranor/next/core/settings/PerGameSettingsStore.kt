@@ -124,6 +124,9 @@ object PerGameSettingsStore {
     // PPSSPP 外置模拟器版本覆盖（standard/gold；null=跟随全局）
     const val F_PPSSPP_VERSION = "ppsspp_version"
 
+    // Minori（游戏语言；null=auto，ja=原版，zh-CN=汉化。仅单游戏，无全局项）
+    const val F_MINORI_LANGUAGE = "minori_language"
+
     // Siglus（游戏语言覆盖；null=跟随全局）
     const val F_SIGLUS_LANGUAGE = "siglus_language"
 
