@@ -288,7 +288,7 @@ DEPS=/path/to/third_party                   # 含 SDL2/freetype/SDL2_mixer/libwe
 # 同时避免 `..` 进到产物里的源码路径字符串。
 mkdir -p "$BUILD"
 BUILD="$(cd "$BUILD" && pwd -P)"
-SRC_WORK="$(dirname "$BUILD")/xsystem35-work"   # 独立源码副本
+SRC_WORK="${BUILD}-work"   # 每个构建目录独立，避免不同 --build-dir 共用同一个 worktree
 
 # 对 pristine SDL2 应用依赖补丁（DEPS 必须是刚解压的干净依赖）。
 for p in "$PWD"/engine/xsystem35/patches/*.patch; do

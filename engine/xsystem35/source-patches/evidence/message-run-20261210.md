@@ -24,7 +24,7 @@
 3. 游程带有文字证据（`cjk_has_text_evidence`）；
 4. 并且要么 `cjk_gbk_verdict` 判 YES，要么「GBK 零错误而 Shift_JIS 明确出错」且 GBK 合法字数 ≥2；\n5. 空格（`0x20`）不算游程边界，跳过继续配对（否则含空格的 GBK 句子仍走旧的切断路径）。\n\n判定成立且认领成功后，会话编码切到 GBK（`sys_setDefaultCharacterEncoding(GBK, false)`，不锁）。
 这是**会话状态**而不是单条覆盖：后续消息按 GBK 解码，不会逐条重新判定；能回到 Shift_JIS 的只有游戏
-自己声明的 `ZU` 或游戏内重启。不做「这一条临时用 GBK」：渲染走 `codeconv(nact->encoding)`、字体有自己的
+自己声明的 `ZU` 或**应用**重新启动；游戏内重启不撤销探测切换（切换写入了 `default_encoding`，`nact_init()` 会沿用它）。不做「这一条临时用 GBK」：渲染走 `codeconv(nact->encoding)`、字体有自己的
 `encoding`、选项正文会延迟到 `]` 才绘制，任何一层没跟上都会乱码。
 
 第 4 条的第二分支是为短句准备的：没有标点的句子够不到 YES 的阈值，但 GBK 全通、SJIS 报错同样是 GBK 的证据。

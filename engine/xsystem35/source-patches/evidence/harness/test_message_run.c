@@ -8,7 +8,7 @@
  * stay Shift_JIS" as much as "what must switch".
  *
  * Build and run on a device (aarch64, ASan+UBSan; see README.md here):
- *   $CC -O1 -g -w -fsanitize=address,undefined -I"$WORK" -I"$WORK/config" \
+ *   "${CC[@]}" -O1 -g -w -fsanitize=address,undefined -I"$WORK" -I"$WORK/config" \
  *       -o test_message_run test_message_run.c "$WORK/utfsjis.c" -lm
  *   adb push test_message_run /data/local/tmp/
  *   adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_run"

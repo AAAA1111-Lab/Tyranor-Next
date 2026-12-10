@@ -22,7 +22,9 @@ Undecided runs
   override a session that was already decided. A successful claim changes the
   session encoding to GBK (not locked); rendering, the font encoding and the text
   stored by selection all follow the session. Later messages are decoded as GBK
-  until the game declares a ZU encoding or restarts.
+  until the game declares a ZU encoding or the application restarts. An in-game
+  restart does not undo the switch: it reuses default_encoding, which the switch
+  has already set to GBK.
 
 Dangling string results
 - cmd2F.c: commands2F8A and commands2F8B keep the first sl_getConstString()
