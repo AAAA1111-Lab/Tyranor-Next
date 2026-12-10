@@ -17,7 +17,8 @@ aarch64 可执行文件，推到设备上跑，用 ASan + UBSan 抓越界与未�
 
 ```bash
 CLANG=<ndk-root>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang
-CC="$CLANG --target=aarch64-linux-android26"
+CC=("$CLANG" --target=aarch64-linux-android26)
+# NDK 路径可能含空格：编译器与 target 分成数组元素，调用时用 "${CC[@]}"，不要拼成一个字符串再裸展开。
 # 设备缺少系统 ASan 运行库时，从 clang 同目录的 lib/clang/*/lib/linux 取，不要把 $CLANG 当目录拼
 ASAN_LIB=$(dirname "$CLANG")/../lib/clang/*/lib/linux
 WORK=<临时目录>            # 拷入 src/ 下被打补丁的 .c 与依赖头
@@ -27,15 +28,15 @@ BUILD=<用 build-xsys35.sh 配置过一次的构建树>
 cp "$BUILD/xsystem35/config.h" "$WORK/config.h"   # portab.h 会 include 它
 
 # 1) 编码层：往返 + 全码位 UTF-8 合法性 + fuzz
-$CC -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
+"${CC[@]}" -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
     -o test_encoding test_encoding.c "$WORK/utfsjis.c" -lm
 
 # 2) 三态判定（YES / NO / 未决）的语义检查
-$CC -O1 -w -fsanitize=address,undefined -I"$WORK" \
+"${CC[@]}" -O1 -w -fsanitize=address,undefined -I"$WORK" \
     -o test_verdict test_verdict.c "$WORK/utfsjis.c" -lm
 
 # 3) .ain 加载器：以真实 .ain 为种子的截断/位翻转/长度字段破坏
-$CC -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
+"${CC[@]}" -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
     -o fuzz_ain fuzz_ain.c stubs.c "$WORK/s39ain.c" "$WORK/utfsjis.c" -lm
 
 adb push test_encoding test_verdict fuzz_ain /data/local/tmp/

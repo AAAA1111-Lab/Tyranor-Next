@@ -2,7 +2,8 @@
 
 补丁：`engine/xsystem35/source-patches/0007-undecided-run-and-string-buffers.patch`
 基线：`021536f` + `0001`–`0006`，按编号顺序应用 7/7 干净（`git apply --check` / `apply` 均 exit 0）。
-入库库：`libxsystem35.so` 1 740 896 B / `947a95e38e03e40b40aadd6a88df02b409ef40404245112b00c729e632dc19aa`（上一版 `91feca9a…` / 1 741 552 B）。补丁同时删除未接线的 `CHS.TBL` 重映射。
+入库库（本次 0007 改动后）：`libxsystem35.so` 1 740 880 B / `6022980b8affc46df6b6e0c0de4975b7e1dafd20e7ca4d874ce31d61217dfa89`（上一版 `947a95e3…` / 1 740 896 B）。
+补丁同时删除未接线的 `CHS.TBL` 重映射。
 
 ## 要解决的问题
 
@@ -12,13 +13,19 @@
 
 ## 修法
 
-`message()` 先用 GBK 配对收集这一条游程的原始字节，再问编码层 `cjk_run_reads_as_gbk()` 该不该把**这一条**按 GBK 解码；
-不锁编码，下一条重新判定。判定成立需要同时满足：
+`message()` 先用 GBK 配对收集这一条游程的原始字节，再问编码层 `cjk_run_reads_as_gbk()` 该不该按 GBK 解码。
+判定成立**不等于**可以直接切换：会话编码是全局限定，`message_run_is_gbk()` 必须在判定之后、切换之前
+认领本会话的消息探测机会（`sys_claimEncodingProbe(false)`）。预读探测（`probe_message_encoding`）或
+`sys_addMsg` 已经给出 YES / NO 时机会已被用掉，这里认领失败就保持 Shift_JIS——否则一条较晚出现的
+歧义游程能把已经判定为「不是 GBK」的会话再翻成 GBK，绕开「每个探测点一次」的语义。判定成立需要同时满足：
 
 1. 至少两个"首字节 `0xA1–0xDF` + ASCII 尾字节"的歧义对；
 2. 每个歧义对后面还接着正文（`>=0x80` 或空格），不是 ASCII 命令字节；
 3. 游程带有文字证据（`cjk_has_text_evidence`）；
-4. 并且要么 `cjk_gbk_verdict` 判 YES，要么「GBK 零错误而 Shift_JIS 明确出错」且 GBK 合法字数 ≥2；\n5. 空格（`0x20`）不算游程边界，跳过继续配对（否则含空格的 GBK 句子仍走旧的切断路径）。\n\n判定成立后，这一条消息按 GBK 渲染（`sys_addMsgEncoded` 在渲染期间临时切换会话编码并在调用结束恢复），**不锁**会话编码。
+4. 并且要么 `cjk_gbk_verdict` 判 YES，要么「GBK 零错误而 Shift_JIS 明确出错」且 GBK 合法字数 ≥2；\n5. 空格（`0x20`）不算游程边界，跳过继续配对（否则含空格的 GBK 句子仍走旧的切断路径）。\n\n判定成立且认领成功后，会话编码切到 GBK（`sys_setDefaultCharacterEncoding(GBK, false)`，不锁）。
+这是**会话状态**而不是单条覆盖：后续消息按 GBK 解码，不会逐条重新判定；能回到 Shift_JIS 的只有游戏
+自己声明的 `ZU` 或游戏内重启。不做「这一条临时用 GBK」：渲染走 `codeconv(nact->encoding)`、字体有自己的
+`encoding`、选项正文会延迟到 `]` 才绘制，任何一层没跟上都会乱码。
 
 第 4 条的第二分支是为短句准备的：没有标点的句子够不到 YES 的阈值，但 GBK 全通、SJIS 报错同样是 GBK 的证据。
 
@@ -53,7 +60,9 @@
   现有证据无法把它和"半角假名 + ASCII"区分开，函数会保持 Shift_JIS。这是有意的取舍：
   宁可保留一个已知的未决窗口，也不误判日文。
 - 端到端只在 `daiakuji`（GBK）与 `xsys35-real`（SJIS）两个样本上做了正文确认（见末节）；兰斯IV、超昂天使这类更长的流程未复跑。
-- 判定函数只覆盖"这一条消息怎么解码"，不改变全局编码切换与探测机会语义（那些由 0004/0005/0006 决定）。
+- 判定函数只覆盖"这一条游程怎么解码"；认领与切换在 `cmd_check.c` 的 `message_run_is_gbk()` 里完成，
+  探测机会的状态机仍由 0006 的 `sys_claimEncodingProbe` 决定。改动后必须用当前库重跑设备用例：
+  本文件里的 `947a95e3…` 是**改动前**的入库库，新库的哈希与截图要另记（见 `real-game-acceptance-20261209.md`）。
 
 ## 复现
 
@@ -68,14 +77,18 @@ adb shell chmod 755 /data/local/tmp/test_message_run
 adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_run"
 ```
 
-## 端到端确认（同一库 `947a95e3…`，iQOO V2338A / Android 17 / arm64）
+## 端到端确认（上一版库 `947a95e3…`，iQOO V2338A / Android 17 / arm64）
+
+> 下面两次运行是在**上一版库**上采集的，`sys_claimEncodingProbe` 认领门加入前的行为。新库
+> `6022980b…` 尚未在这两个样本上重跑；本节只作为「判不出也不崩」的历史证据，不能当新库的验收。
 
 运行库身份由设备用例钉住，而不是靠"看起来对"：
 
 - `Xsystem35RuntimePackDeviceTest#runtimePackExtractsTheShippedEngineLibrary`
   走 `NativeRuntimePack.ensure(PACK_XSYSTEM)` 让应用自己解压资产包，再断言
-  `libxsystem35.so` 的 SHA-256 等于 `947a95e3…`、`libSDL2x.so` 存在。
+  `libxsystem35.so` 的 SHA-256 等于测试常量、`libSDL2x.so` 存在。
   结果 `OK (1 test)`。解压后的 `.stamp` 为 `1796909835754:1.77`。
+  （该用例常量已随新库改为 `6022980b…` / 1 740 880 B，但本节的运行记录对应旧常量 `947a95e3…`。）
 - 宿主 `com.core.xsys35.Xs35Activity` 用 `gamedir` 直接拉起（不经过书架），
   两次运行的截图与日志：
 

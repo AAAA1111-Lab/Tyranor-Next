@@ -19,28 +19,63 @@ TYN 直接把 `/sdcard/AliceHub/games` 也加成了扫描根。
 | 第九轮 | `51374d56…`（1 741 520 B） | `0001`–`0006`（三态判定；构建可复现） | 兰斯IV 标题/菜单/正文对话 |
 | 第十轮 | `c5f46235…`（1 741 568 B） | `0001`–`0006`（合法 UTF-8 不再判成确定 NO） | 兰斯IV 正文对话 |
 | 第十一轮 | `91feca9a…`（1 741 552 B） | `0001`–`0006`（低 trail 不再判成确定 NO） | 兰斯IV 正文对话 |
-| 第十二轮 | `947a95e3…`（1 740 896 B，**当前入库产物**） | `0001`–`0007`（未决游程按 GBK 配对、连续取串悬垂指针、删除未接线 CHS.TBL） | 大悪司（GBK）正文中文、`xsys35-real`（SJIS）正文日文 |
+| 第十二轮 | `947a95e3…`（1 740 896 B，上一版入库产物） | `0001`–`0007`（未决游程按 GBK 配对、连续取串悬垂指针、删除未接线 CHS.TBL） | 大悪司（GBK）正文中文、`xsys35-real`（SJIS）正文日文（库身份未与截图绑定，见该节校正） |
+| 第十三轮 | `6022980b…`（1 740 880 B，**当前入库产物**） | `0001`–`0007`（未决游程判定成立后先认领探测机会再切会话；文档同步实现） | iQOO：身份用例 `OK (1 test)`；大悪司中文、escalayer 日文标题/菜单正确，运行期 `[ERROR]` 0；`xsys35-real` 已是汉化内容 |
 
 入库存的是第十二轮那一版。前十一轮只作对照，不是入库身份。
 
-## 第十二轮（`947a95e3…`，当前入库产物）
+## 第十二轮（`947a95e3…`，改动前的入库产物）
+
+> **2026-12-10 校正**：本节原先说「这一条消息按 GBK 配对解码（不锁编码，下一条重新判定）」，与实现不符——
+> 判定成立后调用的是 `sys_setDefaultCharacterEncoding(GBK, false)`，改的是**会话**编码，后续消息不再重判。
+> 另外，本节的两次截图记录写于提交之前，不能证明运行用的就是 `947a95e3…`：身份用例通过只证明 pack 解压出的
+> 库哈希正确，不证明某张截图来自那次解压。第十三轮重做「先跑身份用例、同一会话里立即截图」的连续取证，
+> 并把库哈希、设备、时间写进同一条记录。
 
 - 这一轮解决兔子指出的两条全局问题：
   - **未决游程**：GBK 首字节落在 `0xA1–0xDF`、尾字节是 ASCII 时，Shift_JIS 会在尾字节处结束游程，
     剩下的正文被交给命令解析器——#266 的崩溃机制在"判定不出来"时仍然存在。现在这一条消息
-    按 GBK 配对解码（不锁编码，下一条重新判定），判定规则在 `cjk_run_reads_as_gbk()` 里，
-    由 `harness/test_message_run.c` 在设备上 17 例覆盖（含含空格的句子与「半角假名+ASCII 数字」反例）。
+    按 GBK 配对解码，判定规则在 `cjk_run_reads_as_gbk()` 里，由 `harness/test_message_run.c`
+    在设备上 17 例覆盖（含含空格的句子与「半角假名+ASCII 数字」反例）。
   - **连续取串**：`commands2F8A` / `commands2F8B` 保留第一个 `sl_getConstString()` 结果再取第二个，
     `strbuf` 按需 `realloc` 后第一个指针可能失效；改为 `strdup` + 释放。
 - 另外删掉未接线的 `CHS.TBL` 重映射（`chs_tbl_*` 无调用方，`sjis2utf` 里的分支永远不会命中）。
-- 设备证据：`xsys35-real`（当前设备上为日文 SJIS 场景）正文「ガイは人間達に関心を示さず、
-  大陸の東半分を、人間達が自由に住める土地として開放した。」正确渲染；大悪司（GBK 汉化）正文
-  「在遥远的东方有一个岛国，其名日本。首都京都位于日本西部。」正确渲染。两次运行日志 `[ERROR]` 均为 0。
+- 设备证据（库身份未与本轮截图绑定，见上方校正）：`xsys35-real`（当前设备上为日文 SJIS 场景）正文
+  「ガイは人間達に関心を示さず、大陸の東半分を、人間達が自由に住める土地として開放した。」正确渲染；
+  大悪司（GBK 汉化）正文「在遥远的东方有一个岛国，其名日本。首都京都位于日本西部。」正确渲染。
+  两次运行日志 `[ERROR]` 均为 0。
   `xsys35-real` 这个 slug 在 `gbk-falsepositive-test-20261208.md` 里曾被记为 GBK 中文样本
   （MSGI 为空、靠运行时探测），本次实测渲染为日文，说明该目录内容在两次记录之间被替换过，
   旧记录不能当作同一身份的凭据。
 - 运行库身份由设备用例钉住：`Xsystem35RuntimePackDeviceTest#runtimePackExtractsTheShippedEngineLibrary`
-  断言 pack 内 `libxsystem35.so` 的 SHA-256 与字节数等于本行记录值，且只在隔离包上运行。\n  执行命令与输出：`am instrument -w -e xsys35_device_acceptance true -e class com.tyranor.next.core.engine.xsystem.Xsystem35RuntimePackDeviceTest#runtimePackExtractsTheShippedEngineLibrary com.tyranor.next.patchtest.test/androidx.test.runner.AndroidJUnitRunner` → `OK (1 test)`。\n  没有 `-e xsys35_device_acceptance true` 时用例 assumption-skip，runner 同样打印 `OK`，因此"跳过"不得记成通过。
+  断言 pack 内 `libxsystem35.so` 的 SHA-256 与字节数等于常量，且只在隔离包上运行。
+  执行命令：`am instrument -w -e xsys35_device_acceptance true -e class com.tyranor.next.core.engine.xsystem.Xsystem35RuntimePackDeviceTest#runtimePackExtractsTheShippedEngineLibrary com.tyranor.next.patchtest.test/androidx.test.runner.AndroidJUnitRunner` → `OK (1 test)`。
+  没有 `-e xsys35_device_acceptance true` 时用例 assumption-skip，runner 同样打印 `OK`，因此"跳过"不得记成通过。
+
+## 第十三轮（`6022980b…`，当前入库产物，2026-12-10 深夜设备复验）
+
+- 改动：`message_run_is_gbk()` 判定成立后先 `sys_claimEncodingProbe(false)`，认领失败即保持 Shift_JIS。
+  修的是「预读探测或 `sys_addMsg` 已经判过 NO 之后，后来的歧义游程仍能把会话翻成 GBK」——
+  绕过「每个探测点一次」，且会让后续日文按 GBK 解码。判定函数仍只回答「这条游程像不像 GBK」，
+  认领与切换在调用方。
+- 构建：基线 `021536f` + 七个补丁，独立克隆上 `git apply --check` / `apply` 7/7 通过；
+  NDK r28 / CMake 3.22.1 构建成功。本机无 `pkg-config`，依赖字节与入库不同（见 BUILD.md §6 注），
+  入库只替换 `libxsystem35.so`；新库 130 个 SDL 未定义符号全部由入库依赖提供（`missing=0`）。
+- 设备：iQOO Neo9 `V2338A` / Android 17 / API 37 / arm64，隔离包 `com.tyranor.next.patchtest`，
+  APK 由本分支 `assembleDebug` + `assembleDebugAndroidTest` 构建后覆盖安装。
+  身份用例 `Xsystem35RuntimePackDeviceTest#runtimePackExtractsTheShippedEngineLibrary` → **`OK (1 test)`**；
+  应用自解压后的 `files/engine_runtime/xsystem/libxsystem35.so` 实测 SHA-256
+  `6022980b8affc46df6b6e0c0de4975b7e1dafd20e7ca4d874ce31d61217dfa89`、`.stamp` 为 `1796916091021:1.77`。
+  随后在同一会话里直接 `am start` 三个样本，logcat 运行期 `[ERROR]` 均为 0：
+  - `daiakuji`（大悪司 汉化，GBK）：标题/地图界面中文正确，「大悪司是什么样的游戏呢?」「35年1月4周，山本悪司回国」，
+    按钮「保存/读取/回想」「系统/继续/情报/物品」正常。
+  - `xsys35-real`：当前内容是《鬼畜王ランス》凤凰之翼汉化版，标题中文、正文「咕嘎……」中文正确；
+    **不是**旧记录里的日文样本，`xsys35-real` 又一次被换过内容。
+  - `escalayer`（超昂天使，日文原版，SJIS）：标题「超昂天使 エスカレイヤー -BeatAngel Escalayer-」、
+    菜单「最初から/システム/おまけ」按日文正确渲染，未被切成 GBK。
+- 未做：`sys_claimEncodingProbe` 的「先判 NO、后出现歧义游程」场景没有专门触发用例（需要构造剧本或找
+  首条否定、后续歧义的样本）；完整流程、存档往返、音频、退出路径未验；本轮未重做双 `--build-dir` 字节对照。
+  截图留在本机 `tyn-contrib/evidence-xsys35-claim-20261210/`，不入库（避免提交商业游戏画面）。
 
 ## 第十一轮（`91feca9a…`）
 
@@ -155,4 +190,3 @@ ALD/ain 布局吻合。「能入库并启动」不等于「完整流程可玩」
 - 上述任何一款的**完整游戏流程**与**存档读写往返**。
 - 音频链路、退出路径（该引擎退出阶段有既有的非确定性 SIGSEGV，不能用退出码判定）。
 - 日文原版（非汉化）商业样本的长时间运行（第十二轮只验到正文前三句，未推进章节）。
-
