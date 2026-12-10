@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: kk208p <kk208p@users.noreply.github.com>
-Date: Wed, 10 Dec 2026 22:05:00 +0800
-Subject: [PATCH] Decode a single undecided run as GBK, fix two string results, drop CHS.TBL
+Date: Wed, 10 Dec 2026 22:40:00 +0800
+Subject: [PATCH] Decode an undecided run as GBK, fix two string results, drop CHS.TBL
 
 Undecided runs
 - cmd_check.c: message() decodes a run according to nact->encoding, and the
@@ -10,18 +10,16 @@ Undecided runs
   run, and the rest of the text is parsed as commands - the crash path the
   probe was meant to close is still reachable whenever it cannot decide.
   message() now collects such a run with GBK pairing and asks the encoder
-  layer whether this one message has to be decoded as GBK. The encoding is
-  not locked: the next run decides again.
+  layer whether this one run is GBK.
 - utfsjis.c/h: cjk_run_reads_as_gbk() holds that decision so it can be tested
-  on its own. It requires two or more ambiguous pairs, every one followed by
-  more text rather than by an ASCII command byte, text evidence, and either a
-  confident GBK verdict or a run that GBK parses cleanly while Shift_JIS
-  rejects it. A space inside the run is skipped, not treated as a boundary.
-  Half-width kana followed by ASCII digits stays Shift_JIS.
-- nact.c, nact.h: sys_addMsgEncoded() renders that run with its own encoding.
-  The renderer converts with nact->encoding, so the session encoding is swapped
-  for the duration of the call (and restored) instead of only being passed to
-  han2zen/zen2han, which ignore it for GBK.
+  on its own: two or more ambiguous pairs, every one followed by more text
+  rather than by an ASCII command byte, a space inside the run skipped rather
+  than treated as a boundary, text evidence, and either a confident GBK verdict
+  or a run that GBK parses cleanly while Shift_JIS rejects it.
+- When that holds, the session switches to GBK without locking, the same way
+  the probe does. Rendering (codeconv on nact->encoding), the font encoding and
+  the text stored by selection all follow the session, so none of them can drift
+  out of step the way a per-run override would.
 
 Dangling string results
 - cmd2F.c: commands2F8A and commands2F8B keep the first sl_getConstString()
@@ -34,10 +32,8 @@ Unwired code
 - utfsjis.c/h: drop the CHS.TBL remap. chs_tbl_load/chs_tbl_load_from_dir/
   chs_tbl_reset/chs_tbl_is_loaded had no callers, and the branch in sjis2utf
   could never fire because chs_remap_loaded was only ever set from them.
-  The include of dirent.h and strings.h went with it.
 
-Covered by evidence/harness/test_message_run.c (device, ASan/UBSan) and by
-the existing test_encoding / test_verdict harnesses.
+Covered by evidence/harness/test_message_run.c (device, ASan/UBSan).
 diff --git a/src/cmd2F.c b/src/cmd2F.c
 index 5278710..fc871d0 100644
 --- a/src/cmd2F.c
@@ -74,10 +70,10 @@ index 5278710..fc871d0 100644
  
  void commands2F8C() {
 diff --git a/src/cmd_check.c b/src/cmd_check.c
-index dbc396e..21c7156 100644
+index dbc396e..5ddac1d 100644
 --- a/src/cmd_check.c
 +++ b/src/cmd_check.c
-@@ -206,8 +206,44 @@ static void probe_message_encoding(int c0) {
+@@ -206,8 +206,51 @@ static void probe_message_encoding(int c0) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  }
  
@@ -119,10 +115,17 @@ index dbc396e..21c7156 100644
 +	 * an ASCII trail byte. The encoding is not locked; the next run decides again.
 +	 */
 +	bool gbk_run = message_run_is_gbk(c0);
++	/*
++	 * 判定成立就把会话切到 GBK（不锁）——与 AliceHub 的 probe 同一手法。
++	 * 不在这里做"这一条临时用 GBK"：渲染走 codeconv(nact->encoding)、字体有自己的
++	 * encoding、选项正文会延迟到 `]` 才绘制，任何一层没跟上都会乱码。
++	 */
++	if (gbk_run)
++		sys_setDefaultCharacterEncoding(GBK, false);
  
  	// The run length is bounded by the page size, not by a fixed 512 bytes:
  	// a page that decodes into a long run must not overflow a stack buffer.
-@@ -233,9 +269,10 @@ static void message(int c0) {
+@@ -233,9 +276,10 @@ static void message(int c0) {
  			buf[len++] = (char)c0;
  		} else if (c0 == 0x20) {
  			buf[len++] = (char)c0;
@@ -135,84 +138,6 @@ index dbc396e..21c7156 100644
  				buf[len++] = (char)sl_getc();
  		} else if (c0 >= 0xe0) {
  			buf[len++] = (char)c0; buf[len++] = (char)sl_getc();
-@@ -249,7 +286,7 @@ static void message(int c0) {
- 	sl_ungetc();
- 	if (len != 0) {
- 		buf[len] = '\0';
--		sys_addMsg(buf);
-+		sys_addMsgEncoded(buf, gbk_run ? GBK : nact->encoding);
- 	}
- }
- 
-diff --git a/src/nact.c b/src/nact.c
-index 4295316..9540b83 100644
---- a/src/nact.c
-+++ b/src/nact.c
-@@ -134,6 +134,10 @@ bool sys_claimEncodingProbe(bool title) {
- 
- /* 選択肢・通常メッセージ振り分け */
- void sys_addMsg(const char *str) {
-+	sys_addMsgEncoded(str, nact->encoding);
-+}
-+
-+void sys_addMsgEncoded(const char *str, CharacterEncoding encoding) {
- 	const char *msg = NULL;
- 
- 	/*
-@@ -160,14 +164,26 @@ void sys_addMsg(const char *str) {
- 			sys_setDefaultCharacterEncoding(GBK, false);
- 	}
- 
-+	/*
-+	 * 渲染路径（msg_putMessage → ags_drawString → codeconv）用的是会话编码，不是这个参数。
-+	 * 未决窗口里按 GBK 配对的那一条必须按 GBK 转 UTF-8，否则会显示成半角假名乱码；
-+	 * 切到这条消息的编码只覆盖渲染，不动会话（下一次判定照旧）。
-+	 */
-+	CharacterEncoding saved = nact->encoding;
-+	bool override_encoding = encoding != saved;
-+	if (override_encoding)
-+		nact->encoding = encoding;
-+
- 	switch(msg_msgHankakuMode) {
- 	case 0:
--		msg = han2zen(str, nact->encoding); break;
-+		msg = han2zen(str, encoding); break;
- 	case 1:
--		msg = zen2han(str, nact->encoding); break;
-+		msg = zen2han(str, encoding); break;
- 	case 2:
- 		msg = str; break;
- 	default:
-+		if (override_encoding)
-+			nact->encoding = saved;
- 		return;
- 	}
- 	
-@@ -189,6 +205,8 @@ void sys_addMsg(const char *str) {
- 	if (msg != str) {
- 		free((char *)msg);
- 	}
-+	if (override_encoding)
-+		nact->encoding = saved;
- }
- 
- EMSCRIPTEN_KEEPALIVE
-diff --git a/src/nact.h b/src/nact.h
-index 8812eaf..2205ada 100644
---- a/src/nact.h
-+++ b/src/nact.h
-@@ -40,6 +40,11 @@
- #define fromSJIS(s) codeconv(nact->encoding, SHIFT_JIS, s)
- 
- extern void sys_addMsg(const char *str);
-+/*
-+ * Same as sys_addMsg, but the run is already known to be in `encoding`.
-+ * Used when a single message is decoded as GBK before the encoding is decided.
-+ */
-+extern void sys_addMsgEncoded(const char *str, CharacterEncoding encoding);
- extern void sys_setHankakuMode(int mode);
- extern void sys_setCharacterEncoding(CharacterEncoding encoding);
- extern void sys_setDefaultCharacterEncoding(CharacterEncoding encoding, bool locked);
 diff --git a/src/utfsjis.c b/src/utfsjis.c
 index 6e930d4..5804c67 100644
 --- a/src/utfsjis.c
