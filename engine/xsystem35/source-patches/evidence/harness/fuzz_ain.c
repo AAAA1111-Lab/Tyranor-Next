@@ -102,9 +102,11 @@ static int run_one_isolated(const char *tmp, const uint8_t *data, size_t len) {
         return -1;
     }
     if (child == 0) {
-        /* The loader WARNINGs on every rejected case; the parent keeps the counts. */
-        FILE *sink = freopen("/dev/null", "w", stderr);
-        (void)sink;
+        /* The loader WARNINGs on every rejected case; the parent keeps the counts.
+         * If redirecting fails the child must not fall back to the parent's stderr
+         * (that would interleave warnings with the counters), so report as harness error. */
+        if (freopen("/dev/null", "w", stderr) == NULL)
+            _exit(12);
         int accepted = run_one(case_path, data, len);
         _exit(accepted ? 10 : 11);
     }
@@ -225,8 +227,13 @@ int main(int argc, char **argv) {
             if (result) acc++; else rej++;
         }
     }
+    /* Count the offsets the loop actually visits: start 16, step 4, needs pos + 4 <= limit.
+     * Counted by replaying the loop condition so the report cannot drift from the sweep. */
+    size_t offsets = 0;
+    for (size_t probe = 16; probe + 4 <= limit; probe += 4)
+        offsets++;
     printf("length-table: offsets=%zu cases=%d accepted=%d rejected=%d\n",
-           (limit > 16 ? (limit - 16 + 3) / 4 : 0), acc + rej, acc, rej);
+           offsets, acc + rej, acc, rej);
 
     free(seed);
     free(work);

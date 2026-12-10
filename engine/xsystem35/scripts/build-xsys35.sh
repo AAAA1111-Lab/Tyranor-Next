@@ -91,7 +91,11 @@ DEP_SHA1=(
 )
 
 usage() {
-    sed -n '2,50p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    # 按内容取头部注释块，不写死行号：注释一旦加长，固定范围会静默截断帮助
+    awk 'NR == 1 { next }
+         /^set -euo pipefail/ { exit }
+         /^#/ { sub(/^# ?/, ""); print; next }
+         { exit }' "${BASH_SOURCE[0]}"
 }
 
 # 默认值
