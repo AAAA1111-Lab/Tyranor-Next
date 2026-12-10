@@ -39,7 +39,19 @@ git restore --worktree --source=HEAD -- \
 - `--worktree` 只写工作区，索引与暂存状态保持不变；目录里被 `.git/info/exclude` 忽略的未跟踪补丁
   不会被删。不要用 `rm -f <目录>/*.patch` 先删再检出：那会删掉用户自己放进去的未跟踪补丁，而且
   `git checkout HEAD -- <目录>` 会连索引一起重置，暂存内容无法由备份还原。
+- 如果这些路径上**有暂存修改**，`--source=HEAD` 只把工作区写回 HEAD，索引仍是暂存版本：工作区与
+  索引会不一致，暂存新增的文件还会从工作区消失。按需再分两步——先把工作区对齐到索引
+  （暂存版本），再把备份里的未暂存改动打回去：
+
+  ```bash
+  git restore --worktree --source=:0 -- <路径>   # 工作区 = 索引（保留暂存内容）
+  git diff -- <备份对应路径> | git apply         # 回放未暂存修改（或手工重新应用）
+  ```
+
+  确认索引里是 LF 版本后再回放；回放前 `git apply --check` 预演一次。
 - 恢复前先看 `git status --short <路径>`；有本地修改时把暂存区（`git diff --cached -- <路径>`）
   与工作区内容都备份。不要用 `git reset --hard`，那会连带丢掉其它文件的未提交改动。
 - 恢复后用 `git status --short <路径>` 确认工作区与索引一致，再跑对应的 provenance 校验；
-  `--local-static` 只覆盖 ELF/依赖/包内字节，不比对补丁哈希，不能当作补丁完整性的门禁。
+  `--local-static` 只覆盖 ELF/依赖/包内字节，不比对补丁哈希，也不读取源码里的 `Cargo.lock`
+  （它只比较 provenance 中的两个锁文件哈希字段）；只有严格来源校验（`--source-root`）会遍历源码
+  并比对入库文件，不能把静态校验当成锁文件或补丁完整性的门禁。

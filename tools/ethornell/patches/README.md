@@ -51,7 +51,7 @@ CRLF 补丁会因上下文行尾不匹配而失败（`patch -p1` 会自行剥掉
 
 补丁文件本身**不在** provenance 的哈希清单里：`verify_provenance.py` 比对的是随源码入库的
 `Cargo.lock` 与 vendored 的 `engine/src/main/cpp/ethornell_android.h`，后者由根 `.gitattributes`
-按完整路径钉住。`--local-static` 不读本地补丁、也不比对补丁哈希，不要把它当成补丁完整性的校验。
+按完整路径钉住。`--local-static` 不读本地补丁、也不比对补丁哈希，且不读取源码里的 `Cargo.lock`（只比较 provenance 中的两个锁文件哈希字段）；只有严格来源校验（`--source-root`）会遍历源码并比对入库文件。不要把静态校验当成补丁或锁文件的完整性校验。
 
 该属性只影响之后的检出，不重写已有工作区。旧检出若补丁仍是 CRLF，先确认
 `git status --short tools/ethornell/patches` 并备份本地修改（暂存区与工作区都要留），
@@ -62,6 +62,6 @@ git restore --worktree --source=HEAD -- tools/ethornell/patches
 ```
 
 `git restore` 只写该路径下的已跟踪文件：目录里被 `.git/info/exclude` 忽略的未跟踪补丁不会被删，
-索引与暂存状态也不动。不要用 `rm -f ... && git checkout HEAD --`（会删掉未跟踪补丁，并连带
+索引与暂存状态也不动。若这些补丁上有**暂存修改**，`--source=HEAD` 会让工作区与索引不一致、暂存新增的文件从工作区消失；先 `git restore --worktree --source=:0 -- <路径>` 把工作区对齐到索引，再从备份回放未暂存修改。不要用 `rm -f ... && git checkout HEAD --`（会删掉未跟踪补丁，并连带
 重置暂存区），也不要用 `git reset --hard`。CMVS / Sena 与两个受检文件的恢复步骤见
 [构建、授权与发版配置](../../../docs/standards/build-and-release.md#行尾属性与旧检出恢复)。
