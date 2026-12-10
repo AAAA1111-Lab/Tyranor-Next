@@ -65,12 +65,12 @@ XS4_PATCHES=("${PATCH_DIR}"/*.patch)
 shopt -u nullglob
 
 # ---- 固定基线（与 BUILD.md §1 一致） ---------------------------------------
-# 构建来源为本账号 fork（ADR 0002）；合并前需把 fork master 同步到该 commit。
+# 构建来源为本账号 fork（ADR 0002）；fork master 当前就是该 commit，默认构建无需先同步。
 # 上游 nunuhara/xsystem4 为同一历史内容，不含源码改动。
 FORK_URL="https://github.com/Weiss-UltimateSavior/xsystem4"
 # 来源可得性校验用的临时引用：从 FORK_URL 单独取，不依赖源码克隆的 origin
 FORK_VERIFY_REF="refs/tyn-verify/fork-master"
-FORK_COMMIT="89d4269abf08fc0aa30ea5cdf1e585fe76596c1a"
+FORK_COMMIT="4caecfd7a524e3edc6412b962b4c28ebdaabf929"
 LIBSYS4_URL="https://github.com/Weiss-UltimateSavior/libsys4"
 LIBSYS4_COMMIT="e2bf438d0156a2ca70fc6018fddf7c870794a2ca"
 LIBSNDFILE_URL="https://github.com/Weiss-UltimateSavior/libsndfile"
