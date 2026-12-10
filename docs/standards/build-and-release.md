@@ -39,19 +39,35 @@ git restore --worktree --source=HEAD -- \
 - `--worktree` 只写工作区，索引与暂存状态保持不变；目录里被 `.git/info/exclude` 忽略的未跟踪补丁
   不会被删。不要用 `rm -f <目录>/*.patch` 先删再检出：那会删掉用户自己放进去的未跟踪补丁，而且
   `git checkout HEAD -- <目录>` 会连索引一起重置，暂存内容无法由备份还原。
-- 如果这些路径上**有暂存修改**，`--source=HEAD` 只把工作区写回 HEAD，索引仍是暂存版本：工作区与
-  索引会不一致，暂存新增的文件还会从工作区消失。按需再分两步——先把工作区对齐到索引
-  （暂存版本），再把备份里的未暂存改动打回去：
+- **该命令只改写 git 认为已修改的文件。** 索引是 LF、工作区是 CRLF 且大小未变时，`git status`
+  可能是空的，`git restore` 不会重写这个文件。恢复后必须直接查字节，不能只看 `git status`：
 
   ```bash
-  git restore --worktree --source=:0 -- <路径>   # 工作区 = 索引（保留暂存内容）
-  git diff -- <备份对应路径> | git apply         # 回放未暂存修改（或手工重新应用）
+  grep -rlU $'\r' <路径> || true          # 仍有输出 = 还是 CRLF
+  git checkout-index -f -- <文件>         # 强制从索引重写工作区（绕过 stat 缓存）
   ```
 
-  确认索引里是 LF 版本后再回放；回放前 `git apply --check` 预演一次。
+  改完再查一次 CR，确认干净。
+- 如果这些路径上**有暂存修改**，`--source=HEAD` 会把工作区写回 HEAD、索引仍是暂存版本，工作区与
+  索引不一致，暂存新增的文件还会从工作区消失。要保留暂存内容，先存未暂存改动，再让工作区对齐到
+  索引（`--source=:0` 在 git 2.56 上会报 `could not resolve ':0'`，不要用），最后回放：
+
+  ```bash
+  # 1) 先备份未暂存改动（备份必须在仓库外也能用，所以存成补丁文件）
+  git diff -- <路径> > /tmp/worktree-before-restore.patch
+
+  # 2) 工作区 = 索引（保留暂存内容）
+  git restore --worktree -- <路径>
+
+  # 3) 回放未暂存改动
+  git apply --check /tmp/worktree-before-restore.patch
+  git apply /tmp/worktree-before-restore.patch
+  ```
+
+  未跟踪的新补丁不在 `git diff` 里，单独拷贝备份。
 - 恢复前先看 `git status --short <路径>`；有本地修改时把暂存区（`git diff --cached -- <路径>`）
   与工作区内容都备份。不要用 `git reset --hard`，那会连带丢掉其它文件的未提交改动。
-- 恢复后用 `git status --short <路径>` 确认工作区与索引一致，再跑对应的 provenance 校验；
-  `--local-static` 只覆盖 ELF/依赖/包内字节，不比对补丁哈希，也不读取源码里的 `Cargo.lock`
-  （它只比较 provenance 中的两个锁文件哈希字段）；只有严格来源校验（`--source-root`）会遍历源码
-  并比对入库文件，不能把静态校验当成锁文件或补丁完整性的门禁。
+- 恢复后先查 CR 字节再跑对应的 provenance 校验。`--local-static` 不比对补丁哈希，也不读取源码里的
+  `Cargo.lock`：它校验 provenance 里的 ABI、vendored 头哈希、`Cargo.lock` 哈希字段与运行库哈希，
+  以及随包的 ELF/依赖/包内字节。只有严格来源校验（`--source-root` **或** `--fetch-source`）会遍历
+  源码并比对入库文件；不能把静态校验当成锁文件或补丁完整性的门禁。
