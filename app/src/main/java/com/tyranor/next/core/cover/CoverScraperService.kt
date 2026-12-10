@@ -325,7 +325,7 @@ object CoverScraperService {
             AppSettingsStore.COVER_SOURCE_HIKARINAGI -> HikarinagiCoverSource.searchCandidates(context, keyword, limit, requireCover)
             // 条目绑定搜索（requireCover=false）下 Bangumi 不丢弃无封面条目：绑定只消费
             // 条目 id 与标题（与 Hikarinagi 分支的 requireCover 透传一致）
-            AppSettingsStore.COVER_SOURCE_BANGUMI -> BangumiCoverService.searchCandidates(keyword, limit, requireCover)
+            AppSettingsStore.COVER_SOURCE_BANGUMI -> BangumiCoverService.searchCandidates(keyword, limit, requireCover, context)
             AppSettingsStore.COVER_SOURCE_STEAM -> SteamCoverSource.searchCandidates(keyword, limit)
             AppSettingsStore.COVER_SOURCE_VNDB -> VndbCoverService.searchCandidates(context, keyword, limit).map {
                 CoverSearchCandidate(
