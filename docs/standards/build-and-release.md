@@ -107,7 +107,16 @@ git restore --worktree --source=HEAD -- \
 
   原工作区保持不变。备份的暂存差异、未暂存差异和未跟踪文件只作为人工核对/移植输入；确认移植目标后再按
   原提交意图分别应用和暂存。不要把一个 diff 同时用于恢复工作区与索引。不要用 `git reset --hard`，那会连带丢掉其它文件的未提交改动。
-- 恢复后先查 CR 字节再跑对应的 provenance 校验。`--local-static` 不比对补丁哈希，也不读取源码里的
-  `Cargo.lock`：它校验 provenance 里的 ABI、vendored 头哈希、`Cargo.lock` 哈希字段与运行库哈希；
-  传入 `--apk` 时才额外校验 APK 内运行库字节。只有严格来源校验（`--source-root` **或**
-  `--fetch-source`）会遍历源码并比对入库文件；不能把静态校验当成锁文件或补丁完整性的门禁。
+- 恢复后先查 CR 字节再跑对应的 provenance 校验。**各引擎的校验器参数并不相同，不要互相套用：**
+
+  | 引擎 | 静态校验 | 是否比对本地补丁哈希 | 严格来源校验入口 |
+  | --- | --- | --- | --- |
+  | Ethornell | `--local-static`（可加 `--apk` 校验 APK 内字节） | **否**（`local_patches` 只记录，不比对） | `--source-root` 或 `--fetch-source`，两者都会调用 `verify_source` |
+  | CMVS | 默认路径即比对 | **是** | 无 |
+  | Sena | `--local-static` | **是** | **无**（不支持 `--source-root` / `--fetch-source`） |
+
+  对 Ethornell，`--local-static` 校验 provenance 里的 ABI、vendored 头哈希、`Cargo.lock` 哈希字段与
+  运行库哈希，传入 `--apk` 时才额外校验 APK 内运行库字节；只有 `--source-root` 或 `--fetch-source`
+  会遍历源码并比对入库文件。Sena 只有静态路径且会比对本地补丁，因此补丁一旦被改成 CRLF 会直接
+  报哈希不符——这也是它同样需要 `eol=lf` 的原因。不要把任一引擎的静态校验当成另一引擎的
+  锁文件或补丁完整性门禁。

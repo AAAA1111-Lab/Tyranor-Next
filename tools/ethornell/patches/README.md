@@ -52,7 +52,7 @@ CRLF 补丁会因上下文行尾不匹配而失败（`patch -p1` 会自行剥掉
 provenance 的 `local_patches` 字段**记录**了本地补丁路径和 SHA-256；但 `verify_provenance.py` 不会读取或比对这些条目，
 因此补丁哈希虽被记录，尚未由该校验器验证。校验器比对的是随源码入库的
 `Cargo.lock` 与 vendored 的 `engine/src/main/cpp/ethornell_android.h`，后者由根 `.gitattributes`
-按完整路径钉住。`--local-static` 不读本地补丁、也不比对补丁哈希，且不读取源码里的 `Cargo.lock`（只比较 provenance 中的两个锁文件哈希字段）；只有严格来源校验（`--source-root`）会遍历源码并比对入库文件。不要把静态校验当成补丁或锁文件的完整性校验。
+按完整路径钉住。`--local-static` 不读本地补丁、也不比对补丁哈希，且不读取源码里的 `Cargo.lock`（只比较 provenance 中的两个锁文件哈希字段）；严格来源校验有两个入口——`--source-root` 与 `--fetch-source`，两者都会调用 `verify_source` 遍历源码并比对入库文件。不要把静态校验当成补丁或锁文件的完整性校验。
 
 该属性只影响之后的检出，不重写已有工作区。旧检出若补丁仍是 CRLF，**第一步永远是检查并备份**，
 恢复命令只留给确认干净的路径。分别保存暂存差异和未暂存差异，并单独复制未跟踪补丁：
