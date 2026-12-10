@@ -124,6 +124,8 @@ jobs:
       contents: read
     env:
       HIKARINAGI_CLIENT_ID: ${{ vars.HIKARINAGI_CLIENT_ID }}
+      BANGUMI_CLIENT_ID: ${{ vars.BANGUMI_CLIENT_ID }}
+      BANGUMI_CLIENT_SECRET: ${{ secrets.BANGUMI_CLIENT_SECRET }}
 
     steps:
       - name: Checkout
