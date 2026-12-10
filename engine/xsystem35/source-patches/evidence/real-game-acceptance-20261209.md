@@ -64,6 +64,17 @@ TYN 直接把 `/sdcard/AliceHub/games` 也加成了扫描根。
 - 设备：iQOO Neo9 `V2338A` / Android 17 / API 37 / arm64，隔离包 `com.tyranor.next.patchtest`，
   APK 由本分支 `assembleDebug` + `assembleDebugAndroidTest` 构建后覆盖安装。
   身份用例 `Xsystem35RuntimePackDeviceTest#runtimePackExtractsTheShippedEngineLibrary` → **`OK (1 test)`**；
+  执行命令（缺 `-e xsys35_device_acceptance true` 会 assumption-skip，runner 仍打印 `OK`，所以把参数与输出一起记）：
+
+  ```bash
+  adb -s 10ADCT0KYE000RN shell am instrument -w -r \
+    -e xsys35_device_acceptance true \
+    -e class com.tyranor.next.core.engine.xsystem.Xsystem35RuntimePackDeviceTest \
+    com.tyranor.next.patchtest.test/androidx.test.runner.AndroidJUnitRunner
+  # test=runtimePackExtractsTheShippedEngineLibrary … INSTRUMENTATION_STATUS_CODE: 0
+  # Time: 0.94 / OK (1 test) / INSTRUMENTATION_CODE: -1
+  ```
+
   应用自解压后的 `files/engine_runtime/xsystem/libxsystem35.so` 实测 SHA-256
   `6022980b8affc46df6b6e0c0de4975b7e1dafd20e7ca4d874ce31d61217dfa89`、`.stamp` 为 `1796916091021:1.77`。
   随后在同一会话里直接 `am start` 三个样本，logcat 运行期 `[ERROR]` 均为 0：
