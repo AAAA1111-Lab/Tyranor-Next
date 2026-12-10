@@ -40,30 +40,37 @@ git restore --worktree --source=HEAD -- \
   不会被删。不要用 `rm -f <目录>/*.patch` 先删再检出：那会删掉用户自己放进去的未跟踪补丁，而且
   `git checkout HEAD -- <目录>` 会连索引一起重置，暂存内容无法由备份还原。
 - **该命令只改写 git 认为已修改的文件。** 索引是 LF、工作区是 CRLF 且大小未变时，`git status`
-  可能是空的，`git restore` 不会重写这个文件。恢复后必须直接查字节，不能只看 `git status`：
+  可能是空的，`git restore` 不会重写这个文件。恢复后必须直接查字节，而且只查受 LF 属性约束的
+  已跟踪文件——目录里正常以 CRLF 检出的 `README.md` 不该算失败：
 
   ```bash
-  grep -rlU $'\r' <路径> || true          # 仍有输出 = 还是 CRLF
-  git checkout-index -f -- <文件>         # 强制从索引重写工作区（绕过 stat 缓存）
+  git ls-files -z -- '*.patch' \
+    app/src/main/res/values/cmvs_profiles.xml \
+    engine/src/main/cpp/ethornell_android.h \
+  | xargs -0 grep -lU $'\r' || true        # 仍有输出 = 还是 CRLF
+  git checkout-index -f -- <文件>          # 强制从索引重写工作区（绕过 stat 缓存）
   ```
 
-  改完再查一次 CR，确认干净。
+  改完再按同一命令查一次，确认干净。
 - 如果这些路径上**有暂存修改**，`--source=HEAD` 会把工作区写回 HEAD、索引仍是暂存版本，工作区与
-  索引不一致，暂存新增的文件还会从工作区消失。要保留暂存内容，按下面顺序做（`--source=:0` 在
-  git 2.56 上会报 `could not resolve ':0'`，不要用）：
+  索引不一致，暂存新增的文件还会从工作区消失。`git add --renormalize` 又会把工作区内容一起暂存，
+  所以顺序必须是「先冻结未暂存改动，再规范索引」，最后回放（`--source=:0` 在 git 2.56 上会报
+  `could not resolve ':0'`，不要用）：
 
   ```bash
-  # 0) 若索引里的 blob 也是 CRLF（属性生效前就暂存过），先把索引规范成 LF；
-  #    这会改暂存内容，做之前先备份 git diff --cached -- <路径>。
-  git add --renormalize -- <路径>
-
-  # 1) 备份未暂存改动（存成补丁文件，仓库外也能用）
+  # 1) 先保存未暂存改动（存成补丁文件，仓库外也能用）
   git diff -- <路径> > /tmp/worktree-before-restore.patch
 
-  # 2) 工作区 = 索引（此时索引已是 LF）
-  git restore --worktree -- <路径>
+  # 2) 工作区回到索引内容（丢掉未暂存改动，已备份）；此时工作区 == 索引
+  git checkout-index -f -- <路径>
 
-  # 3) 回放未暂存改动；空补丁直接跳过（git apply 对空文件返回 128）
+  # 3) 规范索引：clean 过滤把 CRLF blob 变成 LF（会改暂存内容，做完核对）
+  git add --renormalize -- <路径>
+
+  # 4) 把规范化后的索引写回工作区
+  git checkout-index -f -- <路径>
+
+  # 5) 回放未暂存改动；空补丁直接跳过（git apply 对空文件返回 128）
   if [ -s /tmp/worktree-before-restore.patch ]; then
     git apply --check /tmp/worktree-before-restore.patch
     git apply /tmp/worktree-before-restore.patch
