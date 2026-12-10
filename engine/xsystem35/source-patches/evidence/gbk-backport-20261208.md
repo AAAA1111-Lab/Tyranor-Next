@@ -84,7 +84,7 @@ Hub 的完整机制是每字型两个 fallback slot + TTC face 选择 + `last_si
 
 ## 5. 测试缺口（未覆盖）
 
-1. **没有真正的日文 Shift_JIS 原版样本**。工作区两个 System3.x 样本都是 GBK 汉化版，所以「日文原版不会被 `cjk_looks_like_gbk` 误判」**没有实测证据**，只有代码逻辑推断（`sjis_err > gbk_err` 才切）。这是搬运最大的未验证点。
+1. **没有真正的日文 Shift_JIS 原版样本**。工作区两个 System3.x 样本都是 GBK 汉化版，所以「日文原版不会被 `cjk_looks_like_gbk` 误判」**没有实测证据**，只有代码逻辑推断；判定并不要求 `sjis_err > gbk_err`（两者相等时也可能返回真），不能用这个不等式当作保证。这是搬运最大的未验证点。
 2. 只在 PDVM00（A11）上测，未测 iQOO（A17）。
 3. 未覆盖游戏内长时间运行、存档、CG 切换。
 4. `chs_tbl_*`（Longinus `CHS.TBL` 重映射）未搬，`アトラク＝ナクア` 那类「CHS.TBL + *_CHS.ALD」汉化方式不在支持范围。

@@ -13,7 +13,8 @@
 | `0004-gbk-encoding.patch` | `CharacterEncoding` 增加 GBK；`gbk2utf`/`utf2gbk` 镜像 SJIS 那对；`codeconv` 任意两编码经 UTF-8 互转；`gbk_table.h` 单向码表、反向表首次使用时构建 | 无（只碰 `gbk_table.h` / `utfsjis.*`，与 `0001` 零文件交集） |
 | `0005-gbk-integration.patch` | 三处探测点（`.ain` MSGI 表、首条执行的消息、窗口标题）接入编码判定，全部在 `sys_isCharacterEncodingLocked()` 之下；`cmd_check.c` 游程解码增加 GBK 分支；字体侧优先选带简体覆盖的系统字体（以 `这` U+8FD9 判定） | `0001`（`probe_message_encoding` 用它的 `sl_sco_size` / `sl_getcAt`）、`0003`（同改 `s39ain.c`）、`0004`（探测用到 GBK 编码与 `cjk_*` 接口） |
 | `0006-review-hardening.patch` | 收尾复审查出的缺陷：两处悬空指针、GBK 扩展区判据、单个歧义两字节不判 UTF-8、`€` → `0x80`、`.xsys35rc` 字体优先级、探测按探测点每会话一次、`ZU` 加锁、游戏内重启同步字体 | `0001`、`0003`、`0004`、`0005`（逐项改的就是它们引入的代码） |
-| `0007-undecided-run-and-string-buffers.patch` | 未决窗口：`message()` 遇到 GBK 首字节 0xA1–0xDF 时，尾字节若是 ASCII 就会提前结束游程、把正文当命令执行；新增 `cjk_run_reads_as_gbk()` 只对这一条消息按 GBK 配对（至少两个歧义对、每对后接正文、空格跳过、判定 YES 或「GBK 零错而 SJIS 出错且合法字 ≥2」），不锁编码但这一条按 GBK 渲染。同时修 `commands2F8A`/`commands2F8B` 连续取串的首个指针失效，并删除未接线的 `CHS.TBL` 重映射 | `0005`（探测与消息分发）、`0006`（探测机会语义） |
+| `0007-undecided-run-and-string-buffers.patch` | 未决窗口：`message()` 遇到 GBK 首字节 0xA1–0xDF 时，尾字节若是 ASCII 就会提前结束游程、把正文当命令执行；新增 `cjk_run_reads_as_gbk()` 判定该游程是否按 GBK 配对（至少两个歧义对、每对后接正文、空格跳过、判定 YES 或「GBK 零错而 SJIS 出错且合法字 ≥2」）。判定成立后先 `sys_claimEncodingProbe(false)` 认领本会话唯一的消息探测机会；认领失败保持 Shift_JIS。认领成功才把**会话**编码切到 GBK（不锁），后续消息继续按 GBK 解码，直到游戏发 `ZU` 或应用重启。同时修 `commands2F8A`/`commands2F8B` 连续取串的首个指针失效，并删除未接线的 `CHS.TBL` 重映射 | `0005`（探测与消息分发）、`0006`（探测机会语义）、`0008`（切换后的单字节与中转 NULL） |
+| `0008-post-switch-single-byte-and-pivot-guard.patch` | 会话已切 GBK 后只按 `CHECKGBK1BYTE` 配对（否则 `0x80` 后的字节被吞）；`codeconv` 中转 NULL 直接返回 | `0004`、`0007` |
 
 ## 来源与许可
 

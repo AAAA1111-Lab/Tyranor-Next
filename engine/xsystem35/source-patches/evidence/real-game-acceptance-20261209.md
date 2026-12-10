@@ -20,7 +20,7 @@ TYN 直接把 `/sdcard/AliceHub/games` 也加成了扫描根。
 | 第十轮 | `c5f46235…`（1 741 568 B） | `0001`–`0006`（合法 UTF-8 不再判成确定 NO） | 兰斯IV 正文对话 |
 | 第十一轮 | `91feca9a…`（1 741 552 B） | `0001`–`0006`（低 trail 不再判成确定 NO） | 兰斯IV 正文对话 |
 | 第十二轮 | `947a95e3…`（1 740 896 B，上一版入库产物） | `0001`–`0007`（未决游程按 GBK 配对、连续取串悬垂指针、删除未接线 CHS.TBL） | 大悪司（GBK）正文中文、`xsys35-real`（SJIS）正文日文（库身份未与截图绑定，见该节校正） |
-| 第十三轮 | `6022980b…`（1 740 880 B，**当前入库产物**） | `0001`–`0007`（未决游程判定成立后先认领探测机会再切会话；文档同步实现） | iQOO：身份用例 `OK (1 test)`；大悪司中文、escalayer 日文标题/菜单正确，运行期 `[ERROR]` 0；`xsys35-real` 已是汉化内容 |
+| 第十三轮 | `6022980b…`（1 740 880 B，上一版入库产物） | `0001`–`0007`（未决游程判定成立后先认领探测机会再切会话；文档同步实现） | iQOO：身份用例 `OK (1 test)`；大悪司中文、escalayer 日文标题/菜单正确，运行期 `[ERROR]` 0；`xsys35-real` 已是汉化内容 |
 
 入库存的是第十三轮那一版；第十二轮及更早只作对照，且第十二轮截图未绑定库身份。
 
@@ -52,7 +52,18 @@ TYN 直接把 `/sdcard/AliceHub/games` 也加成了扫描根。
   执行命令：`am instrument -w -e xsys35_device_acceptance true -e class com.tyranor.next.core.engine.xsystem.Xsystem35RuntimePackDeviceTest#runtimePackExtractsTheShippedEngineLibrary com.tyranor.next.patchtest.test/androidx.test.runner.AndroidJUnitRunner` → `OK (1 test)`。
   没有 `-e xsys35_device_acceptance true` 时用例 assumption-skip，runner 同样打印 `OK`，因此"跳过"不得记成通过。
 
-## 第十三轮（`6022980b…`，当前入库产物，2026-12-10 深夜设备复验）
+| 第十四轮 | `c9e48c88…`（1 740 736 B，**当前入库产物**） | `0001`–`0008`（切换后的单字节配对、codeconv 中转 NULL） | iQOO：身份用例 `OK (1 test)`；大悪司中文、escalayer 日文标题/菜单正确，运行期 `[ERROR]` 0 |
+
+## 第十四轮（`c9e48c88…`，当前入库产物，2026-12-11 凌晨）
+
+- 改动：`0008` 修两处——会话切到 GBK 后不再用 `gbk_run` 强制配对（`0x80` 是单字节欧元，旧代码会把后面的 `]` 命令吞进正文）；`codeconv` 的 GBK↔SJIS 在 UTF-8 中转分配失败时返回 NULL，不再把 NULL 交给下一个转换器。
+- 构建：`021536f` + `0001`–`0008`，全新克隆上 8/8 `--check`/`apply` 干净；NDK r28 / CMake 3.22.1。本机无 `pkg-config`，依赖字节与入库不同，入库只替换 `libxsystem35.so`。
+- 设备：iQOO Neo9 `V2338A` / Android 17 / API 37 / arm64，隔离包 `com.tyranor.next.patchtest`。
+  身份用例 `OK (1 test)`（完整命令含 `-e xsys35_device_acceptance true`）；设备解压库 SHA-256 实测
+  `c9e48c88e5b6a9220ecb1a0126bdda405f07099b9ad482e522ed0099360cca6a`、`.stamp` `1796923814149:1.77`。
+  同一会话内启动大悪司（GBK 汉化）与 escalayer（日文 SJIS），运行期 `[ERROR]` 均为 0。
+- 未做：完整流程、存档往返、音频与退出路径；「先判 NO、后出现歧义游程」的专门触发用例；双 `--build-dir` 字节对照。截图在本机 `tyn-contrib/evidence-xsys35-claim-20261210/`（第二组）。
+## 第十三轮（`6022980b…`，上一版入库产物，2026-12-10 深夜设备复验）
 
 - 改动：`message_run_is_gbk()` 判定成立后先 `sys_claimEncodingProbe(false)`，认领失败即保持 Shift_JIS。
   修的是「预读探测或 `sys_addMsg` 已经判过 NO 之后，后来的歧义游程仍能把会话翻成 GBK」——

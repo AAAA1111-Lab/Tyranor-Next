@@ -2,7 +2,7 @@
 
 补丁：`engine/xsystem35/source-patches/0007-undecided-run-and-string-buffers.patch`
 基线：`021536f` + `0001`–`0006`，按编号顺序应用 7/7 干净（`git apply --check` / `apply` 均 exit 0）。
-入库库（本次 0007 改动后）：`libxsystem35.so` 1 740 880 B / `6022980b8affc46df6b6e0c0de4975b7e1dafd20e7ca4d874ce31d61217dfa89`（上一版 `947a95e3…` / 1 740 896 B）。
+入库库（本次 0007+0008 改动后）：`libxsystem35.so` 1 740 736 B / `c9e48c88e5b6a9220ecb1a0126bdda405f07099b9ad482e522ed0099360cca6a`（上一版 `6022980b…` / 1 740 880 B）。
 补丁同时删除未接线的 `CHS.TBL` 重映射。
 
 ## 要解决的问题
@@ -80,7 +80,7 @@ adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_run"
 ## 端到端确认（上一版库 `947a95e3…`，iQOO V2338A / Android 17 / arm64）
 
 > 下面两次运行是在**上一版库**上采集的，`sys_claimEncodingProbe` 认领门加入前的行为。新库
-> `6022980b…` 尚未在这两个样本上重跑；本节只作为「判不出也不崩」的历史证据，不能当新库的验收。
+> `c9e48c88…` 尚未在这两个样本上重跑；本节只作为「判不出也不崩」的历史证据，不能当新库的验收。
 
 运行库身份由设备用例钉住，而不是靠"看起来对"：
 
@@ -88,7 +88,7 @@ adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_run"
   走 `NativeRuntimePack.ensure(PACK_XSYSTEM)` 让应用自己解压资产包，再断言
   `libxsystem35.so` 的 SHA-256 等于测试常量、`libSDL2x.so` 存在。
   结果 `OK (1 test)`。解压后的 `.stamp` 为 `1796909835754:1.77`。
-  （该用例常量已随新库改为 `6022980b…` / 1 740 880 B，但本节的运行记录对应旧常量 `947a95e3…`。）
+  （该用例常量已随新库改为 `c9e48c88…` / 1 740 736 B，但本节的运行记录对应旧常量 `947a95e3…`。）
 - 宿主 `com.core.xsys35.Xs35Activity` 用 `gamedir` 直接拉起（不经过书架），
   两次运行的截图与日志：
 

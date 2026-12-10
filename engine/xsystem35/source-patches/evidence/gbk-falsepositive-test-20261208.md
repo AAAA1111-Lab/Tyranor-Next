@@ -18,10 +18,12 @@
 
 `cjk_looks_like_gbk()` 的最终判据是 `gb2312_valid >= 2 && gb2312_valid > sjis_kana`。
 
-关键在 `sjis_kana`：它统计**日文片假名**（SJIS 首字节 `0x82`+`0x9F..0xF1`、`0x83`+`0x40..0x96`）。正常日文只要有假名，`sjis_kana` 就为正，而 GBK 文本里不可能出现这种模式。所以：
+关键在 `sjis_kana`：它统计**日文片假名**（SJIS 首字节 `0x82`+`0x9F..0xF1`、`0x83`+`0x40..0x96`）。正常日文只要有假名，`sjis_kana` 就为正；**在本轮已测样本里**，GBK 文本没有产生这种模式。所以：
 
 - 假名多的日文 → `sjis_kana` 大 → 判据不成立 → 不切 GBK
 - 纯 GBK 中文 → `sjis_kana == 0` → 只要 GB2312 有效字够多就切
+
+这不是全称保证：`82 A0` 落在上面的 Shift_JIS 假名范围，在 GBK 表里也有效（映射为「偁」）。本轮只能说「已测的日文样本零误判」，`harness/test_verdict.c` 里的半角假名反例也说明该范围会被拿来逐条比较。
 
 ## 3. 实际判定的数据
 
@@ -61,7 +63,7 @@ file: ../utf8-test/System39.ain  entries=3  flagged=0               PASS
 file: xsys35-sjis/System39.ain  entries=37571  flagged=18112  concatenated -> GBK
 ```
 
-妻みぐい 的 37571 条消息里 18112 条被判为 GBK（近半数），拼接后整体判为 GBK。**正是这个信号让引擎切到 GBK**，与真机表现（菜单显示中文）一致。
+妻みぐい 的 37571 条消息里 18112 条被判为 GBK（近半数），拼接后整体判为 GBK。**离线探针给出的是「拼接后整体判 GBK」这一观察**；引擎加载 MSGI 时走的是独立的逐条累计加整表阈值（`0005` 的 MSGI 分支），设备菜单显示中文也不能单独证明是 MSGI 分支触发了切换。要归因到 MSGI，需要记录加载器实际走了哪个分支；这里只把两条观察并列。
 
 另外两个样本作为对照：
 - `xsys35-real/System39.ain` 的 MSGI 为 **0 条**（文本在 ALD 里），所以它的 GBK 识别只能靠运行时 `probe_message_encoding()`，这条路径已在真机验证有效（正文显示「盗贼据点」）。

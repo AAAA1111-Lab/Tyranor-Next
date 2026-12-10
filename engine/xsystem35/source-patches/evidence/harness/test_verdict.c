@@ -41,6 +41,11 @@ int main(void) {
     show("GBK ext + low trail", "\xfd\x93\xfd\x94\xb0\x41", CJK_VERDICT_INCONCLUSIVE);
     show("GBK ext + 中文", "\xfd\x93\xfd\x94\xd6\xd0\xce\xc4", CJK_VERDICT_YES);
 
+    /* NO 分支本身要固定住：没有文字证据的输入在证据门就被拒，但判定器对
+       「GBK 明确出错」仍必须回 NO。若这里退化成 INCONCLUSIVE，NO 的认领路径
+       就再也不会被走到。 */
+    show("invalid bytes (NO path)", "\xff\xff\xff\xff", CJK_VERDICT_NO);
+
     /* 既知の限界：半角仮名は GBK 漢字とバイト域が重なり、確信を持って YES になる */
     printf("\n-- known limitation (documented, not fixed) --\n");
     CjkVerdict hard = cjk_gbk_verdict((const uint8_t *)"\xca\xdb\xca\xdb\xca\xdb\xa1\xa3");

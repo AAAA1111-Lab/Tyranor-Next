@@ -445,7 +445,7 @@ cp ... engine/src/main/jniLibs/arm64-v8a/
 
 - 默认字体必须存在于 assets（否则 `SYSERROR("Cannot open font …")` 终结）；
 - 自定义字体：`.xsys35rc` 的 `ttfont_gothic`/`ttfont_mincho` 相对 CWD（= 游戏目录）解析；一期不提供宿主级字体设置（P2 可接 `FontSettings` 先例）；
-- 汉化版兼容：System3.x 原文为 Shift-JIS；本项目维护的源码补丁支持 UTF-8（`ZU 1`）与 GBK 自动识别，因此「同一字节布局、只把文本换成 GBK」的汉化版可直接运行；字体侧在 GBK / UTF-8 时优先选带简体覆盖的系统字体（以 `这` U+8FD9 判定），内置 gothic/mincho 只含日文字形 ⚠。
+- 汉化版兼容：System3.x 原文为 Shift-JIS；本项目维护的源码补丁支持 UTF-8（`ZU 1`）与 GBK 自动识别，因此「同一字节布局、只把文本换成 GBK」的汉化版通常可直接运行；字体侧在 GBK / UTF-8 时优先选带简体覆盖的系统字体（以 `这` U+8FD9 判定），内置 gothic/mincho 只含日文字形 ⚠。**判定有边界**：短句、只有歧义字节（如 `CA C7`）、或整表只有几个同时符合两种编码的字符时，探测可能未决、不切换编码，正文仍按 Shift_JIS 解码出现乱码；只有游戏声明 `ZU` 或给出足够长的可判定文本才会切。不能把「换了文本」当作必然可读。
 
 ### 6.5 存档（独立存档一期即做）
 

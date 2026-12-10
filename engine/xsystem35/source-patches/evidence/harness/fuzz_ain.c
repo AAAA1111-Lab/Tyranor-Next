@@ -91,7 +91,20 @@ int main(int argc, char **argv) {
     if (!f) { fprintf(stderr, "cannot open seed %s\n", seed_path); return 2; }
     uint8_t *seed = malloc(MAXINPUT);
     size_t seedlen = fread(seed, 1, MAXINPUT, f);
+    int read_err = ferror(f);
+    int too_long = !feof(f);
     fclose(f);
+    if (read_err) {
+        fprintf(stderr, "read error on seed: %s\n", seed_path);
+        free(seed);
+        return 2;
+    }
+    if (too_long) {
+        /* fread 只取前 MAXINPUT 字节；继续用截断前缀当"恰好全长"对照会误判 */
+        fprintf(stderr, "seed larger than %d bytes: %s\n", MAXINPUT, seed_path);
+        free(seed);
+        return 2;
+    }
     /* 種は「ファイルの中身」なので、そのまま使う。極値を仕込むときだけ decode 済みの
        イメージ上で書き換えてから encode_ain で戻す。 */
     if (seedlen == 0) {

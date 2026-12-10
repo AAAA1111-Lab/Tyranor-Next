@@ -128,6 +128,19 @@ static void codeconv_paths(void) {
     char *s2u = codeconv(UTF8, SHIFT_JIS, sj);
     if (!s2u || !utf8_ok((const uint8_t *)s2u)) fail("codeconv SJIS->UTF8", "not UTF-8");
     free(s2u);
+
+    /* GBK -> Shift_JIS 的中转路径：两种编码都能表示的「中文」，往返要回到原字节。
+       只测 UTF-8 目标会漏掉 gbk2utf 返回 NULL 时 utf2sjis 被喂 NULL 的路径。 */
+    const char *zh = "\xd6\xd0\xce\xc4";
+    char *zh_sjis = codeconv(SHIFT_JIS, GBK, zh);
+    if (!zh_sjis) {
+        fail("codeconv GBK->SJIS", "NULL");
+    } else {
+        char *zh_back = codeconv(GBK, SHIFT_JIS, zh_sjis);
+        if (!zh_back || strcmp(zh_back, zh) != 0) fail("codeconv GBK->SJIS roundtrip", "did not return to source");
+        free(zh_back);
+        free(zh_sjis);
+    }
     printf("codeconv paths ok\n");
 }
 
@@ -182,7 +195,16 @@ static void special_paths(void) {
     printf("special paths: U+20AC <-> 0x80, U+30FB -> 0x8145 ok\n");
 }
 int main(int argc, char **argv) {
-    int iters = argc > 1 ? atoi(argv[1]) : 50000;
+    int iters = 50000;
+    if (argc > 1) {
+        char *end = NULL;
+        long v = strtol(argv[1], &end, 10);
+        if (end == argv[1] || *end != '\0' || v < 1 || v > 100000000L) {
+            fprintf(stderr, "invalid iteration count: %s (want a positive integer)\n", argv[1]);
+            return 2;
+        }
+        iters = (int)v;
+    }
     printf("== xsys35 encoding harness (UBSan build) ==\n");
     utf8_sources();
     roundtrip();
