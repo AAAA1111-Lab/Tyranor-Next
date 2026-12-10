@@ -5,8 +5,8 @@
 # 背景
 #   TyranorNext 主仓**不再 vendored** xsystem35 源码与依赖：本脚本把源码与依赖准备到
 #   **仓库外**构建目录（默认 `${TMPDIR:-/tmp}/xsys35-build`，可用 `--build-dir` 覆盖），
-#   调用 `engine/xsystem35/android-host/CMakeLists.txt` 构建，再把 3 个产物复制到
-#   `engine/src/main/jniLibs/arm64-v8a/`（与 librfvp.so 同模式预构建入库）。
+#   调用 `engine/xsystem35/android-host/CMakeLists.txt` 构建 3 个产物；默认仅把
+#   `libxsystem35.so` 复制到 `engine/src/main/jniLibs/arm64-v8a/`，避免覆盖 System4 固定的 SDL2 库。
 #
 #   完整背景、产物校验与许可说明见 `engine/xsystem35/BUILD.md`。
 #
@@ -27,14 +27,14 @@
 #      由本项目自己维护；重跑时回到固定 commit 的 pristine 状态再正向重放，不做反向还原）；
 #   4) cmake 配置：SDK CMake 3.31.1 + NDK r28（默认 ~/Library/Android/sdk 推导，
 #      可用 `--sdk` / `--cmake` / `--ndk` 覆盖），arm64-v8a / android-26 / c++_static / Release；
-#   5) 构建 + `llvm-strip --strip-unneeded` + 复制 3 个产物到 `--out`
-#      （默认 `engine/src/main/jniLibs/arm64-v8a`），并打印 SONAME/NEEDED 与 SHA256。
+#   5) 构建 + `llvm-strip --strip-unneeded` + 打印 SONAME/NEEDED 与 SHA256；
+#      仓库外 `--out` 复制 3 个产物，默认 jniLibs 输出只更新 `libxsystem35.so`。
 #
 # 用法
 #   scripts/build-xsys35.sh [选项]
 #
 #   --build-dir <dir>   构建根目录（源码/依赖/产物都在此，默认 ${TMPDIR:-/tmp}/xsys35-build）
-#   --out <dir>         3 个 .so 的输出目录（默认 <repo>/engine/src/main/jniLibs/arm64-v8a）
+#   --out <dir>         3 个 .so 的输出目录（默认 <repo>/engine/src/main/jniLibs/arm64-v8a，只更新 xsystem35）
 #   --src <path>        本地 xsystem35 源码 checkout（默认 clone fork 到 <build-dir>/xsystem35-src）
 #   --sdk <path>        Android SDK 根目录（默认 $ANDROID_SDK_ROOT / $ANDROID_HOME / ~/Library/Android/sdk）
 #   --cmake <path>      cmake 可执行文件（默认 <sdk>/cmake/3.31.1/bin/cmake）
@@ -44,7 +44,7 @@
 #   -h, --help          显示本帮助
 #
 # 示例
-#   # 默认（clone fork + 下载依赖到临时目录，产物入库 jniLibs）
+#   # 默认（clone fork + 下载依赖到临时目录，仅更新入库的 libxsystem35.so）
 #   bash engine/xsystem35/scripts/build-xsys35.sh
 #
 #   # 复用本地 checkout、只构建到仓库外目录（审核/复现用，不动 jniLibs）

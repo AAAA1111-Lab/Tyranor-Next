@@ -235,29 +235,56 @@ bash engine/xsystem35/scripts/build-xsys35.sh \
 # 其它参数：--build-dir / --sdk / --cmake / --ndk / --jobs / --clean（--help 查看全部）
 ```
 
-脚本流程：依赖下载（SHA1）→ 对干净 SDL2 应用 patch → 源码（clone/checkout 固定 commit）→
-cmake 配置 → 构建 → `llvm-strip --strip-unneeded` → 复制 3 个产物到 `--out`
-（默认 `engine/src/main/jniLibs/arm64-v8a`）→ 打印每个产物 SONAME/NEEDED 与 SHA256。
-构建产物（源码、依赖、构建树与中间件）全部在仓库外目录。
+脚本流程：依赖下载（SHA1）→ 对干净 SDL2 应用 patch → 源码（clone/checkout 固定 commit，
+在独立 worktree 顺序应用六个源码补丁）→ cmake 配置 → 构建 → `llvm-strip --strip-unneeded` →
+打印三个产物 SONAME/NEEDED 与 SHA256。默认只把 `libxsystem35.so` 复制到
+`engine/src/main/jniLibs/arm64-v8a`；两份 SDL2 库保留入库版本，避免覆盖 System4 固定哈希依赖。
+传入仓库外的 `--out` 时会复制三个构建产物供审核。
+源码、依赖、构建树与中间件全部位于仓库外；默认只有预期的 System35 库会更新入库。
 
 ### 5.2 等价手工命令
 
-先按 §2 自行准备依赖与源码（下载解压 + 应用 patch + clone/checkout fork），然后：
+优先使用 §5.1 的一键脚本。手工构建时，源码必须是固定 commit `021536f` 的干净 git checkout，
+依赖按 §2 下载并校验；在 CMake 前先按编号顺序检查并应用 SDL2 的 `patches/`，再对独立源码副本
+顺序检查并应用全部 `source-patches/`。以下命令从仓库根目录执行。任何 `git apply --check` 或
+`git apply` 失败都必须立即停止，不能继续构建或复制产物。
 
 ```bash
+set -euo pipefail
+
 NDK=~/Library/Android/sdk/ndk/28.0.13004108
 CM=~/Library/Android/sdk/cmake/3.31.1/bin/cmake
 BUILD=/tmp/xsys35-build/build               # 任意仓库外目录
-SRC=/path/to/xsystem35-sdl2                 # fork checkout（固定 commit）
+SRC=/path/to/xsystem35-sdl2                 # 固定 commit 的干净 fork checkout
+SRC_WORK="$BUILD/../xsystem35-work"        # 独立源码副本
 DEPS=/path/to/third_party                   # 含 SDL2/freetype/SDL2_mixer/libwebp 的目录
 
-PATH=~/Library/Android/sdk/cmake/3.31.1/bin:$PATH $CM -S engine/xsystem35/android-host -B $BUILD -G Ninja \
+# 对 pristine SDL2 应用依赖补丁。
+for p in "$PWD"/engine/xsystem35/patches/*.patch; do
+  (cd "$DEPS/SDL2" && git apply --check "$p")
+  (cd "$DEPS/SDL2" && git apply "$p")
+done
+
+# 固定基线建独立 worktree；SRC 保持干净，便于审计与重试。
+git -C "$SRC" diff --quiet --ignore-submodules=all HEAD
+test -z "$(git -C "$SRC" ls-files --others --exclude-standard)"
+if [ -e "$SRC_WORK" ]; then
+  git -C "$SRC" worktree remove --force "$SRC_WORK"
+  test ! -e "$SRC_WORK"
+fi
+git -C "$SRC" worktree add --force --detach "$SRC_WORK" 021536ffe8a0ec09cfd2ff6a75d276fe1744c290
+for p in "$PWD"/engine/xsystem35/source-patches/*.patch; do
+  git -C "$SRC_WORK" apply --check "$p"
+  git -C "$SRC_WORK" apply "$p"
+done
+
+PATH=~/Library/Android/sdk/cmake/3.31.1/bin:$PATH $CM -S engine/xsystem35/android-host -B "$BUILD" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
   -DCMAKE_BUILD_TYPE=Release \
-  -DXSYS35_SRC=$SRC -DXSYS35_THIRD_PARTY_DIR=$DEPS
+  -DXSYS35_SRC="$SRC_WORK" -DXSYS35_THIRD_PARTY_DIR="$DEPS"
 
-PATH=~/Library/Android/sdk/cmake/3.31.1/bin:$PATH $CM --build $BUILD -j
+PATH=~/Library/Android/sdk/cmake/3.31.1/bin:$PATH $CM --build "$BUILD" -j
 
 # strip
 $NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip --strip-unneeded \
@@ -265,11 +292,10 @@ $NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip --strip-unneeded \
   $BUILD/SDL2_mixer/libSDL2_mixer_xs35.so \
   $BUILD/xsystem35/src/libxsystem35.so
 
-# 入库
-cp $BUILD/SDL2/libSDL2x.so \
-   $BUILD/SDL2_mixer/libSDL2_mixer_xs35.so \
-   $BUILD/xsystem35/src/libxsystem35.so \
-   engine/src/main/jniLibs/arm64-v8a/
+# 仅更新 System35 运行库。不要复制两个重新构建的 SDL2 库到 jniLibs：
+# libSDL2x.so 的字节受 System4 构建哈希门禁保护。
+cp "$BUILD/xsystem35/src/libxsystem35.so" engine/src/main/jniLibs/arm64-v8a/
+git -C "$SRC" worktree remove --force "$SRC_WORK"
 ```
 
 ### 5.3 构建剧本参数
@@ -310,7 +336,7 @@ cp $BUILD/SDL2/libSDL2x.so \
 
 合计 ≈ 3.41 MB（arm64，strip 后）。
 
-> `libxsystem35.so` 已按 §3.5 的源码补丁重建（2026-12-09，基线 `021536f`，六个补丁顺序应用；`--src` 交来的 checkout 只作基准，实际在 `<build-dir>/xsystem35-work` 工作树里打补丁并构建）。
+> `libxsystem35.so` 已按 §3.5 的六个源码补丁重建（2026-12-10，基线 `021536f`；当前入库产物身份见 §6 表）。`--src` 交来的 checkout 只作基准，实际在独立 worktree 里打补丁并构建。
 > 重建前后 `SDL2x` / `SDL2_mixer_xs35` 未变：同一份 SDL2 依赖与同一组 SDL2 patch，只是编译器
 > 布局略有差异时符号集合也保持一致（已核对 1232 个导出符号名逐字相同），但**入库仍保留原产物**，
 > 因为 `engine/xsystem4/scripts/build-xsys4.sh` 用 SHA-256 门禁固定了 `libSDL2x.so` 的字节
@@ -342,7 +368,7 @@ $NM -D engine/src/main/jniLibs/arm64-v8a/libSDL2x.so | grep -c org_libsdl_app32 
 $NM -D engine/src/main/jniLibs/arm64-v8a/libSDL2x.so | grep -c org_libsdl_app_    # → 0
 $NM -D engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep -w SDL_main        # → 在位即可（符号地址随编译布局漂移，不作为判据）
 # §3.5 的源码补丁是否进了产物
-$NM -D engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep -E 'gbk2utf|utf2gbk|cjk_looks_like_gbk'   # → 3 个符号
+$NM -D engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep -E 'gbk2utf|utf2gbk|cjk_gbk_verdict'     # → 3 个符号
 $STRINGS engine/src/main/jniLibs/arm64-v8a/libxsystem35.so | grep 'scenario jump out of range'            # → 1 行
 ```
 
@@ -354,7 +380,7 @@ grep -rn "org\.libsdl\.app" <build-dir>/third_party/SDL2/src/                   
 grep -rn "org_libsdl_app"  <build-dir>/third_party/SDL2/src/ <build-dir>/third_party/SDL2/include/  # 仅 2 个宏 + 1 处注释
 ```
 
-### 6.4 重构后新流程复现验证（2026-10-13）
+### 6.4 重构后新流程复现验证（历史：2026-10-13）
 
 `scripts/build-xsys35.sh`（`--src <本机 xsystem35 checkout>`，产物输出到仓库外临时目录）从零构建：
 
