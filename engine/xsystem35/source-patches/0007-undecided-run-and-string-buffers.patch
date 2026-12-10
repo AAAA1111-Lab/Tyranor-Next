@@ -16,10 +16,13 @@ Undecided runs
   rather than by an ASCII command byte, a space inside the run skipped rather
   than treated as a boundary, text evidence, and either a confident GBK verdict
   or a run that GBK parses cleanly while Shift_JIS rejects it.
-- When that holds, the session switches to GBK without locking, the same way
-  the probe does. Rendering (codeconv on nact->encoding), the font encoding and
-  the text stored by selection all follow the session, so none of them can drift
-  out of step the way a per-run override would.
+- When that holds, the message path first claims the session's one message-probe
+  opportunity with sys_claimEncodingProbe(false). A YES or NO verdict from an
+  earlier message already owns that opportunity, so a later ambiguous run cannot
+  override a session that was already decided. A successful claim changes the
+  session encoding to GBK (not locked); rendering, the font encoding and the text
+  stored by selection all follow the session. Later messages are decoded as GBK
+  until the game declares a ZU encoding or restarts.
 
 Dangling string results
 - cmd2F.c: commands2F8A and commands2F8B keep the first sl_getConstString()
@@ -70,16 +73,21 @@ index 5278710..fc871d0 100644
  
  void commands2F8C() {
 diff --git a/src/cmd_check.c b/src/cmd_check.c
-index dbc396e..5ddac1d 100644
+index dbc396e..fae7c23 100644
 --- a/src/cmd_check.c
 +++ b/src/cmd_check.c
-@@ -206,8 +206,51 @@ static void probe_message_encoding(int c0) {
+@@ -206,8 +206,60 @@ static void probe_message_encoding(int c0) {
  		sys_setDefaultCharacterEncoding(GBK, false);
  }
  
 +/*
 + * Collect the run as GBK pairs and let the encoder layer decide whether this one
 + * message has to be decoded as GBK while the session encoding is still undecided.
++ *
++ * The caller switches the whole session, so this path must claim the same
++ * once-per-session probe opportunity as probe_message_encoding() and sys_addMsg().
++ * A earlier YES or NO verdict owns that opportunity; claiming only after deciding
++ * would let a later ambiguous run override a session that was already decided NO.
 + */
 +static bool message_run_is_gbk(int c0) {
 +	if (nact->encoding != SHIFT_JIS || sys_isCharacterEncodingLocked())
@@ -106,26 +114,30 @@ index dbc396e..5ddac1d 100644
 +			break;
 +		b = sl_getcAt(pos++);
 +	}
-+	return cjk_run_reads_as_gbk(probe, n);
++	return cjk_run_reads_as_gbk(probe, n) && sys_claimEncodingProbe(false);
 +}
  static void message(int c0) {
  	probe_message_encoding(c0);
 +	/*
-+	 * Still undecided: decode this one run as GBK when Shift_JIS would cut it at
-+	 * an ASCII trail byte. The encoding is not locked; the next run decides again.
++	 * Still undecided: decode this run as GBK only when it claims the session's
++	 * one probe opportunity. After a successful claim the session encoding itself
++	 * becomes GBK, so every later message is decoded as GBK until the game changes
++	 * it (ZU) or restarts; this is not a per-run override.
 +	 */
 +	bool gbk_run = message_run_is_gbk(c0);
 +	/*
-+	 * 判定成立就把会话切到 GBK（不锁）——与 AliceHub 的 probe 同一手法。
-+	 * 不在这里做"这一条临时用 GBK"：渲染走 codeconv(nact->encoding)、字体有自己的
-+	 * encoding、选项正文会延迟到 `]` 才绘制，任何一层没跟上都会乱码。
++	 * 认领成功后把会话切到 GBK（不锁）——与 AliceHub 的 probe 同一手法。
++	 * 注意这改成的是会话状态：后续消息按 GBK 解码，不会逐条重新判定；能回到
++	 * Shift_JIS 的只有游戏自己的 ZU 或游戏内重启。不在这里做"这一条临时用 GBK"：
++	 * 渲染走 codeconv(nact->encoding)、字体有自己的 encoding、选项正文会延迟到
++	 * `]` 才绘制，任何一层没跟上都会乱码。
 +	 */
 +	if (gbk_run)
 +		sys_setDefaultCharacterEncoding(GBK, false);
  
  	// The run length is bounded by the page size, not by a fixed 512 bytes:
  	// a page that decodes into a long run must not overflow a stack buffer.
-@@ -233,9 +276,10 @@ static void message(int c0) {
+@@ -233,9 +285,10 @@ static void message(int c0) {
  			buf[len++] = (char)c0;
  		} else if (c0 == 0x20) {
  			buf[len++] = (char)c0;
