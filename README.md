@@ -94,6 +94,10 @@
 - 游戏目录需位于 Android 可访问的本地存储，并通过系统文件选择器（SAF）授权。需要直接读取共享存储的引擎会在权限不足时引导授权：Android 8–10 使用系统的应用存储权限，Android 11 及以上使用「所有文件访问」。Android 10 的「下载」入口可通过 MediaStore 解析已索引的本地游戏目录。
 - 实际兼容性取决于游戏使用的引擎版本、封包/加密方式和脚本特性；特殊修改版可能需要调整引擎设置或补丁。
 
+### 诊断日志
+
+在「工具 → 日志诊断工具」可查看近期应用错误、内置引擎故障和可用的崩溃记录。列表支持按来源、级别和时间筛选，启动诊断 ID 可串联同一次启动的记录。日志仅保存在本机，最多保留 7 天，应用私有诊断文件总上限为 32 MiB。可手动导出脱敏 ZIP 或清空记录；并发轮转导致列表无法完整读取时可重试，不会将读取失败显示为空记录。诊断不包含全量原生日志，外置播放器的运行期错误仍需由对应应用提供。 [诊断范围](SPEC.md#诊断日志)
+
 ## 参与贡献
 
 欢迎参与项目开发与维护！
@@ -137,9 +141,9 @@
 ./gradlew assembleDebug --no-daemon
 ```
 
-产物位于 `app/build/outputs/apk/debug/`。需要 Android SDK（本地平台 `android-37.0`）环境。
+产物位于 `app/build/outputs/apk/debug/`。应用层和引擎层均使用 Android SDK 平台 `android-37.2`。
 
-CI 使用 JDK 17；还需 engine 的 Android 36 平台、Build Tools 37.0.0、NDK 28.0.13004108 与 CMake 3.22.1。Windows 使用 `./gradlew.bat`。JVM 回归运行 `./gradlew testDebugUnitTest --no-daemon`，完整检查命令与设备验收边界见 [AGENTS.md](AGENTS.md#构建)。其余随包运行库使用仓库内的预编译文件。
+CI 使用 JDK 17。Gradle Wrapper 9.9.3 与 AGP 9.5.3 使用 Build Tools 37.0.0，JNI 桥使用 NDK 30.0.16248370 与 CMake 4.1.2。Windows 使用 `./gradlew.bat`。JVM 回归运行 `./gradlew testDebugUnitTest --no-daemon`。SDK 安装与锁定 NDK r28 的流程见[构建配置](docs/standards/build-and-release.md#android-sdk-与原生工具链)，设备验收边界见 [AGENTS.md](AGENTS.md#构建)。其余随包运行库使用仓库内的预编译文件。
 
 ## 目录结构
 

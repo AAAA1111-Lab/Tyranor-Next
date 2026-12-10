@@ -11,6 +11,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Configuration
 import bridge.PrimaryStorageRoot
+import com.core.diagnostics.Diagnostics
+import com.tyranor.next.core.diagnostics.DiagnosticExits
 import com.tyranor.next.core.engine.runtime.RuntimeModuleSettingPathResolver
 import com.tyranor.next.core.game.launch.LaunchOrientationMonitor
 import com.tyranor.next.core.game.save.GameSaveManager
@@ -51,6 +53,7 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
 
     override fun onCreate() {
         super<Application>.onCreate()
+        Diagnostics.install(this, BuildConfig.VERSION_CODE.toLong())
         runCatching { GamePlaytimeRuntime.install(this) }
             .onFailure { Log.w("GamePlaytimeRuntime", "Could not install playtime tracking", it) }
         // 进程视角主存储挂载根尽早解析并缓存（issue #152）：每个进程（含引擎子进程）的挂载
@@ -185,6 +188,7 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
         AppLockController.onLauncherEntering()
         SaveSyncRuntime.onForeground(this)
         if (AppProcess.isMain(this)) {
+            background.launch { DiagnosticExits.refresh(this@TyranorNextApplication) }
             background.launch { GamePlaytimeRepository.refresh(this@TyranorNextApplication) }
             background.launch { RuntimeModulePlaytimeRefresh.refreshRecent(this@TyranorNextApplication) }
         }

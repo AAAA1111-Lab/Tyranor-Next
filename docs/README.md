@@ -47,6 +47,8 @@
 
 ## 架构与 UI
 
+- [应用与引擎错误日志可行性报告](应用与引擎错误日志可行性报告.md)
+- [应用与引擎错误日志实施方案](应用与引擎错误日志实施方案.md)
 - [设置页 Miuix 化改造实施方案](miuix-settings-migration-plan.md)
 - [三层架构目录归类优化方案](三层架构目录归类优化方案.md)
 - [TyranorNext App 内三语言文本切换支持计划方案](三语言文本切换支持计划方案.md)
@@ -70,6 +72,9 @@
 - [TyranorNext 应用持久化数据清单](应用持久化数据清单.md)
 
 ## 工具与构建
+
+- [Android SDK 工具链升级实施计划](Android-SDK工具链升级实施计划.md)
+- [Android SDK 与构建依赖升级计划](Android-SDK与构建依赖升级计划.md)
 
 - [RPG Maker MV/MZ 游戏修改器实施方案](RPGMaker修改器实施方案.md)
 - [RPG Maker MZ 运行时移植实施方案（TynMZ-0.2）](RPGMaker-MZ-移植实施方案.md)

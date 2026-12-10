@@ -6,6 +6,20 @@
 
 WebDAV 存档同步、恢复与 Compose UI 的独立验收入口见 [WebDAV 设备验收记录](../../../docs/WebDAV-device-acceptance.md)。这些测试要求专用 application ID 与显式 opt-in；其纯框架辅助 Activity 不证明原生游戏兼容性。
 
+## 诊断日志设备回归
+
+`DiagnosticExportDeviceTest` 仅接受隔离包 `com.tyranor.next.diagnosticstest`。API 26+ 验证真实异步采集、字段白名单、分页与启动筛选；API 29+ 另验证测试 DocumentsProvider 的导出、取消、错误票据、清空竞争及失败清理。测试提供方不替代真实系统选择器与页面操作，也不证明 JVM/native 崩溃或 ANR 的系统退出归并。
+
+```bash
+TYRANOR_APPLICATION_ID=com.tyranor.next.diagnosticstest ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+# 核对并分别安装隔离目标与 .test APK 后，指定实际设备执行。
+adb -s '<serial>' shell am instrument -w -r -e class com.tyranor.next.core.diagnostics.DiagnosticExportDeviceTest com.tyranor.next.diagnosticstest.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+默认清理测试诊断；需要从应用正常入口检查页面时，增加 `-e diagnostics_ui_fixture true`，仅在采集断言通过后保留脱敏夹具记录。API 26–28 的提供方用例跳过，不能计入通过数量。
+
+2026-12-09：API 35 arm64 平板模拟器的 7 项测试通过；API 26 arm64 手机模拟器单独执行实际采集用例通过（未将提供方用例计入）。从正常入口验证手机/平板列表、详情、同次启动筛选、无匹配空态及系统选择器保存/取消；实际导出的同次启动 ZIP 含 6 条对应记录，字段白名单核验通过。最终日期修复后的手机包再次通过采集和系统选择器保存，导出包含 61 条采集记录及 3 组计数，列表与详情日期均遵循应用语言。API 35 对隔离主进程分别执行受控 JVM 崩溃和 SIGABRT，重启后保留一条 `JVM_UNCAUGHT_EXCEPTION`、不重复导入 `SYSTEM_JVM_CRASH`，并补收一条 `SYSTEM_NATIVE_CRASH`。清空后刷新未重新导入旧崩溃，已导出文件的 SHA-256 保持不变。证据目录为 `/tmp/tyranor-diagnostics-review-LiR4KJ`，不纳入仓库。这些证据不覆盖 ANR、各内置宿主的原生回调或商业游戏兼容性。
+
 ## 下载目录启动回归
 
 `DownloadsLaunchDeviceTest` 在 Android 8–10 使用 Downloads provider 的 `raw:` 游戏 URI，验证权限不足时打开系统设置、权限已授予时可向 Web 宿主交棒。Android 10 在已授权时还通过 MediaStore 索引原创 HTML 夹具，验证 `msd:` 目录交棒和混合 tree/document URI 的 `msf:` 路径解析。

@@ -400,11 +400,11 @@ val checkHardcodedUiStrings by tasks.registering(Exec::class) {
 android {
     namespace = "com.tyranor.next"
     testBuildType = ethornellTestBuildType
-    ndkVersion = "28.0.13004108"
-    // miuix 0.9.2 传递依赖要求 compileSdk 37（本地平台为 android-37.0）
+    ndkVersion = libs.versions.androidNdk.get()
+    buildToolsVersion = libs.versions.androidBuildTools.get()
     compileSdk {
-        version = release(37) {
-            minorApiLevel = 0
+        version = release(libs.versions.androidCompileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.androidCompileSdkMinor.get().toInt()
         }
     }
     defaultConfig {

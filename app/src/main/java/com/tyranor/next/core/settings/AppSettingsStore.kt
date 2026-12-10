@@ -1,5 +1,7 @@
 package com.tyranor.next.core.settings
 
+import com.tyranor.next.core.diagnostics.AppDiagnosticOperation
+import com.tyranor.next.core.diagnostics.AppDiagnostics
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.res.Configuration
@@ -567,6 +569,7 @@ object AppSettingsStore {
         if (!committed) {
             // SharedPreferences 的 commit 即使写盘失败也可能已更新内存副本。
             edit(previous).apply()
+            AppDiagnostics.record(AppDiagnosticOperation.SETTINGS, "WRITE_BACKGROUND")
         }
         return committed
     }
@@ -838,6 +841,7 @@ object AppSettingsStore {
         } else {
             homePagePending = enabled
             pendingFile.write(enabled)
+            AppDiagnostics.record(AppDiagnosticOperation.SETTINGS, "MIGRATE_HOME_PAGE", "WRITE_FAILED")
         }
     }
 

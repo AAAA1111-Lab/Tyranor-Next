@@ -168,6 +168,12 @@ System4 的 AIN 兼容性检查使用只读 `:xsys4audit` 进程与同一份 `li
 
 WebView 数据目录另行隔离：API 28+ 主进程用 `home` 后缀，`:tyrano` 保留历史默认目录，`:rpgmaker` 自设后缀。更改 profile 或本地 HTTP 端口会影响历史网页存储作用域，须同时评估存档兼容。
 
+### 诊断日志与退出归并
+
+应用与内置引擎统一由 `engine/com.core.diagnostics.Diagnostics` 接收类型化事件。`TyranorNextApplication` 在主进程分流之前安装采集，各进程持有有界队列，后台将事件提交为应用私有滚动分片。JVM 未捕获异常和即将结束进程的宿主使用独立槽。`app/core/diagnostics` 负责主进程系统退出归并、快照、清空与 SAF ZIP 导出，UI 只调用 core。 [公共采集方法](engine/src/main/java/com/core/diagnostics/Diagnostics.kt) · [主进程归并](app/src/main/java/com/tyranor/next/core/diagnostics/DiagnosticExits.kt)
+
+启动器在准备阶段分配诊断 ID，经 `LaunchContract` 传给内置宿主。会话缓存、回退或转发采用实际宿主归属。SystemNNN 的任务回调携带各自启动上下文，但其共享进程的崩溃身份只绑定引擎，不用最后创建的任务推断崩溃归属。Android 11+ 按进程实例摘要或有限本地证据关联系统退出。清空原子推进采集代际，普通写入与系统导入在提交时校验代际，崩溃槽由读取端同样校验。 [存储实现](engine/src/main/java/com/core/diagnostics/DiagnosticStore.kt)
+
 ## 6. 资源与原生构建链
 
 | 源头 | 生成/消费方式 |
@@ -178,10 +184,12 @@ WebView 数据目录另行隔离：API 28+ 主进程用 `home` 后缀，`:tyrano
 | `app/src/main/assets/` | App 自有资源，当前主要为 `rtp/`；不在此手工保存生成插件 zip |
 | `engine/src/main/jniLibs/arm64-v8a/` | 随 APK 分发的预编译运行库。FVP、Ethornell、krkrsdl3、CMVS、IJK、System35/4、SystemNNN 与 SoftPAL 的运行库包从这里取库。CMVS 另有 `libcmvs_loader.so` 留在 `lib/`，由 NativeActivity `lib_name` 加载并转发。 |
 | `build/siglus-runtime/` | Siglus 与 Framebuffer 共用的 `libsiglus.so` 和 `siglus-provenance.json`，由 CI 或本地构建生成，供 Gradle 生成 `assets/engine-runtime/siglus.zip.xz`。 |
-| `engine/src/main/cpp/` | CMake 现场编译 JNI/图形桥，动态连接既有运行库 |
+| `engine/src/main/cpp/` | CMake 4.1.2 与 NDK r30 现场编译 API 26 的 arm64-v8a JNI/图形桥，动态连接既有运行库 |
 | `engine/src/main/graphicsfilters/*.json`、`engine/patches/*.json` | 描述滤镜贡献与固定来源；buildSrc 生成目录并校验资源、许可与相关库哈希。滤镜资产按描述符声明顶左/底左行序契约（见 docs/graphics-filter-coordinates.md）；`asset: null` 的条目为纯重采样节点（Bilinear/Bicubic/Lanczos），不加载卷积着色器 |
 
 普通 Gradle 构建不会重编大部分引擎，也不会执行 Rust 构建：
+
+- JNI 桥与应用打包检查使用 NDK `30.0.16248370`。Siglus、Ethornell 的独立来源构建，Ethornell、SoftPAL 的来源与 ELF 复核，以及 Ethornell 设备探针的默认编译器仍使用各流程锁定的 `28.0.13004108`。两版 NDK 可在 SDK 内并行安装。 [构建配置](docs/standards/build-and-release.md#android-sdk-与原生工具链)
 
 - XP3 源码与固定依赖在 [engine/rust](engine/rust/Cargo.toml)；`build-archives.sh` 先运行宿主测试，再用 cargo-ndk 生成 `libarchive_xp3_core.so`。JNI panic 防护依赖 unwind，不改为 `panic=abort`。
 - System35/4 的固定来源构建脚本位于 `engine/xsystem35/scripts/`、`engine/xsystem4/scripts/`；共享 `libSDL2x.so` / `org.libsdl.app32`，与 ONS 的 `libSDL2.so` / `org.libsdl.app` 分开维护。

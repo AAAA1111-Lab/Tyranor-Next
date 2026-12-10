@@ -4,8 +4,13 @@ plugins {
 
 android {
     namespace 'com.core.engine'
-    compileSdk 36
-    ndkVersion '28.0.13004108'
+    compileSdk {
+        version = release(libs.versions.androidCompileSdk.get().toInteger()) {
+            it.minorApiLevel = libs.versions.androidCompileSdkMinor.get().toInteger()
+        }
+    }
+    buildToolsVersion = libs.versions.androidBuildTools.get()
+    ndkVersion = libs.versions.androidNdk.get()
 
     defaultConfig {
         minSdk 26
@@ -32,7 +37,7 @@ android {
     externalNativeBuild {
         cmake {
             path file('src/main/cpp/CMakeLists.txt')
-            version '3.22.1'
+            version '4.1.2'
         }
     }
 
