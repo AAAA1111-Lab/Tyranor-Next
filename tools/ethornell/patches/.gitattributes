@@ -1,5 +1,7 @@
-# 补丁文件必须保持 LF：provenance 记录的是索引(LF)哈希，构建时也在 LF 源上应用。
-# 工作区若经 core.autocrlf 转成 CRLF，sha256 校验与 git apply 上下文都会不匹配。
+# 补丁文件必须保持 LF：构建在 LF 源上 git apply，CRLF 会因上下文不匹配而失败。
+# verify_provenance.py 不读取本地补丁，也不比对补丁哈希；provenance 的 local_patches
+# 只记录路径与 SHA-256，换行符变化不会让该校验失败。
 *.patch text eol=lf
-# 旧检出恢复：git restore --worktree --source=HEAD -- <本目录>（不要 rm 后 checkout），见
-# docs/standards/build-and-release.md#行尾属性与旧检出恢复
+# 旧检出的 CRLF 补丁按 docs/standards/build-and-release.md#行尾属性与旧检出恢复 处理：
+# 先查 git status 并备份暂存/未暂存/未跟踪内容，只有确认路径干净才原地 restore；
+# 有本地改动时在干净 worktree 迁移。不要 rm 后 checkout，也不要直接照抄裸 restore 命令。

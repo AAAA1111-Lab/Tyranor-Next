@@ -22,9 +22,19 @@
 原因是 `git apply` 在 LF 源上遇到 CRLF 补丁会因上下文不匹配失败，而 provenance 记录的是索引字节的
 SHA-256。属性只影响之后的检出，**不会重写已有工作区**。
 
-旧检出的文件仍是 CRLF 时，按路径分别恢复已跟踪文件；不要整仓重置：
+旧检出的文件仍是 CRLF 时，先检查本地状态。只有确认目标路径没有暂存、未暂存或未跟踪改动，才可原地恢复。
+有任何本地改动时，不要在原工作区执行 restore 或 renormalize：先按下方步骤备份，再在新的干净 worktree
+完成 LF 迁移；原工作区保留不动。不要整仓重置：
 
 ```bash
+# 先检查所有目标路径
+git status --short -- \
+  engine/xsystem4/patches engine/xsystem35/patches \
+  tools/cmvs/patches tools/ethornell/patches tools/sena/patches \
+  app/src/main/res/values/cmvs_profiles.xml \
+  engine/src/main/cpp/ethornell_android.h
+
+  # 仅当上面的 status 确认目标路径无任何改动时才运行以下命令。
 # 五个补丁目录
 git restore --worktree --source=HEAD -- \
   engine/xsystem4/patches engine/xsystem35/patches \
@@ -52,34 +62,30 @@ git restore --worktree --source=HEAD -- \
   ```
 
   改完再按同一命令查一次，确认干净。
-- 如果这些路径上**有暂存修改**，`--source=HEAD` 会把工作区写回 HEAD、索引仍是暂存版本，工作区与
-  索引不一致，暂存新增的文件还会从工作区消失。`git add --renormalize` 又会把工作区内容一起暂存，
-  所以顺序必须是「先冻结未暂存改动，再规范索引」，最后回放（`--source=:0` 在 git 2.56 上会报
-  `could not resolve ':0'`，不要用）：
+- 如果这些路径上**有任何本地修改**，只备份，不在原工作区继续自动恢复。分别保存暂存差异、未暂存差异，
+  并单独复制未跟踪文件；随后在新的干净 worktree 按上方通用步骤恢复 LF：
 
   ```bash
-  # 1) 先保存未暂存改动（存成补丁文件，仓库外也能用）
+  git diff --cached -- <路径> > /tmp/index-before-restore.patch
   git diff -- <路径> > /tmp/worktree-before-restore.patch
-
-  # 2) 工作区回到索引内容（丢掉未暂存改动，已备份）；此时工作区 == 索引
-  git ls-files -z -- <路径> | xargs -0 git checkout-index -f --
-
-  # 3) 规范索引：clean 过滤把 CRLF blob 变成 LF（会改暂存内容，做完核对）
-  git add --renormalize -- <路径>
-
-  # 4) 把规范化后的索引写回工作区
-  git ls-files -z -- <路径> | xargs -0 git checkout-index -f --
-
-  # 5) 回放未暂存改动；空补丁直接跳过（git apply 对空文件返回 128）
-  if [ -s /tmp/worktree-before-restore.patch ]; then
-    git apply --check /tmp/worktree-before-restore.patch
-    git apply /tmp/worktree-before-restore.patch
-  fi
   ```
 
-  未跟踪的新补丁不在 `git diff` 里，单独拷贝备份。
-- 恢复前先看 `git status --short <路径>`；有本地修改时把暂存区（`git diff --cached -- <路径>`）
-  与工作区内容都备份。不要用 `git reset --hard`，那会连带丢掉其它文件的未提交改动。
+  在新建的干净 worktree 中，按以下步骤规范索引和工作区。不要把这些命令用于原 dirty worktree。
+  `--source=:0` 在 git 2.56 上会报 `could not resolve ':0'`，不要用：
+
+  ```bash
+  # 1) 干净 worktree：工作区回到索引内容；此时工作区 == 索引
+  git ls-files -z -- <路径> | xargs -0 git checkout-index -f --
+
+  # 2) 规范索引：clean 过滤把 CRLF blob 变成 LF
+  git add --renormalize -- <路径>
+
+  # 3) 把规范化后的索引写回工作区
+  git ls-files -z -- <路径> | xargs -0 git checkout-index -f --
+  ```
+
+  原工作区保持不变。备份的暂存差异、未暂存差异和未跟踪文件只作为人工核对/移植输入；确认移植目标后再按
+  原提交意图分别应用和暂存。不要把一个 diff 同时用于恢复工作区与索引。不要用 `git reset --hard`，那会连带丢掉其它文件的未提交改动。
 - 恢复后先查 CR 字节再跑对应的 provenance 校验。`--local-static` 不比对补丁哈希，也不读取源码里的
   `Cargo.lock`：它校验 provenance 里的 ABI、vendored 头哈希、`Cargo.lock` 哈希字段与运行库哈希；
   传入 `--apk` 时才额外校验 APK 内运行库字节。只有严格来源校验（`--source-root` **或**

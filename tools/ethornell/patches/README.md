@@ -49,16 +49,25 @@ python3 tools/ethornell/verify_provenance.py --local-static \
 本目录的补丁由 `.gitattributes` 固定为 LF：上面的 `git apply` 作用在 LF 的 Rust 源码上，
 CRLF 补丁会因上下文行尾不匹配而失败（`patch -p1` 会自行剥掉 CR 容错，`git apply` 不会）。
 
-补丁文件本身**不在** provenance 的哈希清单里：`verify_provenance.py` 比对的是随源码入库的
+provenance 的 `local_patches` 字段**记录**了本地补丁路径和 SHA-256；但 `verify_provenance.py` 不会读取或比对这些条目，
+因此补丁哈希虽被记录，尚未由该校验器验证。校验器比对的是随源码入库的
 `Cargo.lock` 与 vendored 的 `engine/src/main/cpp/ethornell_android.h`，后者由根 `.gitattributes`
 按完整路径钉住。`--local-static` 不读本地补丁、也不比对补丁哈希，且不读取源码里的 `Cargo.lock`（只比较 provenance 中的两个锁文件哈希字段）；只有严格来源校验（`--source-root`）会遍历源码并比对入库文件。不要把静态校验当成补丁或锁文件的完整性校验。
 
-该属性只影响之后的检出，不重写已有工作区。旧检出若补丁仍是 CRLF，先确认
-`git status --short tools/ethornell/patches` 并备份本地修改（暂存区与工作区都要留），
-然后只恢复工作区的已跟踪文件：
+该属性只影响之后的检出，不重写已有工作区。旧检出若补丁仍是 CRLF，先检查状态。只有确认路径无暂存、未暂存或
+未跟踪改动，才原地恢复；若有任何本地改动，先备份并在新的干净 worktree 执行 LF 迁移，保留原工作区：
 
 ```bash
+git status --short -- tools/ethornell/patches
 git restore --worktree --source=HEAD -- tools/ethornell/patches
+```
+
+若存在本地改动，只备份，不要在原工作区执行后面的 restore / renormalize。分别保存暂存差异和未暂存差异，
+并单独复制未跟踪补丁：
+
+```bash
+git diff --cached -- tools/ethornell/patches > /tmp/index-before-restore.patch
+git diff -- tools/ethornell/patches > /tmp/worktree.patch
 ```
 
 `git restore` 只写该路径下的已跟踪文件：目录里被 `.git/info/exclude` 忽略的未跟踪补丁不会被删，
@@ -70,13 +79,13 @@ git restore --worktree --source=HEAD -- tools/ethornell/patches
   `git ls-files -z -- 'tools/ethornell/patches/*.patch' | xargs -0 grep -lU $'\r'`，
   仍有输出就用 `git checkout-index -f -- <文件>` 从索引强制重写。
 - 若这些补丁上有**暂存修改**，`--source=HEAD` 会让工作区与索引不一致、暂存新增的文件从工作区消失；
-  而 `git add --renormalize` 会把工作区内容一起暂存。顺序必须是「先冻结未暂存改动，再规范索引」：
-  先 `git diff -- tools/ethornell/patches > /tmp/worktree.patch` 存未暂存改动，
+  而 `git add --renormalize` 会把工作区内容一起暂存。因此这些迁移命令只用于新的干净 worktree；原工作区保持不动：
+  在新 worktree 中
   `git ls-files -z -- tools/ethornell/patches | xargs -0 git checkout-index -f --` 让工作区回到索引，
   `git add --renormalize -- tools/ethornell/patches` 把 CRLF blob 规范成 LF，
   再 `git ls-files -z -- tools/ethornell/patches | xargs -0 git checkout-index -f --` 写回工作区，
-  最后 `[ -s /tmp/worktree.patch ] && git apply --check /tmp/worktree.patch && git apply /tmp/worktree.patch`
-  回放（空补丁跳过；`--source=:0` 在 git 2.56 上不可用）。未跟踪的新补丁单独拷贝。
+  不在新 worktree 自动回放旧 diff。备份仅供人工核对并按提交意图移植；未跟踪的新补丁单独拷贝。
+  `--source=:0` 在 git 2.56 上不可用。
 
 不要用 `rm -f ... && git checkout HEAD --`（会删掉未跟踪补丁，并连带重置暂存区），也不要用
 `git reset --hard`。CMVS / Sena 与两个受检文件的恢复步骤见
