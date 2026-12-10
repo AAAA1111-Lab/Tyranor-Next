@@ -62,13 +62,13 @@ git restore --worktree --source=HEAD -- \
   git diff -- <路径> > /tmp/worktree-before-restore.patch
 
   # 2) 工作区回到索引内容（丢掉未暂存改动，已备份）；此时工作区 == 索引
-  git checkout-index -f -- <路径>
+  git ls-files -z -- <路径> | xargs -0 git checkout-index -f --
 
   # 3) 规范索引：clean 过滤把 CRLF blob 变成 LF（会改暂存内容，做完核对）
   git add --renormalize -- <路径>
 
   # 4) 把规范化后的索引写回工作区
-  git checkout-index -f -- <路径>
+  git ls-files -z -- <路径> | xargs -0 git checkout-index -f --
 
   # 5) 回放未暂存改动；空补丁直接跳过（git apply 对空文件返回 128）
   if [ -s /tmp/worktree-before-restore.patch ]; then

@@ -72,9 +72,9 @@ git restore --worktree --source=HEAD -- tools/ethornell/patches
 - 若这些补丁上有**暂存修改**，`--source=HEAD` 会让工作区与索引不一致、暂存新增的文件从工作区消失；
   而 `git add --renormalize` 会把工作区内容一起暂存。顺序必须是「先冻结未暂存改动，再规范索引」：
   先 `git diff -- tools/ethornell/patches > /tmp/worktree.patch` 存未暂存改动，
-  `git checkout-index -f -- tools/ethornell/patches` 让工作区回到索引，
+  `git ls-files -z -- tools/ethornell/patches | xargs -0 git checkout-index -f --` 让工作区回到索引，
   `git add --renormalize -- tools/ethornell/patches` 把 CRLF blob 规范成 LF，
-  再 `git checkout-index -f -- tools/ethornell/patches` 写回工作区，
+  再 `git ls-files -z -- tools/ethornell/patches | xargs -0 git checkout-index -f --` 写回工作区，
   最后 `[ -s /tmp/worktree.patch ] && git apply --check /tmp/worktree.patch && git apply /tmp/worktree.patch`
   回放（空补丁跳过；`--source=:0` 在 git 2.56 上不可用）。未跟踪的新补丁单独拷贝。
 
