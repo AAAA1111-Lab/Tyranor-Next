@@ -31,7 +31,7 @@ GPL-2.0-or-later，与本项目一致。`0001` / `0002` / `0003` / `0006` 由本
 里 review 指出的悬空指针与编码边界）。当前基线 `021536f` 上普通 `git apply` 顺序应用全部 clean，
 产物即主仓入库的 `libxsystem35.so`。
 
-验证记录随补丁一起放在 `evidence/`，路径是仓库内的相对路径，普通 checkout 即可查看：
+验证记录随补丁一起放在 `evidence/`。其中三份较早的记录引用了当时的本地探针与截图（`ain_probe.py`、`defect-attribution-*.md`、`gbk-error-dialog.png` 等），那些工件**未入库**，记录里已逐处标注；需要复核数字的以 `harness-results-20261209.md` 与 `harness/` 为准：
 
 - [evidence/xsys35-page-bounds-20261208.md](evidence/xsys35-page-bounds-20261208.md)：页边界与跳转的越界加固。
 - [evidence/ain-bounds-20261208.md](evidence/ain-bounds-20261208.md)：`.ain` 加载器按文件大小设界。

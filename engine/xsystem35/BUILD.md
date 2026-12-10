@@ -304,7 +304,7 @@ cp $BUILD/SDL2/libSDL2x.so \
 
 | 产物 | 体积（strip 后） | SHA-256 |
 | --- | --- | --- |
-| `libxsystem35.so` | 1 741 184 B（≈1.74 MB） | `3fe3b4e5234ca8c7bf1229fa89f79247e3cad6a804ee132c3a76d5f4329a292c` |
+| `libxsystem35.so` | 1 741 520 B（≈1.74 MB） | `51374d5646e9475cb8a27d8fe3505b1af540f2b3eb633cd9160aa32de2ccc219` |
 | `libSDL2x.so` | 1 476 240 B（≈1.48 MB） | `cee53fbc5fd41a895658ce98401cd6aa033ad6039b426d4401f9ac1b3caba0c1` |
 | `libSDL2_mixer_xs35.so` | 201 408 B（≈0.20 MB） | `45123e7945ec780a19c41aea102ff893ed700d417b2ea86cc3b736a587afc2fe` |
 
@@ -314,7 +314,7 @@ cp $BUILD/SDL2/libSDL2x.so \
 > 重建前后 `SDL2x` / `SDL2_mixer_xs35` 未变：同一份 SDL2 依赖与同一组 SDL2 patch，只是编译器
 > 布局略有差异时符号集合也保持一致（已核对 1232 个导出符号名逐字相同），但**入库仍保留原产物**，
 > 因为 `engine/xsystem4/scripts/build-xsys4.sh` 用 SHA-256 门禁固定了 `libSDL2x.so` 的字节
-> （`SDL2X_SO_SHA256`），换掉会连带 System4。新的 `libxsystem35.so` 对 SDL2 的 246 个未定义符号
+> （`SDL2X_SO_SHA256`），换掉会连带 System4。新的 `libxsystem35.so` 对 SDL2 的 243 个未定义符号
 > 逐个核对，全部由这两个入库产物提供，无需同步替换。
 >
 > 重构后用 `scripts/build-xsys35.sh` 新流程（fork 源码 + 外部依赖目录）从零复现验证，具体实测见 §6.4。
@@ -433,6 +433,8 @@ Gradle 同步任务）：
 字体 asset 若被 AAPT 压缩，xsystem35 读取会极慢（上游明确要求）。
 
 ### 9.1 Gradle 链路实测（AGP 9.2.1）
+
+> 下面这份 `unzip -v` 清单取自**补丁前**的产物（1 692 320 B）。当前入库产物见 §6（1 741 520 B）。
 
 ```bash
 ./gradlew :app:mergeDebugAssets --no-daemon     # BUILD SUCCESSFUL

@@ -11,9 +11,9 @@ aarch64 可执行文件，推到设备上跑，用 ASan + UBSan 抓越界与未�
 
 ## 构建
 
-需要 NDK（本仓约定 `28.0.13004108`，见 `engine/xsystem35/BUILD.md`），并用一个
-未打补丁的 xsystem35 checkout 提供 `s2utbl.h` / `gbk_table.h` 等表。先把补丁应用到
-<src>，再：
+需要 NDK（本仓约定 `28.0.13004108`，见 `engine/xsystem35/BUILD.md`）。表头 `s2utbl.h` 来自基线
+`021536f`，`gbk_table.h` 是 0004 **新建**的文件——所以先把六个补丁按序应用到 `<src>`，再从
+打完补丁的树里取 `utfsjis.c` / `s39ain.c` 和这些头，构建的就是「最终入库代码」：
 
 ```bash
 NDK=<ndk-root>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang
@@ -31,12 +31,14 @@ $CC -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
 adb push test_encoding fuzz_ain /data/local/tmp/
 adb shell chmod 755 /data/local/tmp/{test_encoding,fuzz_ain}
 adb shell /data/local/tmp/test_encoding 200000
-adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/fuzz_ain 800 /sdcard/<game>/System39.ain"
+adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/fuzz_ain 400 /sdcard/<game>/System39.ain"
 ```
 
+`fuzz_ain` 的第二个参数就是要跑多少轮位翻转（`harness-results` 里记的是 400），第三个是种子 `.ain`。
 `fuzz_ain` 需要 `s39ain.c` 的四个外部符号（`resolve_module`、`v_set_names`、
 `sys_setDefaultCharacterEncoding`、`sys_isCharacterEncodingLocked`）与 `sys_error` /
-`sys_message` —— `stubs.c` 提供后两者，其余在 `fuzz_ain.c` 里打桩。`sys_message` 的签名
+`sys_message` —— `stubs.c` 提供后两者，其余在 `fuzz_ain.c` 里打桩。**这些桩是手抄的原型，
+不是引擎的对外契约**；引擎改签名时编译器不会报错，只会变成运行期 UB。`sys_message` 的签名
 必须是 `(int lv, char *format, ...)`、`sys_error` 是 `(char *format, ...)`；写成
 `(const char *fmt, ...)` 会在格式化时崩，看起来像是加载器的问题。
 

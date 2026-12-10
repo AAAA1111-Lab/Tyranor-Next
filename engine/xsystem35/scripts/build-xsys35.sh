@@ -24,7 +24,7 @@
 #      https://github.com/Weiss-UltimateSavior/xsystem35-sdl2 到
 #      `<build-dir>/xsystem35-src` 并 checkout 固定 commit（已存在则 fetch + checkout）；
 #      随后把 `engine/xsystem35/source-patches/*.patch` 顺序应用到这份源码（上游不收这类改动，
-#      由本项目自己维护；重跑时先反向还原上次应用，再重新应用）；
+#      由本项目自己维护；重跑时回到固定 commit 的 pristine 状态再正向重放，不做反向还原）；
 #   4) cmake 配置：SDK CMake 3.31.1 + NDK r28（默认 ~/Library/Android/sdk 推导，
 #      可用 `--sdk` / `--cmake` / `--ndk` 覆盖），arm64-v8a / android-26 / c++_static / Release；
 #   5) 构建 + `llvm-strip --strip-unneeded` + 复制 3 个产物到 `--out`
@@ -336,6 +336,12 @@ if [ -d "${SOURCE_PATCH_DIR}" ]; then
         if ! command -v git >/dev/null 2>&1; then
             die "缺少 git：应用 source-patches 需要它（无法可靠判断已应用状态）"
         fi
+        if ! git -C "${SRC_DIR}" rev-parse --git-dir >/dev/null 2>&1; then
+            # 没有 .git 时 `git apply` 仍然可用，于是补丁会**原地**打进用户目录——
+            # 与「不在它上面打补丁」相反，而且第二次运行必然死在 --check 上。
+            die "--src 必须是 git checkout：${SRC_DIR}
+（source-patches 需要 git 基准与独立工作树；导出的源码副本请先 git init 或改用它处 clone）"
+        fi
         if git -C "${SRC_DIR}" rev-parse --git-dir >/dev/null 2>&1; then
             if [ -n "${SRC_DIR_EXTERNAL}" ]; then
                 # --src 交来的目录只用来校验干净、并作为补丁基准，不在它上面打补丁：
@@ -392,12 +398,26 @@ if [ "${CLEAN}" -eq 1 ]; then
 fi
 
 log "cmake 配置"
+# 把源码路径从产物里抹掉：默认会以 __FILE__ 形式嵌进字符串表（例如
+# "<build-dir>/xsystem35-work/src/microui/microui.c"），换机器或换 --build-dir
+# 就换一串字节，「同一 commit 同一产物」不成立。-ffile-prefix-map 同时覆盖
+# __FILE__ 与调试信息，-fmacro-prefix-map 覆盖宏里的 __FILE__。
+PREFIX_MAP_FLAGS="-ffile-prefix-map=${SRC_DIR}/=/xsys35/src/ -fmacro-prefix-map=${SRC_DIR}/=/xsys35/src/ \
+-ffile-prefix-map=${THIRD_PARTY_DIR}/=/xsys35/third_party/ -fmacro-prefix-map=${THIRD_PARTY_DIR}/=/xsys35/third_party/"
+# build-id 由链接器生成。实测两次构建（不同 --build-dir）只有这 20 字节不同：
+# 源码路径已被 prefix-map 抹平，其余字节全等。本项目不做基于 build-id 的符号化
+# （入库产物是 strip 过的），关掉它才能做到「同一 commit 同一字节」。
+REPRO_LINK_FLAGS="-Wl,--build-id=none"
 "${CMAKE_BIN}" -S "${HOST_CMAKE_DIR}" -B "${BUILD_TREE}" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="${NDK_DIR}/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI=arm64-v8a \
     -DANDROID_PLATFORM=android-26 \
     -DANDROID_STL=c++_static \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_C_FLAGS="${PREFIX_MAP_FLAGS}" \
+    -DCMAKE_CXX_FLAGS="${PREFIX_MAP_FLAGS}" \
+    -DCMAKE_SHARED_LINKER_FLAGS="${REPRO_LINK_FLAGS}" \
+    -DCMAKE_EXE_LINKER_FLAGS="${REPRO_LINK_FLAGS}" \
     -DXSYS35_SRC="${SRC_DIR}" \
     -DXSYS35_THIRD_PARTY_DIR="${THIRD_PARTY_DIR}"
 
@@ -436,8 +456,24 @@ log "strip（llvm-strip --strip-unneeded）"
 "${LLVM_STRIP}" --strip-unneeded "${ARTIFACTS[@]}"
 
 mkdir -p "${OUT_DIR}"
-log "复制产物到 ${OUT_DIR}"
-cp "${ARTIFACTS[@]}" "${OUT_DIR}/"
+# 默认只落 libxsystem35.so：libSDL2x.so 被 System4 的构建门禁按哈希钉住
+# （engine/xsystem4/scripts/build-xsys4.sh 的 SDL2X_SO_SHA256），本脚本产出的那份
+# 与之不同，直接覆盖会让 xsys4 的构建失败。要覆盖全套请显式传 --out 到别的目录。
+DEFAULT_OUT="$(cd "${REPO_ROOT}" && pwd -P)/engine/src/main/jniLibs/arm64-v8a"
+OUT_REAL="$(cd "${OUT_DIR}" && pwd -P)"
+if [ "${OUT_REAL}" = "${DEFAULT_OUT}" ]; then
+    log "复制产物到 ${OUT_DIR}（只落 libxsystem35.so，其余见下）"
+    for so in "${ARTIFACTS[@]}"; do
+        case "$(basename "${so}")" in
+            libxsystem35.so) cp "${so}" "${OUT_DIR}/" ;;
+        esac
+    done
+    log "未复制 libSDL2x.so / libSDL2_mixer_xs35.so：前者被 System4 的哈希门禁钉住，"
+    log "  本脚本产出的那份与之不同；需要时用 --out 指到仓库外目录再手动比对。"
+else
+    log "复制产物到 ${OUT_DIR}"
+    cp "${ARTIFACTS[@]}" "${OUT_DIR}/"
+fi
 
 echo
 echo "=================== 产物摘要 ==================="
