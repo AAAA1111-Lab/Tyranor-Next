@@ -2,7 +2,7 @@
 
 补丁：`engine/xsystem35/source-patches/0007-undecided-run-and-string-buffers.patch`
 基线：`021536f` + `0001`–`0006`，按编号顺序应用 7/7 干净（`git apply --check` / `apply` 均 exit 0）。
-入库库：`libxsystem35.so` 1 740 920 B / `05492f6823652130aad4022769fe21d0e129bca90e6d0ad1c52ee10227554e7c`（上一版 `91feca9a…` / 1 741 552 B）。补丁同时删除未接线的 `CHS.TBL` 重映射。
+入库库：`libxsystem35.so` 1 740 896 B / `947a95e38e03e40b40aadd6a88df02b409ef40404245112b00c729e632dc19aa`（上一版 `91feca9a…` / 1 741 552 B）。补丁同时删除未接线的 `CHS.TBL` 重映射。
 
 ## 要解决的问题
 
@@ -68,13 +68,13 @@ adb shell chmod 755 /data/local/tmp/test_message_run
 adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_run"
 ```
 
-## 端到端确认（同一库 `05492f68…`，iQOO V2338A / Android 17 / arm64）
+## 端到端确认（同一库 `947a95e3…`，iQOO V2338A / Android 17 / arm64）
 
 运行库身份由设备用例钉住，而不是靠"看起来对"：
 
 - `Xsystem35RuntimePackDeviceTest#runtimePackExtractsTheShippedEngineLibrary`
   走 `NativeRuntimePack.ensure(PACK_XSYSTEM)` 让应用自己解压资产包，再断言
-  `libxsystem35.so` 的 SHA-256 等于 `05492f68…`、`libSDL2x.so` 存在。
+  `libxsystem35.so` 的 SHA-256 等于 `947a95e3…`、`libSDL2x.so` 存在。
   结果 `OK (1 test)`。解压后的 `.stamp` 为 `1796909835754:1.77`。
 - 宿主 `com.core.xsys35.Xs35Activity` 用 `gamedir` 直接拉起（不经过书架），
   两次运行的截图与日志：
@@ -88,9 +88,11 @@ adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_run"
 
 已知的验收方法限制：
 
-- 宿主是 `exported="false"`，只能由 root 或被授权的调用方启动；`gamedir` 必须含
-  `*S?.ALD`（`RANCE4SA.ALD`、`R5D_SA.ALD`、`DOKI_SA.ALD` 这类名字会被 `containsScenarioScript`
-  拒绝，兰斯IV 因此没能在本条路径上跑，改用大悪司）。
+- 宿主是 `exported="false"`，只能由 root 或被授权的调用方启动；`gamedir` 必须让
+  `Xs35Activity.containsScenarioScript()` 认出一条场景档——它要求 `adisk.ald` 或「结尾 6 个字符为
+  `s` + 小写字母 + `.ald`」的文件名（如 `RANCEKSA.ALD`、`大悪司SA.ALD`）。`RANCE4SA.ALD`、`R5D_SA.ALD`
+  的名字在第 6 个字符上是数字或下划线，因此被判成"缺少场景档"而直接结束；兰斯IV 与兰斯5D 因此
+  没能在本条路径上跑，改用大悪司。这是宿主的入场检查，不是引擎的限制。
 - 直接 `am start` 时运行库包必须已由应用解压；手工铺文件会因 `.stamp` 不匹配报
   "xsystem runtime pack missing"，所以先用设备用例解压再启动。
 - 退出阶段偶发 SIGSEGV 与该补丁无关且非确定（既有结论：同库三次里 1 次干净、2 次 signal 11），

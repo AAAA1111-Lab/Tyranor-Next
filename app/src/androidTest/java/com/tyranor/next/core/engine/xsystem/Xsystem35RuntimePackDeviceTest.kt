@@ -78,8 +78,8 @@ class Xsystem35RuntimePackDeviceTest {
 
         /** Recorded in `engine/xsystem35/BUILD.md` §6; update both together. */
         const val EXPECTED_ENGINE_SHA256 =
-            "05492f6823652130aad4022769fe21d0e129bca90e6d0ad1c52ee10227554e7c"
-        const val EXPECTED_ENGINE_BYTES = 1_740_920L
+            "947a95e38e03e40b40aadd6a88df02b409ef40404245112b00c729e632dc19aa"
+        const val EXPECTED_ENGINE_BYTES = 1_740_896L
 
         val COMPANION_LIBRARIES = listOf("libSDL2x.so", "libxsystem4.so")
     }

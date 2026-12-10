@@ -16,8 +16,10 @@ aarch64 可执行文件，推到设备上跑，用 ASan + UBSan 抓越界与未�
 打完补丁的树里取 `utfsjis.c` / `s39ain.c` 和这些头，构建的就是「最终入库代码」：
 
 ```bash
-NDK=<ndk-root>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang
-CC="$NDK --target=aarch64-linux-android26"
+CLANG=<ndk-root>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang
+CC="$CLANG --target=aarch64-linux-android26"
+# 设备缺少系统 ASan 运行库时，从 clang 同目录的 lib/clang/*/lib/linux 取，不要把 $CLANG 当目录拼
+ASAN_LIB=$(dirname "$CLANG")/../lib/clang/*/lib/linux
 WORK=<临时目录>            # 拷入 src/ 下被打补丁的 .c 与依赖头
 
 # 两个生成物在源码树里都没有：config.h（由 CMake 生成）与 modules/modules.h。

@@ -269,7 +269,7 @@ NDK=~/Library/Android/sdk/ndk/28.0.13004108
 CM=~/Library/Android/sdk/cmake/3.31.1/bin/cmake
 BUILD=/tmp/xsys35-build/build               # 任意仓库外目录
 SRC=/path/to/xsystem35-sdl2                 # 固定 commit 的干净 fork checkout
-SRC_WORK="$BUILD/../xsystem35-work"        # 独立源码副本
+SRC_WORK="$BUILD/../xsystem35-work"        # 独立源码副本（下面先 cd 再取绝对路径，避免 `..` 进到产物字符串）
 DEPS=/path/to/third_party                   # 含 SDL2/freetype/SDL2_mixer/libwebp 的目录
 
 # 对 pristine SDL2 应用依赖补丁（DEPS 必须是刚解压的干净依赖）。
@@ -290,6 +290,8 @@ if [ -e "$SRC_WORK" ]; then
   [ -e "$SRC_WORK" ] && { git -C "$SRC" worktree prune; }
   [ -e "$SRC_WORK" ] && { echo "error: $SRC_WORK 已存在且不是本仓登记的 worktree，请手工删除或换 --build-dir" >&2; exit 1; }
 fi
+mkdir -p "$(dirname "$SRC_WORK")"
+SRC_WORK="$(cd "$(dirname "$SRC_WORK")" && pwd -P)/$(basename "$SRC_WORK")"
 git -C "$SRC" worktree add --force --detach "$SRC_WORK" 021536ffe8a0ec09cfd2ff6a75d276fe1744c290
 for p in "$PWD"/engine/xsystem35/source-patches/*.patch; do
   git -C "$SRC_WORK" apply --check "$p"
@@ -356,7 +358,7 @@ git -C "$SRC" worktree remove --force "$SRC_WORK"
 
 | 产物 | 体积（strip 后） | SHA-256 |
 | --- | --- | --- |
-| `libxsystem35.so` | 1 740 920 B（≈1.74 MB） | `05492f6823652130aad4022769fe21d0e129bca90e6d0ad1c52ee10227554e7c` |
+| `libxsystem35.so` | 1 740 896 B（≈1.74 MB） | `947a95e38e03e40b40aadd6a88df02b409ef40404245112b00c729e632dc19aa` |
 | `libSDL2x.so` | 1 476 240 B（≈1.48 MB） | `cee53fbc5fd41a895658ce98401cd6aa033ad6039b426d4401f9ac1b3caba0c1` |
 | `libSDL2_mixer_xs35.so` | 201 408 B（≈0.20 MB） | `45123e7945ec780a19c41aea102ff893ed700d417b2ea86cc3b736a587afc2fe` |
 
@@ -487,7 +489,7 @@ Gradle 同步任务）：
 
 ### 9.1 Gradle 链路实测（AGP 9.2.1）
 
-> 下面这份 `unzip -v` 清单取自**补丁前**的产物（1 692 320 B）。当前入库产物见 §6（1 740 920 B）。
+> 下面这份 `unzip -v` 清单取自**补丁前**的产物（1 692 320 B）。当前入库产物见 §6（1 740 896 B）。
 
 ```bash
 ./gradlew :app:mergeDebugAssets --no-daemon     # BUILD SUCCESSFUL
