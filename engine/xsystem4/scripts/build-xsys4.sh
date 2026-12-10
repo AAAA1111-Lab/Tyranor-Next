@@ -253,10 +253,18 @@ release_build_lock() {
         BUILD_LOCK_HELD=0
     fi
 }
-trap release_build_lock EXIT INT TERM
+# 清理只挂 EXIT；INT/TERM 必须真正退出，否则信号只释放锁却继续跑后续构建步骤。
+trap release_build_lock EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if ! mkdir "${BUILD_LOCK}" 2>/dev/null; then
     lock_owner=""
     [ -f "${BUILD_LOCK}/pid" ] && lock_owner="$(cat "${BUILD_LOCK}/pid" 2>/dev/null || true)"
+    # 区分「上一轮异常退出的残留」与「真的有构建在跑」：pid 已不存在时按残留处理。
+    if [ -n "${lock_owner}" ] && ! kill -0 "${lock_owner}" 2>/dev/null; then
+        die "构建目录有一把残留锁（PID ${lock_owner} 已不存在，上次构建异常退出）：${BUILD_DIR}
+确认没有构建在运行后删除 ${BUILD_LOCK} 再重试。"
+    fi
     die "构建目录正在被另一个构建使用（PID ${lock_owner:-未知}）：${BUILD_DIR}
 并发运行会重置共享源码树，使来源校验结果与实际编译的源码不对应。
 请等待该构建结束，或换一个 --build-dir。若确认没有构建在运行（上次异常退出），

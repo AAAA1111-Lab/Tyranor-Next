@@ -1,5 +1,6 @@
-# 补丁文件必须保持 LF：provenance 记录的是索引(LF)哈希，构建时也在 LF 源上应用。
-# 工作区若经 core.autocrlf 转成 CRLF，sha256 校验与 git apply 上下文都会不匹配。
+# 补丁文件必须保持 LF：verify_provenance.py 对补丁做 read_bytes() 哈希比对，
+# 工作区若经 core.autocrlf 转成 CRLF，sha256 校验必然失败。
+# 本目录只有校验器、没有应用补丁的构建脚本，不要照搬 Ethornell 的 git apply 说明。
 *.patch text eol=lf
 # 旧检出的 CRLF 补丁按 docs/standards/build-and-release.md#行尾属性与旧检出恢复 处理：
 # 先查 git status 并备份暂存/未暂存/未跟踪内容，只有确认路径干净才原地 restore；

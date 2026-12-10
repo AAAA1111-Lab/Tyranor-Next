@@ -56,18 +56,33 @@ git restore --worktree --source=HEAD -- \
   不会被删。不要用 `rm -f <目录>/*.patch` 先删再检出：那会删掉用户自己放进去的未跟踪补丁，而且
   `git checkout HEAD -- <目录>` 会连索引一起重置，暂存内容无法由备份还原。
 - **该命令只改写 git 认为已修改的文件。** 索引是 LF、工作区是 CRLF 且大小未变时，`git status`
-  可能是空的，`git restore` 不会重写这个文件。恢复后必须直接查字节，而且只查受 LF 属性约束的
-  已跟踪文件——目录里正常以 CRLF 检出的 `README.md` 不该算失败：
+  可能是空的，此时 `git restore --worktree` 与 `git checkout-index -f` **都不会重写**该文件：
+  两条命令都受 stat 缓存支配，`checkout-index -f` 的 `-f` 只覆盖「已修改」判定，不绕过内容等价
+  跳过（git 2.56 实测：索引 blob 无 CR、工作区 2 个 CR、`status` 为空时，两条命令执行后仍是 2 个 CR）。
+  恢复后必须直接查字节，且只查受 LF 属性约束的已跟踪文件——目录里正常以 CRLF 检出的
+  `README.md` 不该算失败：
 
   ```bash
   git ls-files -z -- '*.patch' \
     app/src/main/res/values/cmvs_profiles.xml \
     engine/src/main/cpp/ethornell_android.h \
   | xargs -0 grep -lU $'\r' || true        # 仍有输出 = 还是 CRLF
-  git checkout-index -f -- <文件>          # 强制从索引重写工作区（绕过 stat 缓存）
   ```
 
-  改完再按同一命令查一次，确认干净。
+  对仍有输出的文件，必须先确认该文件**没有本地改动**（`status` 为空只说明 git 认为没改，
+  不代表磁盘上是你想保留的内容），然后强制让 git 重新物化它。实测有效的是「删掉再 checkout」
+  ——文件不存在时 git 不再做内容等价比较，会按当前属性写出 LF：
+
+  ```bash
+  # 逐个文件执行；不要对整目录 rm
+  git status --short -- <文件>            # 必须为空，否则先按下面的本地改动分支备份
+  rm -f -- <文件>
+  git checkout -- <文件>                  # 按当前 .gitattributes 重新检出（LF）
+  ```
+
+  改完再按上面的 `grep -lU` 查一次，确认干净。`git cat-file blob :<文件> > <文件>` 也能得到
+  索引字节（同样实测有效），但它绕过了 clean 过滤器写工作区，之后 `status` 会显示为已修改，
+  需要再 `git add` 对齐索引；只在「删了又不想让 git 参与」时用。
 - 如果这些路径上**有任何本地修改**，只备份，不在原工作区继续自动恢复。分别保存暂存差异、未暂存差异，
   并单独复制未跟踪文件；随后在新的干净 worktree 按上方通用步骤恢复 LF：
 
