@@ -48,11 +48,30 @@ static void decode_ain(uint8_t *buf, size_t len) {
         buf[i] = (uint8_t)((buf[i] >> 6) | (buf[i] << 2));
 }
 
+/*
+ * Writes the case to disk and fails loudly if the bytes did not land.
+ *
+ * A short write (full disk, quota, ENOSPC under /data/local/tmp) used to pass
+ * silently: run_one() then parsed whatever the disk held instead of the case it
+ * had just generated, and the run reported results for input it never tested.
+ */
 static void write_file(const char *path, const uint8_t *data, size_t len) {
     FILE *f = fopen(path, "wb");
     if (!f) { perror("fopen"); exit(2); }
-    if (len) fwrite(data, 1, len, f);
-    fclose(f);
+    if (len && fwrite(data, 1, len, f) != len) {
+        fprintf(stderr, "short write: %s\n", path);
+        fclose(f);
+        exit(2);
+    }
+    if (fflush(f) != 0 || ferror(f)) {
+        fprintf(stderr, "write failed: %s\n", path);
+        fclose(f);
+        exit(2);
+    }
+    if (fclose(f) != 0) {
+        fprintf(stderr, "close failed: %s\n", path);
+        exit(2);
+    }
 }
 
 static int run_one(const char *tmp, const uint8_t *data, size_t len) {

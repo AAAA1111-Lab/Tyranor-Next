@@ -125,6 +125,15 @@ R8 release-native 动态验证使用可选的纯Java runner，见 [`../releasePr
 
 因此全新安装或 `pm clear` 后可以直接跑仪器测试，无需先手动启动一次 App；首次调用会包含 xz 解压耗时，计入各方法的 70s 硬截止。`ensure` 失败或解压后文件缺失会立即以「运行库包未就绪」断言失败，而不是等到 `dlopen`/`create` 才报错。前置要求只剩：隔离测试包 `filesDir` 可写、剩余空间满足 `NativeRuntimePack` 的预检（`asset 大小 × 7 + 16 MB`，ethornell 约 67 MB；读取不到资产大小时回退 128 MiB），且设备为 arm64-v8a。
 
+### System35 运行库身份（`Xsystem35RuntimePackDeviceTest`）
+
+`xsystem` 包没有 provenance 文件，构建期也不校验其哈希，所以库里那份 `.so` 的身份只有设备侧这一条断言。用例先 `NativeRuntimePack.ensure(context, PACK_XSYSTEM)` 让应用自己解压，再断言 `libxsystem35.so` 的 SHA-256 与字节数等于 `engine/xsystem35/BUILD.md` §6 记录值，并要求同包的 `libSDL2x.so`、`libxsystem4.so` 存在。
+
+- 参数：`-e xsys35_device_acceptance true`。没有该参数时整条用例 assumption-skip，runner 会打印 `OK (n tests)`，**skip 不得写成通过**。
+- 包名门禁：只在隔离包 `com.tyranor.next.patchtest` 上运行，否则断言失败。换库时同步改 `EXPECTED_ENGINE_SHA256` 与 `EXPECTED_ENGINE_BYTES` 两个常量。
+- 更新库后的流程：`TYRANOR_APPLICATION_ID=com.tyranor.next.patchtest ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest` → 两次 `pm install` → `am instrument -w -e xsys35_device_acceptance true -e class com.tyranor.next.core.engine.xsystem.Xsystem35RuntimePackDeviceTest <test-pkg>/androidx.test.runner.AndroidJUnitRunner`。
+- 本用例不启动游戏，因此不写存档；正文渲染要在真实样本上另行确认（见 `engine/xsystem35/source-patches/evidence/`），不要用 `gamedir` 指向正式游戏目录做验收。
+
 ## 构建与安装（由主验收者执行）
 
 沿用版本目录现有 runner 1.7.0 / ext-junit 1.3.0 / core 1.7.0，无新增 Maven 依赖。Gradle Variant API 自动生成 androidTest-only arm64 JNI probe，NDK 默认 r28 `28.0.13004108`，可用 `ANDROID_NDK_HOME` 覆盖。生成目录不会进入生产 APK；无需修改 `gradle.properties`。
