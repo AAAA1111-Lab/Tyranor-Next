@@ -46,13 +46,22 @@ python3 tools/ethornell/verify_provenance.py --local-static \
 
 ## 行尾
 
-本目录的补丁由 `.gitattributes` 固定为 LF，两个原因都要求它：
+本目录的补丁由 `.gitattributes` 固定为 LF：上面的 `git apply` 作用在 LF 的 Rust 源码上，
+CRLF 补丁会因上下文行尾不匹配而失败（`patch -p1` 会自行剥掉 CR 容错，`git apply` 不会）。
 
-1. `verify_provenance.py` 用 `patch.read_bytes()` 计算 SHA256，与 provenance 里记录的哈希比对。
-   记录的哈希对应 **LF（索引）字节**；工作区若经 `core.autocrlf` 转成 CRLF，校验必然失败。
-2. 上面的 `git apply` 命令作用在 LF 的 Rust 源码上，CRLF 补丁会因上下文行尾不匹配而失败。
+补丁文件本身**不在** provenance 的哈希清单里：`verify_provenance.py` 比对的是随源码入库的
+`Cargo.lock` 与 vendored 的 `engine/src/main/cpp/ethornell_android.h`，后者由根 `.gitattributes`
+按完整路径钉住。`--local-static` 不读本地补丁、也不比对补丁哈希，不要把它当成补丁完整性的校验。
 
 该属性只影响之后的检出，不重写已有工作区。旧检出若补丁仍是 CRLF，先确认
-`git status --short tools/ethornell/patches` 为空（非空时先备份该目录），再执行
-`rm -f tools/ethornell/patches/*.patch && git checkout HEAD -- tools/ethornell/patches`。
-不要用 `git reset --hard`，那会连带丢掉其它文件的未提交改动。
+`git status --short tools/ethornell/patches` 并备份本地修改（暂存区与工作区都要留），
+然后只恢复工作区的已跟踪文件：
+
+```bash
+git restore --worktree --source=HEAD -- tools/ethornell/patches
+```
+
+`git restore` 只写该路径下的已跟踪文件：目录里被 `.git/info/exclude` 忽略的未跟踪补丁不会被删，
+索引与暂存状态也不动。不要用 `rm -f ... && git checkout HEAD --`（会删掉未跟踪补丁，并连带
+重置暂存区），也不要用 `git reset --hard`。CMVS / Sena 与两个受检文件的恢复步骤见
+[构建、授权与发版配置](../../../docs/standards/build-and-release.md#行尾属性与旧检出恢复)。

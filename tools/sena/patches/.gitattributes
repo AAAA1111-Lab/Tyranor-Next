@@ -1,3 +1,5 @@
 # 补丁文件必须保持 LF：provenance 记录的是索引(LF)哈希，构建时也在 LF 源上应用。
 # 工作区若经 core.autocrlf 转成 CRLF，sha256 校验与 git apply 上下文都会不匹配。
 *.patch text eol=lf
+# 旧检出恢复：git restore --worktree --source=HEAD -- <本目录>（不要 rm 后 checkout），见
+# docs/standards/build-and-release.md#行尾属性与旧检出恢复
