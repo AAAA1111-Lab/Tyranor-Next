@@ -30,6 +30,24 @@ static unsigned rnd(void) {
     return (unsigned)(rng_state >> 32);
 }
 
+/*
+ * ローダは offset 4 以降の各バイトを左に 2 ビット回転してから解析する
+ * （s39ain_init の decode ループ）。だから「ファイルに書く値」は、狙った値の
+ * 逆回転（右 2 ビット）にしておかないと、パーサには別の値が届く。
+ * 例: 0x7fffffff をそのまま書くと 0xfdffffff(-33554433) になり、負数として
+ * 弾かれるだけで「正の上限」を試したことにならない。
+ */
+static void encode_ain(uint8_t *buf, size_t len) {
+    for (size_t i = 4; i < len; i++)
+        buf[i] = (uint8_t)((buf[i] << 6) | (buf[i] >> 2));
+}
+
+/* 逆変換（右 2 ビット回転）: encode_ain の逆 */
+static void decode_ain(uint8_t *buf, size_t len) {
+    for (size_t i = 4; i < len; i++)
+        buf[i] = (uint8_t)((buf[i] >> 6) | (buf[i] << 2));
+}
+
 static void write_file(const char *path, const uint8_t *data, size_t len) {
     FILE *f = fopen(path, "wb");
     if (!f) { perror("fopen"); exit(2); }
@@ -55,6 +73,14 @@ int main(int argc, char **argv) {
     uint8_t *seed = malloc(MAXINPUT);
     size_t seedlen = fread(seed, 1, MAXINPUT, f);
     fclose(f);
+    /* 種は「ファイルの中身」なので、そのまま使う。極値を仕込むときだけ decode 済みの
+       イメージ上で書き換えてから encode_ain で戻す。 */
+    if (seedlen == 0) {
+        /* 空の種で位反転ループに入ると rnd() % seedlen で harness 自身が落ちる */
+        fprintf(stderr, "seed is empty: %s\n", seed_path);
+        free(seed);
+        return 2;
+    }
     printf("seed=%s bytes=%zu\n", seed_path, seedlen);
 
     uint8_t *work = malloc(MAXINPUT);
@@ -93,7 +119,11 @@ int main(int argc, char **argv) {
     for (size_t pos = 16; pos + 4 <= limit; pos += 4) {
         for (size_t ei = 0; ei < next; ei++) {
             memcpy(work, seed, seedlen);
+            /* ファイル → デコード済みイメージ → 極値を書く → エンコードして戻す。
+               こうしないとパーサに狙った値が届かない。 */
+            decode_ain(work, seedlen);
             memcpy(work + pos, &extremes[ei], 4);
+            encode_ain(work, seedlen);
             if (run_one(tmp, work, seedlen)) acc++; else rej++;
         }
     }

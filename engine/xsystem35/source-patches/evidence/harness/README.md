@@ -22,11 +22,11 @@ WORK=<临时目录>            # 拷入 src/ 下被打补丁的 .c 与依赖头
 
 # 1) 编码层：往返 + 全码位 UTF-8 合法性 + fuzz
 $CC -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
-    -o test_encoding test_encoding.c utfsjis.c -lm
+    -o test_encoding test_encoding.c "$WORK/utfsjis.c" -lm
 
 # 2) .ain 加载器：以真实 .ain 为种子的截断/位翻转/长度字段破坏
 $CC -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
-    -o fuzz_ain fuzz_ain.c stubs.c s39ain.c utfsjis.c -lm
+    -o fuzz_ain fuzz_ain.c stubs.c "$WORK/s39ain.c" "$WORK/utfsjis.c" -lm
 
 adb push test_encoding fuzz_ain /data/local/tmp/
 adb shell chmod 755 /data/local/tmp/{test_encoding,fuzz_ain}

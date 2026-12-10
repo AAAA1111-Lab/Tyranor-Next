@@ -1,4 +1,4 @@
-From 9dc7346b9aec89b047c98f39bce36a93a7c1aea9 Mon Sep 17 00:00:00 2001
+From 49cb9887b669ef374de318519c58b1a80398afde Mon Sep 17 00:00:00 2001
 From: kk208p <kk208p@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:50:24 +0800
 Subject: [PATCH] Harden the bounds and GBK patches against the review findings
@@ -122,6 +122,12 @@ Three-state verdict
   Japanese text is also INCONCLUSIVE - one detector pass per message,
   about 130 ns - and the chance stays open.
 - cjk_looks_like_gbk remains as a YES-only wrapper for existing callers.
+
+String-variable boundaries
+- svar_getCharType used CHECKSJIS1BYTE, which only knows Shift_JIS
+  leads, so under GBK or UTF-8 it reported the wrong character width and
+  cmdf/cmd2F sliced a string mid-sequence at a script-provided position.
+  Follow advance_char(), which already handles all three encodings.
 ---
  src/cmd2F.c     |   7 ++-
  src/cmd2F60.c   |  12 ++++-
@@ -136,8 +142,8 @@ Three-state verdict
  src/s39ain.c    |  80 ++++++++++++++++++++++++----
  src/utfsjis.c   | 137 ++++++++++++++++++++++++++++++++++++++++++++----
  src/utfsjis.h   |  12 +++++
- src/variable.c  |   2 +-
- 14 files changed, 400 insertions(+), 47 deletions(-)
+ src/variable.c  |  17 ++++--
+ 14 files changed, 413 insertions(+), 49 deletions(-)
 
 diff --git a/src/cmd2F.c b/src/cmd2F.c
 index 5c7534e..5278710 100644
@@ -941,7 +947,7 @@ index 84b510e..900543f 100644
 +
 +
 diff --git a/src/variable.c b/src/variable.c
-index 15b6adf..bbc35c9 100644
+index 15b6adf..b679cd7 100644
 --- a/src/variable.c
 +++ b/src/variable.c
 @@ -70,7 +70,7 @@ void v_set_names(int count, char **names) {
@@ -953,3 +959,30 @@ index 15b6adf..bbc35c9 100644
  		return varnames[var];
  	static char buf[10];
  	sprintf(buf, "VAR%d", var);
+@@ -364,13 +364,24 @@ int svar_toVars(int no, vmvar_t *vars) {
+ 	return count;
+ }
+ 
++/*
++ * Text boundary. CHECKSJIS1BYTE only knows Shift_JIS leads (0x81-0x9F / 0xE0-0xFC), so with
++ * GBK or UTF-8 content it stops in the middle of a character: svar_getCharType would report
++ * the wrong width and cmdf/cmd2F slice the string mid-sequence. Follow the active encoding.
++ */
++static int svar_char_len(const char *p) {
++	/* advance_char が現在の符号化に合わせて 1 文字ぶん進めてくれる */
++	const char *next = advance_char(p, encoding);
++	return next > p ? (int)(next - p) : 1;
++}
++
+ int svar_getCharType(int no, int pos) {
+ 	const char *p = svar_get(no);
+ 	for (; *p && pos > 0; pos--)
+-		p += CHECKSJIS1BYTE(*p) ? 2 : 1;
++		p += svar_char_len(p);
+ 	if (!*p)
+ 		return 0;
+-	return CHECKSJIS1BYTE(*p) ? 2 : 1;
++	return svar_char_len(p);
+ }
+ 
+ void svar_replaceAll(int no, int pattern, int replacement) {

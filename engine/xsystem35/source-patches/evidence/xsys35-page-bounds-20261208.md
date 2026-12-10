@@ -8,6 +8,20 @@
 - 补丁：`<archive-repo>/evidence-xs35-bounds-20261208/0001-scenario-page-bounds.patch`（13 532 B）、`0002-fatal-error-logging.patch`（1 513 B）
 - 应用性：两个补丁在 `origin/master`（`4cabebf`）上 `git apply --check --3way` 全部 clean
 
+
+## 越界处理的两种结果（读这份记录前需要区分）
+
+补丁后并不是所有越界都会报错退出，按调用点分两类：
+
+- **致命**：`sl_getc()` 越界（页读到末尾仍没有终止符）、`sl_jmpNear` 目标越界。
+  走 `sys_error` → `exit(1)`，日志里是 `scenario read/jump out of range (...)`。
+- **非致命**：`sl_getcAt`（peek）越界返回 0；`sl_getwAt`/`sl_getdAt` 越界 WARNING + 返回 0；
+  `sl_jmpFar2` 目标越界 WARNING 后夹回页入口。
+
+所以「日志里出现 `out of range`」只覆盖第一类；第二类在日志里是 `WARNING`，而且
+`sl_jmpFar2` 的夹回会让流程继续跑到页入口。判读崩溃报告时按这个分。
+
+
 ## 1. 一句话
 
 场景解释器原先完全信任页缓冲区：`sl_getc()` 越界索引、`sl_jmpNear()` 接受任意地址、`*At` 读取无边界。
@@ -79,7 +93,7 @@ adb -s 4f47df13 shell am start -n com.tyranor.next/.ui.game.GameShortcutActivity
    即：**不加补丁的原库也会在夹具退出时崩**，只是概率不同（与堆布局有关）。此前记录的「GBK 点掉错误框后崩」「SJIS 正常退出也崩」「UTF-8 夹具 clean exit」都是这个非确定性缺陷的不同采样，不能用来判断补丁好坏。该缺陷应单开 issue 单独定位；本补丁不改变它，也不修复它。
 
    同一条结论也说明：**不能用「进程退出码」判断 xsys35 样本是否正常跑完**，只能用「运行期间有没有 `[ERROR]`/`Fatal signal`」+ 屏幕内容。
-3. `message()` 的 `char buf[512]` 与 `strbuf[512]` 仍无边界（本补丁未触发，也未修）。
+3. 原记录说 `message()` 的 `char buf[512]` 与 `strbuf[512]` 仍无边界——**这条已经过时**：0001 把两处都改成按需增长（见上文「已修复」，`message()` 上限由页长决定）。保留此注记是因为它在 2026-12-08 当时属实。
 4. `datatbl_addr` 之后的数据表解引用仍是无界裸指针（`getDataTableAdr` 只校验了取址那一步）。
 
 ## 5. 对外表述
