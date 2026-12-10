@@ -68,10 +68,12 @@ git restore --worktree --source=HEAD -- tools/ethornell/patches
   命令不会重写补丁；恢复后直接查字节：`grep -rlU $'\r' tools/ethornell/patches`，
   仍有输出就用 `git checkout-index -f -- <文件>` 从索引强制重写。
 - 若这些补丁上有**暂存修改**，`--source=HEAD` 会让工作区与索引不一致、暂存新增的文件从工作区消失。
-  先把未暂存改动存成补丁（`git diff -- tools/ethornell/patches > /tmp/worktree.patch`），
-  再 `git restore --worktree -- tools/ethornell/patches` 让工作区对齐索引（`--source=:0` 在
-  git 2.56 上不可用），最后 `git apply --check /tmp/worktree.patch && git apply /tmp/worktree.patch`
-  回放；未跟踪的新补丁单独拷贝。
+  若索引里的 blob 也是 CRLF（属性生效前就暂存过），先 `git add --renormalize -- tools/ethornell/patches`
+  把索引规范成 LF（会改暂存内容，先备份 `git diff --cached`）；再
+  `git diff -- tools/ethornell/patches > /tmp/worktree.patch` 存未暂存改动，接着
+  `git restore --worktree -- tools/ethornell/patches` 让工作区对齐索引（`--source=:0` 在 git 2.56
+  上不可用）；最后只在补丁非空时回放：`[ -s /tmp/worktree.patch ] && git apply --check /tmp/worktree.patch && git apply /tmp/worktree.patch`。
+  未跟踪的新补丁单独拷贝。
 
 不要用 `rm -f ... && git checkout HEAD --`（会删掉未跟踪补丁，并连带重置暂存区），也不要用
 `git reset --hard`。CMVS / Sena 与两个受检文件的恢复步骤见

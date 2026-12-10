@@ -49,25 +49,31 @@ git restore --worktree --source=HEAD -- \
 
   改完再查一次 CR，确认干净。
 - 如果这些路径上**有暂存修改**，`--source=HEAD` 会把工作区写回 HEAD、索引仍是暂存版本，工作区与
-  索引不一致，暂存新增的文件还会从工作区消失。要保留暂存内容，先存未暂存改动，再让工作区对齐到
-  索引（`--source=:0` 在 git 2.56 上会报 `could not resolve ':0'`，不要用），最后回放：
+  索引不一致，暂存新增的文件还会从工作区消失。要保留暂存内容，按下面顺序做（`--source=:0` 在
+  git 2.56 上会报 `could not resolve ':0'`，不要用）：
 
   ```bash
-  # 1) 先备份未暂存改动（备份必须在仓库外也能用，所以存成补丁文件）
+  # 0) 若索引里的 blob 也是 CRLF（属性生效前就暂存过），先把索引规范成 LF；
+  #    这会改暂存内容，做之前先备份 git diff --cached -- <路径>。
+  git add --renormalize -- <路径>
+
+  # 1) 备份未暂存改动（存成补丁文件，仓库外也能用）
   git diff -- <路径> > /tmp/worktree-before-restore.patch
 
-  # 2) 工作区 = 索引（保留暂存内容）
+  # 2) 工作区 = 索引（此时索引已是 LF）
   git restore --worktree -- <路径>
 
-  # 3) 回放未暂存改动
-  git apply --check /tmp/worktree-before-restore.patch
-  git apply /tmp/worktree-before-restore.patch
+  # 3) 回放未暂存改动；空补丁直接跳过（git apply 对空文件返回 128）
+  if [ -s /tmp/worktree-before-restore.patch ]; then
+    git apply --check /tmp/worktree-before-restore.patch
+    git apply /tmp/worktree-before-restore.patch
+  fi
   ```
 
   未跟踪的新补丁不在 `git diff` 里，单独拷贝备份。
 - 恢复前先看 `git status --short <路径>`；有本地修改时把暂存区（`git diff --cached -- <路径>`）
   与工作区内容都备份。不要用 `git reset --hard`，那会连带丢掉其它文件的未提交改动。
 - 恢复后先查 CR 字节再跑对应的 provenance 校验。`--local-static` 不比对补丁哈希，也不读取源码里的
-  `Cargo.lock`：它校验 provenance 里的 ABI、vendored 头哈希、`Cargo.lock` 哈希字段与运行库哈希，
-  以及随包的 ELF/依赖/包内字节。只有严格来源校验（`--source-root` **或** `--fetch-source`）会遍历
-  源码并比对入库文件；不能把静态校验当成锁文件或补丁完整性的门禁。
+  `Cargo.lock`：它校验 provenance 里的 ABI、vendored 头哈希、`Cargo.lock` 哈希字段与运行库哈希；
+  传入 `--apk` 时才额外校验 APK 内运行库字节。只有严格来源校验（`--source-root` **或**
+  `--fetch-source`）会遍历源码并比对入库文件；不能把静态校验当成锁文件或补丁完整性的门禁。
