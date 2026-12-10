@@ -1,7 +1,7 @@
 # System3.x（xsystem35-sdl2）内置引擎接入方案
 
 > 状态：**已实施（一期，2026-10-13）**
-> 上游：`kichikuou/xsystem35-sdl2`（GPL-2.0-or-later）；本地构建来源为 fork [Weiss-UltimateSavior/xsystem35-sdl2](https://github.com/Weiss-UltimateSavior/xsystem35-sdl2)（固定 commit `021536f`，SDL2 路径最远基线，上游其后 Android 迁 SDL3；主仓另有六个自维护源码补丁，见 `engine/xsystem35/source-patches/`）；**引擎与依赖源码不 vendored 进主仓**（构建时由 `engine/xsystem35/scripts/build-xsys35.sh` 准备到仓库外目录，见 `engine/xsystem35/BUILD.md`）
+> 上游：`kichikuou/xsystem35-sdl2`（GPL-2.0-or-later）；本地构建来源为 fork [Weiss-UltimateSavior/xsystem35-sdl2](https://github.com/Weiss-UltimateSavior/xsystem35-sdl2)（固定 commit `021536f`，SDL2 路径最远基线，上游其后 Android 迁 SDL3；主仓另有七个自维护源码补丁，见 `engine/xsystem35/source-patches/`）；**引擎与依赖源码不 vendored 进主仓**（构建时由 `engine/xsystem35/scripts/build-xsys35.sh` 准备到仓库外目录，见 `engine/xsystem35/BUILD.md`）
 > 结论摘要：**内置 host 路线**（SDLActivity 主循环宿主）＋ **xsystem35 及其依赖源码不 vendored 进主仓（构建时由脚本准备到仓库外）、CMake 预构建入库**（jniLibs 直打包）＋ **SDL2 2.32.10 Java 层生成到 `org.libsdl.app32` 新包**（现有 `org.libsdl.app` 为 ONS 专用的 2.26.3，其 onCreate 版本硬校验与 2.32.10 native 必然冲突，不可复用，见 §3.4）。
 > 一期范围 = 扫描识别 + 启动 + 存档镜像 + 基础显示/音频设置 + 真机验收；不含 CD 镜像安装（用户按 xsystem35 ZIP 目录格式放置游戏即可）。
 
@@ -687,4 +687,4 @@ AliceSoft System 3.x 时代的游戏按 **CD-ROM 发行**，光盘内容分两�
 7. **vendored 裁剪与体积登记**：删除非 Android 平台/测试目录（清单、引用检查与裁剪后从零重建验证见 `engine/xsystem35/BUILD.md` §2.1）；APK 增量实测约 +8.1MB（3 个 .so 3.37MB + 两份字体未压缩 6.7MB），且 `noCompress ttf/otf` 使既有 `DroidSansFallback.ttf` 也变为 Stored（release 预计 +13–14MB，超出 §3.3 的 4–6MB 预估）；属 xsystem35 字体读取性能的硬需求取舍。
 8. **宿主横屏强制**：xsystem35 的 resizable 窗口 + 未设 `SDL_HINT_ORIENTATIONS` 使上游 SDL 请求 FULL_USER（受系统旋转锁影响，锁竖屏时游戏竖屏信箱化）；`Xs35Activity` 覆盖 `setOrientationBis` 始终请求 sensorLandscape（真机复验：锁定竖屏与自动旋转两种状态下均横屏）。
 9. **运行期系统弹窗统一到引擎层 `KrDialogStyle`**（KRKR/Artemis 共用）：覆盖 app32 `messageboxCreateAndShow`（引擎错误/提示消息框）并将 `inputString`/`inputNumber` 改用统一样式；`KrDialogStyle` 新增 `showNumberBox` 数值输入入口（加法）。
-10. **引擎与依赖源码不 vendored 进主仓**：来源为 fork `Weiss-UltimateSavior/xsystem35-sdl2`（固定 commit `021536f`；另有六个自维护源码补丁），依赖由 `scripts/build-xsys35.sh` 按 SHA1 下载到仓库外构建目录；主仓保留预构建 .so、`android-host` 构建剧本、`patches`（SDL2 依赖）、`source-patches`（引擎自身）、app32 生成脚本与 BUILD.md；内置字体（MTLc3m/mincho）改为直接提交 `engine/src/main/assets/`；原 vendored 目录（约 65MB）已删除。
+10. **引擎与依赖源码不 vendored 进主仓**：来源为 fork `Weiss-UltimateSavior/xsystem35-sdl2`（固定 commit `021536f`；另有七个自维护源码补丁），依赖由 `scripts/build-xsys35.sh` 按 SHA1 下载到仓库外构建目录；主仓保留预构建 .so、`android-host` 构建剧本、`patches`（SDL2 依赖）、`source-patches`（引擎自身）、app32 生成脚本与 BUILD.md；内置字体（MTLc3m/mincho）改为直接提交 `engine/src/main/assets/`；原 vendored 目录（约 65MB）已删除。

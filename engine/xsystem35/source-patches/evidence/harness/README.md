@@ -12,13 +12,17 @@ aarch64 可执行文件，推到设备上跑，用 ASan + UBSan 抓越界与未�
 ## 构建
 
 需要 NDK（本仓约定 `28.0.13004108`，见 `engine/xsystem35/BUILD.md`）。表头 `s2utbl.h` 来自基线
-`021536f`，`gbk_table.h` 是 0004 **新建**的文件——所以先把六个补丁按序应用到 `<src>`，再从
+`021536f`，`gbk_table.h` 是 0004 **新建**的文件——所以先把七个补丁按序应用到 `<src>`，再从
 打完补丁的树里取 `utfsjis.c` / `s39ain.c` 和这些头，构建的就是「最终入库代码」：
 
 ```bash
 NDK=<ndk-root>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang
 CC="$NDK --target=aarch64-linux-android26"
 WORK=<临时目录>            # 拷入 src/ 下被打补丁的 .c 与依赖头
+
+# 两个生成物在源码树里都没有：config.h（由 CMake 生成）与 modules/modules.h。
+BUILD=<用 build-xsys35.sh 配置过一次的构建树>
+cp "$BUILD/xsystem35/config.h" "$WORK/config.h"   # portab.h 会 include 它
 
 # 1) 编码层：往返 + 全码位 UTF-8 合法性 + fuzz
 $CC -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
@@ -74,3 +78,8 @@ adb shell "cd /data/local/tmp && LD_LIBRARY_PATH=/data/local/tmp ./test_encoding
   在 Shift_JIS 里没有对应码位的字符，回编成 `?`。非法输入进、非法输出出，不影响正常文本。
 - **重复码位**：同一个 Unicode 在 Shift_JIS 里有多于一个编码（NEC/IBM 扩展），回编取其中一个，
   往返不逐字节相等但字符相同。
+## 未决游程的判定（0007）
+
+`test_message_run.c` 覆盖 `cjk_run_reads_as_gbk()`：两个以上「GBK 首字节 + ASCII 尾字节」的歧义对、
+且每对后面还接正文时，这条消息按 GBK 解码；半角假名紧跟 ASCII 数字必须保持 Shift_JIS。
+构建方式同上（同样需要 `config.h`），只有 `test_encoding` 接受迭代次数参数。

@@ -4,7 +4,7 @@
 样本来源：AliceHub 分发的汉化版，PC 归档后 `adb push` 到 `/sdcard/Test/<slug>`；
 TYN 直接把 `/sdcard/AliceHub/games` 也加成了扫描根。
 
-## 运行库身份（两轮，务必区分）
+## 运行库身份（十二轮，务必区分）
 
 | 轮次 | `libxsystem35.so` | 补丁 | 测了什么 |
 | --- | --- | --- | --- |
@@ -18,11 +18,31 @@ TYN 直接把 `/sdcard/AliceHub/games` 也加成了扫描根。
 | 第八轮 | `3fe3b4e5…`（1 741 184 B） | `0001`–`0006`（锁定会话早退、注释纠正） | 兰斯IV 标题/菜单/正文对话 |
 | 第九轮 | `51374d56…`（1 741 520 B） | `0001`–`0006`（三态判定；构建可复现） | 兰斯IV 标题/菜单/正文对话 |
 | 第十轮 | `c5f46235…`（1 741 568 B） | `0001`–`0006`（合法 UTF-8 不再判成确定 NO） | 兰斯IV 正文对话 |
-| 第十一轮 | `91feca9a…`（1 741 552 B，**当前入库产物**） | `0001`–`0006`（低 trail 不再判成确定 NO） | 兰斯IV 正文对话 |
+| 第十一轮 | `91feca9a…`（1 741 552 B） | `0001`–`0006`（低 trail 不再判成确定 NO） | 兰斯IV 正文对话 |
+| 第十二轮 | `05492f68…`（1 740 920 B，**当前入库产物**） | `0001`–`0007`（未决游程按 GBK 配对、连续取串悬垂指针、删除未接线 CHS.TBL） | 大悪司（GBK）正文中文、`xsys35-real`（SJIS）正文日文 |
 
-入库存的是第十一轮那一版。前十轮只作对照，不是入库身份。
+入库存的是第十二轮那一版。前十一轮只作对照，不是入库身份。
 
-## 第十一轮（`91feca9a…`，当前入库产物）
+## 第十二轮（`05492f68…`，当前入库产物）
+
+- 这一轮解决兔子指出的两条全局问题：
+  - **未决游程**：GBK 首字节落在 `0xA1–0xDF`、尾字节是 ASCII 时，Shift_JIS 会在尾字节处结束游程，
+    剩下的正文被交给命令解析器——#266 的崩溃机制在"判定不出来"时仍然存在。现在这一条消息
+    按 GBK 配对解码（不锁编码，下一条重新判定），判定规则在 `cjk_run_reads_as_gbk()` 里，
+    由 `harness/test_message_run.c` 在设备上 17 例覆盖（含含空格的句子与「半角假名+ASCII 数字」反例）。
+  - **连续取串**：`commands2F8A` / `commands2F8B` 保留第一个 `sl_getConstString()` 结果再取第二个，
+    `strbuf` 按需 `realloc` 后第一个指针可能失效；改为 `strdup` + 释放。
+- 另外删掉未接线的 `CHS.TBL` 重映射（`chs_tbl_*` 无调用方，`sjis2utf` 里的分支永远不会命中）。
+- 设备证据：`xsys35-real`（当前设备上为日文 SJIS 场景）正文「ガイは人間達に関心を示さず、
+  大陸の東半分を、人間達が自由に住める土地として開放した。」正确渲染；大悪司（GBK 汉化）正文
+  「在遥远的东方有一个岛国，其名日本。首都京都位于日本西部。」正确渲染。两次运行日志 `[ERROR]` 均为 0。
+  `xsys35-real` 这个 slug 在 `gbk-falsepositive-test-20261208.md` 里曾被记为 GBK 中文样本
+  （MSGI 为空、靠运行时探测），本次实测渲染为日文，说明该目录内容在两次记录之间被替换过，
+  旧记录不能当作同一身份的凭据。
+- 运行库身份由设备用例钉住：`Xsystem35RuntimePackDeviceTest#runtimePackExtractsTheShippedEngineLibrary`
+  断言 pack 内 `libxsystem35.so` 的 SHA-256 与字节数等于本行记录值，且只在隔离包上运行。\n  执行命令与输出：`am instrument -w -e xsys35_device_acceptance true -e class com.tyranor.next.core.engine.xsystem.Xsystem35RuntimePackDeviceTest#runtimePackExtractsTheShippedEngineLibrary com.tyranor.next.patchtest.test/androidx.test.runner.AndroidJUnitRunner` → `OK (1 test)`。\n  没有 `-e xsys35_device_acceptance true` 时用例 assumption-skip，runner 同样打印 `OK`，因此"跳过"不得记成通过。
+
+## 第十一轮（`91feca9a…`）
 
 - 兰斯IV 正文中文正确，零 `[ERROR]`；两个不同 `--build-dir` 重建得到同一字节。
 - 这一轮只改一处：低 trail 字节（0x40–0x7E）不再判成「确定的 NO」。GBK 扩展区后面接
@@ -72,7 +92,7 @@ TYN 直接把 `/sdcard/AliceHub/games` 也加成了扫描根。
 - 超昂天使：标题与菜单日文正确。
 - **正文对话**：点「开始」进入第一章标题画面，再连点推进到正文——两条对话
   「是,比奇大人。」「…再等一下。」均按中文正确渲染，立绘与地图背景正常。
-  这一条是当前库上的实测，不再借用第一轮 `cef11b3e…` 的证据。
+  这一条是第六轮当时的库上的实测，不是当前入库库的证据。
   菜单坐标：`(640, 200)`（「开始」行中心）、正文推进点 `(1000, 720)`。
 
 ## 第五轮（`9c6ac044…`）
@@ -134,4 +154,5 @@ ALD/ain 布局吻合。「能入库并启动」不等于「完整流程可玩」
 
 - 上述任何一款的**完整游戏流程**与**存档读写往返**。
 - 音频链路、退出路径（该引擎退出阶段有既有的非确定性 SIGSEGV，不能用退出码判定）。
-- 日文原版（非汉化）商业样本的长时间运行；本次日文样本只到标题菜单。
+- 日文原版（非汉化）商业样本的长时间运行（第十二轮只验到正文前三句，未推进章节）。
+

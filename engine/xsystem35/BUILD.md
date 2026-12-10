@@ -162,6 +162,7 @@ patch -p1 < <repo>/engine/xsystem35/patches/0002-sdl2-hidapi-jni-prefix-app32.pa
 | `0004-gbk-encoding.patch` | `CharacterEncoding` 增加 GBK；`gbk2utf`/`utf2gbk` 镜像 SJIS 那对；`codeconv` 任意两编码经 UTF-8 互转；`gbk_table.h` 单向码表、反向表首次使用时构建 |
 | `0005-gbk-integration.patch` | 三处探测点（`.ain` MSGI 表、首条执行的消息、窗口标题）接入编码判定，均在 `sys_isCharacterEncodingLocked()` 之下；`cmd_check.c` 游程解码增加 GBK 分支；字体侧优先选带简体覆盖的系统字体（以 `这` U+8FD9 判定） |
 | `0006-review-hardening.patch` | 收尾复审指出的悬空指针与编码边界（见下） |
+| `0007-undecided-run-and-string-buffers.patch` | 未决窗口：GBK 首字节 `0xA1–0xDF` 的尾字节是 ASCII 时 Shift_JIS 会提前结束游程，把正文当命令执行。`cjk_run_reads_as_gbk()` 只对这一条消息按 GBK 配对（≥2 个歧义对、每对后接正文、空格跳过、判定 YES 或「GBK 零错而 SJIS 出错」），`sys_addMsgEncoded()` 让这条消息按 GBK 渲染但不锁会话编码。另修 `commands2F8A`/`commands2F8B` 的连续取串悬垂指针，并删除未接线的 `CHS.TBL` 重映射 | `0001`、`0004`、`0005`、`0006` |
 
 `0006` 修的是复审在 `0001`/`0003`/`0004`/`0005` 里查出的具体缺陷，保持原补丁边界不变：
 
@@ -193,7 +194,7 @@ patch -p1 < <repo>/engine/xsystem35/patches/0002-sdl2-hidapi-jni-prefix-app32.pa
 不会带着半套补丁继续构建。
 
 **来源**：`0004` / `0005` 的转码与探测实现取自 [AliceHub](https://github.com/TomorrowX6/AliceHub)
-的 xsystem35（GPL-2.0-or-later，与本项目一致），`0001` / `0002` / `0003` / `0006` 由本项目编写。详见 `source-patches/README.md`。
+的 xsystem35（GPL-2.0-or-later，与本项目一致），`0001` / `0002` / `0003` / `0006` / `0007` 由本项目编写。详见 `source-patches/README.md`。
 
 ---
 
@@ -236,7 +237,7 @@ bash engine/xsystem35/scripts/build-xsys35.sh \
 ```
 
 脚本流程：依赖下载（SHA1）→ 对干净 SDL2 应用 patch → 源码（clone/checkout 固定 commit）→
-按编号顺序应用六个源码补丁 → cmake 配置 → 构建 → `llvm-strip --strip-unneeded` → 打印三个产物
+按编号顺序应用七个源码补丁 → cmake 配置 → 构建 → `llvm-strip --strip-unneeded` → 打印三个产物
 SONAME/NEEDED 与 SHA256。
 
 源码补丁的落点取决于源码来源：`--src` 交来的 checkout **只作基准**，补丁打在
@@ -355,20 +356,20 @@ git -C "$SRC" worktree remove --force "$SRC_WORK"
 
 | 产物 | 体积（strip 后） | SHA-256 |
 | --- | --- | --- |
-| `libxsystem35.so` | 1 741 552 B（≈1.74 MB） | `91feca9a2f6349600c78577c8debecd2e5588a556760710140187ac2078cf2a3` |
+| `libxsystem35.so` | 1 740 920 B（≈1.74 MB） | `05492f6823652130aad4022769fe21d0e129bca90e6d0ad1c52ee10227554e7c` |
 | `libSDL2x.so` | 1 476 240 B（≈1.48 MB） | `cee53fbc5fd41a895658ce98401cd6aa033ad6039b426d4401f9ac1b3caba0c1` |
 | `libSDL2_mixer_xs35.so` | 201 408 B（≈0.20 MB） | `45123e7945ec780a19c41aea102ff893ed700d417b2ea86cc3b736a587afc2fe` |
 
 合计 ≈ 3.41 MB（arm64，strip 后）。
 
-> `libxsystem35.so` 已按 §3.5 的六个源码补丁重建（2026-12-10，基线 `021536f`；当前入库产物身份见 §6 表）。`--src` 交来的 checkout 只作基准，实际在独立 worktree 里打补丁并构建。
+> `libxsystem35.so` 已按 §3.5 的七个源码补丁重建（2026-12-10，基线 `021536f`；当前入库产物身份见 §6 表）。`--src` 交来的 checkout 只作基准，实际在独立 worktree 里打补丁并构建。
 > 重建前后 `SDL2x` / `SDL2_mixer_xs35` 未变：同一份 SDL2 依赖与同一组 SDL2 patch，只是编译器
 > 布局略有差异时符号集合也保持一致（已核对 1232 个导出符号名逐字相同），但**入库仍保留原产物**，
 > 因为 `engine/xsystem4/scripts/build-xsys4.sh` 用 SHA-256 门禁固定了 `libSDL2x.so` 的字节
 > （`SDL2X_SO_SHA256`），换掉会连带 System4。新的 `libxsystem35.so` 对 SDL2 的 243 个未定义符号
 > 逐个核对，全部由这两个入库产物提供，无需同步替换。
 >
-> 当前的逐字节复现结论见 §6.5（两个不同 `--build-dir` 得到同一 SHA-256）。§6.4 是 2026-10-13 的历史记录，
+> 当前产物的复现与真机结论见 `source-patches/evidence/real-game-acceptance-20261209.md` 的第十二轮记录。§6.4 是 2026-10-13 的历史记录，
 > 结论只对当时的 1 692 320 B 产物成立，不能作为现入库产物的证据。
 
 ### 6.1 `llvm-readelf -d`（SONAME / NEEDED）
@@ -486,7 +487,7 @@ Gradle 同步任务）：
 
 ### 9.1 Gradle 链路实测（AGP 9.2.1）
 
-> 下面这份 `unzip -v` 清单取自**补丁前**的产物（1 692 320 B）。当前入库产物见 §6（1 741 552 B）。
+> 下面这份 `unzip -v` 清单取自**补丁前**的产物（1 692 320 B）。当前入库产物见 §6（1 740 920 B）。
 
 ```bash
 ./gradlew :app:mergeDebugAssets --no-daemon     # BUILD SUCCESSFUL
