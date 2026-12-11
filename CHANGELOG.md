@@ -4,7 +4,7 @@
 
 - 修复引擎补丁目录在 Windows `core.autocrlf=true` 下的行尾漂移与 provenance 输入校验不一致；固定来源构建默认验证 xsystem4 fork master 是否包含基线，只有本地验证可显式使用 `--allow-unsynced-fork`（该产物不可作为发版来源）。
 
-- YU-RIS 设置对齐内核 v0.5.9：新增「强制字体」与「兼容模式」（全局 + 单游戏覆盖），分别下发 `font_lock` / `compat_mode`（需宿主在 `SETTINGS` 白名单转发）；单游戏设置补齐字体选择（跟随全局 / 未选择 / 单游戏字体，#258）；YU-RIS 字体选择保存原始本地路径、不复制，路径去空白后随设置下发（无法解析本地路径或不在共享存储的来源拒绝选择）；旧版本的应用私有字体路径在加载 / 解析时按「未选择」刷新，避免升级后启动失败。
+- YU-RIS 设置对齐内核 v0.5.9：新增「强制字体」与「兼容模式」（全局 + 单游戏覆盖），分别下发 `font_lock` / `compat_mode`（需宿主 0.2.0 在 `SETTINGS` 白名单转发）；单游戏设置补齐字体选择（跟随全局 / 未选择 / 单游戏字体，#258）；YU-RIS 字体选择保存原始本地路径、不复制，路径去空白后随设置下发（无法解析本地路径或不在共享存储的来源拒绝选择）；旧版本的应用私有字体路径在加载 / 解析时按「未选择」刷新，避免升级后启动失败。
 
 - 修复 RPG Maker MV/MZ 标准存档在存在同存档位副本（`file1_1.rpgsave`、`global_2.rmmzsave` 等 `_N` 后缀）时只能转化一部分、其余永远留在标准目录的问题：检测弹窗按存档位计数，转化结果区分存档位（`converted`/`skipped`）与文件（`failed`/`duplicates`）；转化优先取规范名（PC/JoiPlay 实际读写的名字），只有副本时取修改时间较新者作代表写回引擎生效目录，其余副本移入 `original/` 并收敛回 `_1`/`_2` 连续编号（副本数单独计为 `duplicates`）；常规双向同步同样识别副本，标准侧只剩副本时会补一份规范名供 JoiPlay/PC 读取，同目录内内容不同的副本保留原位，只有两个标准目录的规范名内容冲突才隔离进 `deleted/`，Tyranor 侧删除槽位时把该槽位所有副本一并归入 `deleted/`（避免残留副本在下一轮复活已删存档），标准侧 `deleted/`/`original/` 留底也按规范名连续编号（Tyranor 侧 `original/` 保持 Tyranor 名，冲突时追加 `_N`）。转化会识别引擎读不出的目标（同步/导入按字节写入的 MZ deflate、0 字节残留、超过引擎 8 MiB 读取上限的档）并先留底再重写，空载荷/超限载荷按失败处理；全部槽位因目标已存在而跳过时提示跳过数量并说明源文件已留底（不再误报失败），真正无待转化项才提示「没有需要转化的存档」。该场景由 JVM 回归覆盖（构造夹具复现「标准目录只剩 `_1` 副本」），未做真机验收。
 
@@ -224,7 +224,7 @@
 - 接入 YU-RIS 外置宿主 APK（[`SIRENA-Core/Tyranor-Next-YU-RIS`](https://github.com/SIRENA-Core/Tyranor-Next-YU-RIS)，内核 yuris-kernel）：
   - 新增 `YurisExternalEngineModule` 与 `YurisHostContract`（包名 `com.tyranor.next.yuris`，下发 `GAME_DIR` / `TITLE` / `SETTINGS`）。YU-RIS 启动改走原生宿主，不再默认经 Winlator；未安装或版本低于 `YurisHostContract.VERSION_CODE` 时按外置模块统一流程提示下载/更新，CatSystem2 / 手动添加的 PC 仍保留 Winlator。
   - 引擎页新增「YU-RIS 引擎设置」：渲染后端（wgpu / soft）、帧率上限（30–120）、GPU 接口、双线性缩放、快照延迟、音频、文本编码（日文 CP932 / GBK / Big5 / CP949 / CP1252 / UTF-8 / 隧道）、字体文件、缺字回补、强制字体、兼容模式、帧率与引擎版本浮层、视频解码、存档压缩、虚拟光标、资产预取、调试日志；单游戏设置逐项覆盖（含字体：跟随全局 / 未选择 / 单游戏字体），未设置项跟随全局。
-  - 宿主版本要求 `YurisHostContract.VERSION_CODE = 4`（对应 yuris-kernel v0.5.5 起的启动协议）；「强制字体」「兼容模式」需要宿主在 `SETTINGS` 白名单中转发；宿主发版并在抬 `VERSION_CODE` 后，旧宿主按外置模块统一流程提示更新。字体路径去空白后下发、由宿主读取。
+  - 宿主版本要求 `YurisHostContract.VERSION_CODE = 13`（宿主 0.2.0，转发 `compat_mode` / `font_lock`；内核仍为 v0.5.9）；更老的宿主按外置模块统一流程提示更新。字体路径去空白后下发、由宿主读取。
   - YU-RIS 视频解码选项改为 `自动 / 系统媒体解码（硬解） / 外置 FFmpeg（软解） / 内置（MPEG-1）`，对应内核 v0.5.5 的 `movie_backend=auto|media|ffmpeg|builtin`。
   - 字体不再复制到游戏目录：字体路径去空白后随设置下发，读取与内核侧注册由宿主负责；YU-RIS 字体选择保存原始本地路径、不复制。旧版本保存在应用私有目录的字体路径在加载 / 解析时按「未选择」刷新，避免升级后启动失败。
   - YU-RIS 游戏不再显示「启动文件」（宿主直接消费游戏目录）；存档仍为游戏目录 `save/`，统一存档管理与 WebDAV 同步不变。

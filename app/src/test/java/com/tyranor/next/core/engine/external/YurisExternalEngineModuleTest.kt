@@ -30,10 +30,9 @@ class YurisExternalEngineModuleTest {
         assertEquals("com.tyranor.next.yuris.action.RUN", YurisExternalEngineModule.action)
         assertEquals("internal.yuris", YurisExternalEngineModule.defaultAlias)
         assertEquals(setOf("external.yuris"), YurisExternalEngineModule.supportedAliases)
-        // 4 = 协议最低要求（movie_backend 起），不是宿主当前版本：
-        // compat_mode / font_lock 需要支持它们的宿主版本，宿主发版后再抬。
-        assertEquals(4, YurisHostContract.VERSION_CODE)
-        assertEquals(4L, YurisExternalEngineModule.minimumVersionCode)
+        // 13 = 宿主 0.2.0：转发 compat_mode / font_lock 后的最低版本。
+        assertEquals(13, YurisHostContract.VERSION_CODE)
+        assertEquals(13L, YurisExternalEngineModule.minimumVersionCode)
         assertEquals(
             ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-YU-RIS", "yuris-host-"),
             YurisExternalEngineModule.updateSource,
@@ -185,12 +184,12 @@ class YurisExternalEngineModuleTest {
     @Test
     fun minimumVersionCodeIsWiredThroughLauncherCheck() {
         // 与 ShiinaRio 测试同款接线断言：模块级 minimumVersionCode 真的被启动校验消费。
-        // 4 = 协议最低要求（内核 v0.5.5 起才有 movie_backend），低于它必须判过期。
+        // 13 = 宿主 0.2.0（转发 compat_mode / font_lock），低于它必须判过期。
         assertEquals(
             ExternalEngineErrorCode.PACKAGE_OUTDATED,
-            ExternalEngineLauncher.versionCodeError(3L, YurisExternalEngineModule),
+            ExternalEngineLauncher.versionCodeError(12L, YurisExternalEngineModule),
         )
-        assertNull(ExternalEngineLauncher.versionCodeError(4L, YurisExternalEngineModule))
+        assertNull(ExternalEngineLauncher.versionCodeError(13L, YurisExternalEngineModule))
     }
 
 

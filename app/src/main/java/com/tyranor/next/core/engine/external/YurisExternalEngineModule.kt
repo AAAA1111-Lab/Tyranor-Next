@@ -34,8 +34,8 @@ object YurisExternalEngineModule : ExternalEngineModule {
 
     /**
      * 低于本版本的宿主不支持当前启动协议，按「已过期」处理并引导更新。
-     * `compat_mode` / `font_lock` 是可选新键，版本 ≥ 本值但未转发它们的宿主只会
-     * 忽略这两个键；宿主白名单转发后再抬本值（见 [YurisHostContract.VERSION_CODE]）。
+     * 13 对应宿主 0.2.0：转发 `compat_mode` / `font_lock`；更老的宿主会静默忽略
+     * 这两个键，所以不再接受（见 [YurisHostContract.VERSION_CODE]）。
      */
     override val minimumVersionCode: Long = YurisHostContract.VERSION_CODE.toLong()
 
@@ -127,10 +127,9 @@ object YurisHostContract {
      * 这里冻结的是「协议最低要求」，不是宿主当前版本：宿主发版递增自己的 versionCode，
      * 这里只在协议出现破坏性变更 / 旧宿主会静默忽略新语义时抬。
      *
-     * 待办：宿主侧在 `SETTINGS` 白名单中转发 `compat_mode` / `font_lock` 后，
-     * 把本值抬到对应 versionCode；在那之前旧宿主会忽略这两个新键。
+     * 13 = 宿主 0.2.0：`SETTINGS` 白名单转发 `compat_mode` / `font_lock`。
      */
-    const val VERSION_CODE = 4
+    const val VERSION_CODE = 13
     const val ACTION_RUN = "com.tyranor.next.yuris.action.RUN"
     const val LAUNCH_ACTIVITY = "com.tyranor.next.yuris.YurisLaunchActivity"
     const val EXTRA_GAME_DIR = "com.tyranor.next.yuris.extra.GAME_DIR"
