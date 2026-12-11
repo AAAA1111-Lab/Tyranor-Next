@@ -940,6 +940,7 @@
     <string name="engine_settings_minori_card">Minori external module</string>
     <string name="engine_settings_minori_runtime">Game settings</string>
     <string name="engine_settings_minori_follow_game">Follow in-game setting</string>
+    <string name="engine_settings_minori_restore_follow_game">Restore in-game setting</string>
     <string name="engine_settings_minori_text_speed">Unread text speed</string>
     <string name="engine_settings_minori_read_text_speed">Read text speed</string>
     <string name="engine_settings_minori_auto_speed">Auto-play speed</string>

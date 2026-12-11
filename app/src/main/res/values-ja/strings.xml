@@ -940,6 +940,7 @@
     <string name="engine_settings_minori_card">Minori 外部モジュール</string>
     <string name="engine_settings_minori_runtime">ゲーム設定</string>
     <string name="engine_settings_minori_follow_game">ゲーム内の設定に従う</string>
+    <string name="engine_settings_minori_restore_follow_game">ゲーム内の設定に戻す</string>
     <string name="engine_settings_minori_text_speed">未読テキスト速度</string>
     <string name="engine_settings_minori_read_text_speed">既読テキスト速度</string>
     <string name="engine_settings_minori_auto_speed">オート速度</string>

@@ -940,6 +940,7 @@
     <string name="engine_settings_minori_card">Minori 外置模块</string>
     <string name="engine_settings_minori_runtime">游戏设置</string>
     <string name="engine_settings_minori_follow_game">跟随游戏内设置</string>
+    <string name="engine_settings_minori_restore_follow_game">恢复跟随游戏内设置</string>
     <string name="engine_settings_minori_text_speed">未读文字速度</string>
     <string name="engine_settings_minori_read_text_speed">已读文字速度</string>
     <string name="engine_settings_minori_auto_speed">自动播放速度</string>

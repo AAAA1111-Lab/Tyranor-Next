@@ -41,7 +41,9 @@ import com.tyranor.next.theme.PageTextColor
 import com.tyranor.next.ui.common.AppSecondaryTopBar
 import com.tyranor.next.ui.common.NoRippleTextButton
 import com.tyranor.next.ui.common.TopBarIcon
+import com.tyranor.next.ui.common.motion.PressSquishDefaults
 import com.tyranor.next.ui.common.motion.ExpandVisibility
+import com.tyranor.next.ui.common.motion.pressSquish
 import com.tyranor.next.ui.common.motion.skipEntranceOnDrag
 import com.tyranor.next.ui.common.motion.staggeredEntrance
 import com.tyranor.next.ui.common.notice.AppNotice
@@ -199,28 +201,45 @@ internal fun MinoriSettingsRows(
         onChange(settings.copy(seVolume = it))
     }
 
-    val switchOptions = listOf(
-        "true" to stringResource(R.string.common_enabled),
-        "false" to stringResource(R.string.common_disabled),
-    )
+    // 三态开关：null = 全局页不下发 / 单游戏页跟随全局；未设置时开关停在宿主引擎的默认位置，摘要标明跟随对象。
+    val followGlobalAndGame = stringResource(R.string.engine_settings_follow_global_with_value, followGame)
+    val followGlobal = stringResource(R.string.engine_settings_follow_global)
+    val restoreGlobal = stringResource(R.string.engine_settings_restore_follow_global)
+    val restoreGame = stringResource(R.string.engine_settings_minori_restore_follow_game)
 
     @Composable
-    fun toggle(@StringRes label: Int, value: Boolean?, globalValue: Boolean?, onSet: (Boolean?) -> Unit) {
-        MinoriChoice(
-            label, switchOptions, value?.toString(), globalValue?.toString().orEmpty(), isOverride, followGame,
-        ) { onSet(it?.toBooleanStrictOrNull()) }
+    fun toggle(
+        @StringRes label: Int,
+        value: Boolean?,
+        globalValue: Boolean?,
+        engineDefault: Boolean,
+        onSet: (Boolean?) -> Unit,
+    ) {
+        OverrideSwitch(
+            label = stringResource(label),
+            global = globalValue ?: engineDefault,
+            override = value,
+            followSummary = when {
+                !isOverride -> followGame
+                globalValue == null -> followGlobalAndGame
+                else -> followGlobal
+            },
+            restoreText = if (isOverride) restoreGlobal else restoreGame,
+            modifier = Modifier.pressSquish(scale = PressSquishDefaults.RowScale),
+            onSet = onSet,
+        )
     }
 
-    toggle(R.string.engine_settings_minori_stop_voice, settings.stopVoiceOnAdvance, global?.stopVoiceOnAdvance) {
-        onChange(settings.copy(stopVoiceOnAdvance = it))
-    }
-    toggle(R.string.engine_settings_minori_screen_effects, settings.screenEffects, global?.screenEffects) {
+    toggle(
+        R.string.engine_settings_minori_stop_voice, settings.stopVoiceOnAdvance, global?.stopVoiceOnAdvance, false,
+    ) { onChange(settings.copy(stopVoiceOnAdvance = it)) }
+    toggle(R.string.engine_settings_minori_screen_effects, settings.screenEffects, global?.screenEffects, true) {
         onChange(settings.copy(screenEffects = it))
     }
-    toggle(R.string.engine_settings_minori_sprite_animation, settings.spriteAnimation, global?.spriteAnimation) {
+    toggle(R.string.engine_settings_minori_sprite_animation, settings.spriteAnimation, global?.spriteAnimation, true) {
         onChange(settings.copy(spriteAnimation = it))
     }
-    toggle(R.string.engine_settings_minori_quick_bar, settings.quickBar, global?.quickBar) {
+    toggle(R.string.engine_settings_minori_quick_bar, settings.quickBar, global?.quickBar, true) {
         onChange(settings.copy(quickBar = it))
     }
 }

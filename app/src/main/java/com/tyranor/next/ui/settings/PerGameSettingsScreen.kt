@@ -2988,26 +2988,35 @@ internal fun OverrideSwitch(
     global: Boolean,
     override: Boolean?,
     enabled: Boolean = true,
+    followSummary: String = stringResource(R.string.engine_settings_follow_global),
+    restoreText: String = stringResource(R.string.engine_settings_restore_follow_global),
+    modifier: Modifier = Modifier,
     onSet: (Boolean?) -> Unit,
 ) {
     Column {
         SwitchPreference(
+            modifier = modifier,
             checked = override ?: global,
             onCheckedChange = { onSet(it) },
             title = label,
-            summary = if (override == null) stringResource(R.string.engine_settings_follow_global) else null,
+            summary = if (override == null) followSummary else null,
             enabled = enabled,
         )
-        OverrideRestore(visible = override != null, enabled = enabled) { onSet(null) }
+        OverrideRestore(visible = override != null, enabled = enabled, text = restoreText) { onSet(null) }
     }
 }
 
 /** 单独设置后展开的「恢复跟随全局」，开关行与滑条行共用。 */
 @Composable
-private fun OverrideRestore(visible: Boolean, enabled: Boolean, onRestore: () -> Unit) {
+private fun OverrideRestore(
+    visible: Boolean,
+    enabled: Boolean,
+    text: String = stringResource(R.string.engine_settings_restore_follow_global),
+    onRestore: () -> Unit,
+) {
     ExpandVisibility(visible) {
         NoRippleTextButton(
-            text = stringResource(R.string.engine_settings_restore_follow_global),
+            text = text,
             enabled = enabled,
             onClick = onRestore,
         )
