@@ -229,7 +229,7 @@ MAGES. 引擎（经开源重新实现项目 impacto）由外置 Impacto 宿主 A
 - 获取与更新：引擎页 GAL 分类展示 Minori 卡片，安装链接指向 `https://github.com/SIRENA-Core/Tyranor-Next-Minori/releases/latest/download/Tyranor-Next-Minori.apk`（最低宿主版本 `versionCode 2`），接入 `ExternalEngineUpdateChecker` 检查 GitHub `v` 前缀正式发布；仓库无公开 Release 时检查安全返回无更新，不崩溃。
 - 启动协议与存档边界：主 App 不维护作品清单，任何识别为 Minori 的目录都显式拉起 `com.tyranor.next.minori` / `com.tyranor.next.minori.MinoriLaunchActivity`（Action `com.tyranor.next.minori.action.RUN`，协议版本 1），下发游戏条目标识、显示名、规范化目录、界面语言和设置 JSON，并为 `versionCode=2` 的宿主附带旧版目录与语言 extra；除游戏语言外的设置需要宿主 `versionCode` ≥ 3；作品身份、语言资源、密钥、入口与 `GAME_KEY` 由宿主决定。extra 与字段定义见 [Minori 宿主启动协议](docs/Minori宿主启动协议.md)。存档由宿主保存在应用私有目录，主 App 不提供文件存档管理或 WebDAV 同步。
 - 设置：引擎页提供全局设置，单游戏设置可逐项覆盖：游戏语言（自动 / 原版 / 汉化版）、未读与已读文字速度、自动播放速度、BGM / 语音 / 音效音量、推进时停止语音、画面效果、立绘动画、屏上快捷栏。除语言外默认「跟随游戏内设置」，不下发、不覆盖游戏里调过的值。
-- 验证状态：识别规则、启动 extra、设置序列化与单游戏覆盖由 JVM 单测覆盖，封包头规则用本机《eden*》《夏空的英仙座》《ソレヨリノ前奏詩》（含序章）实物核对。协议版本 1 尚待支持它的宿主（`versionCode` ≥ 3）做设备验收；此前旧版 extra 搭配宿主 `0.2.0-dev` 在 MuMu 上完成过扫描与启动验收。
+- 验证状态：识别规则、启动 extra、设置序列化与单游戏覆盖由 JVM 单测覆盖，封包头规则用本机《eden*》《夏空的英仙座》《ソレヨリノ前奏詩》（含序章）实物核对。主 App 侧已在 MuMu 上搭配 `versionCode=2` 宿主验收：四部作品（含汉化版与体验版）扫描识别并进入剧情，设置 JSON 随启动下发，单游戏语言切换经兼容键对宿主生效。宿主接收设置 JSON（`versionCode` ≥ 3）尚待验收。
 
 ### 第三方 APK 运行时模块
 
