@@ -8,7 +8,6 @@ import com.tyranor.next.ui.common.motion.MotionMode
 import com.tyranor.next.ui.common.motion.pressSquish
 import com.tyranor.next.ui.common.motion.pressSquishGroup
 import android.util.Log
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,8 +59,6 @@ import com.tyranor.next.core.engine.external.EmulatorLaunchStyle
 import com.tyranor.next.core.engine.external.ExternalEmulatorRegistry
 import com.tyranor.next.core.engine.external.ExternalEngineModuleRegistry
 import com.tyranor.next.core.engine.external.RpgMakerRuntimeEnvironment
-import com.tyranor.next.core.engine.external.YurisHostContract
-import com.tyranor.next.core.engine.external.YurisTranslationFiles
 import com.tyranor.next.core.game.launch.EngineLauncher
 import com.tyranor.next.core.game.model.GamePathUtils
 import com.tyranor.next.core.game.model.ScanGame
@@ -411,23 +407,19 @@ private fun PerGameSettingsView(
     var yurisOverride by remember(gid) {
         mutableStateOf(
             if (game.engine == EngineType.YURIS) {
-                PerGameSettingsStore.toYurisOverride(overrideBlob)
+                PerGameSettingsStore.toYurisOverride(overrideBlob)?.let { override ->
+                    val sanitized = override.fontFile?.let {
+                        EngineSettingsStore.sanitizeYurisFontPath(ctx, it)
+                    }
+                    if (sanitized == override.fontFile) override else override.copy(fontFile = sanitized)
+                }
             } else {
                 null
             },
         )
     }
     val yuris = yurisOverride ?: YurisOverride()
-    var importingYurisTranslate by remember(gid) { mutableStateOf(false) }
-    var exportingYurisTranslate by remember(gid) { mutableStateOf(false) }
-    // 导出目标跨进程回收保存（Uri 是 Parcelable 可入 Bundle，同 PcGameAddDialog 的 dirUri）：
-    // 宿主在独立进程生成模板，返回时若本进程已被回收重启，丢掉目标会让成功导出白跑。
-    var pendingYurisExport by rememberSaveable(gid) { mutableStateOf<Uri?>(null) }
-    // 本页新建、尚未随「保存」落盘的导入翻译文件。导入即落盘为独立文件（core 不再代管
-    // 旧文件），放弃草稿时由 DisposableEffect 删除清单内文件；保存时删除未被配置引用的
-    // 清单项。进程死亡不触发 onDispose——孤儿文件与草稿一起丢失，是既有取舍。
-    val pendingYurisTranslateFiles = remember(gid) { mutableStateListOf<String>() }
-
+    var importingYurisFont by remember(gid) { mutableStateOf(false) }
     val onsOverride = remember { mutableStateOf(PerGameSettingsStore.onsOverrideFrom(overrideBlob) ?: JSONObject()) }
     var onsScoped by remember { mutableStateOf(onsBool(onsOverride.value, "scopedsavedir")) }
     var onsStretch by remember { mutableStateOf(onsBool(onsOverride.value, "strechfull")) }
@@ -566,152 +558,28 @@ private fun PerGameSettingsView(
     val rpgm = rpgmOverride ?: RpgMakerOverride()
 
     val scope = rememberCoroutineScope()
-    // 导出绕一圈：宿主是独立 APK，拿不到这里用户新选目标 Uri 的写权限，
-    // 所以先由宿主生成模板文件并回传路径（EXTRA_EXPORT_PATH），再由本 App 复制到目标位置。
-    val yurisExportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val target = pendingYurisExport
-        pendingYurisExport = null
-        exportingYurisTranslate = false
-        if (result.resultCode == android.app.Activity.RESULT_OK && target != null) {
-            val exported = result.data?.getStringExtra(YurisHostContract.EXTRA_EXPORT_PATH)
-            // 宿主回传路径不可信（纵深防御）：可能被侧载冒牌宿主利用来读主 App 私有文件。
-            // 复制前规范化并确认落在协议导出目录 <GAME_DIR>/tyranor/export/ 内，否则按失败处理。
-            val exportDirValid = exported != null &&
-                YurisTranslationFiles.isProtocolExportPath(
-                    exported,
-                    GamePathUtils.safUriToPath(game.uri) ?: "",
-                )
-            if (exported != null && exportDirValid) {
-                scope.launch {
-                    val copied = withContext(Dispatchers.IO) {
-                        YurisTranslationFiles.copyToUri(ctx, exported, target)
-                    }
-                    AppNotice.makeText(
-                        ctx,
-                        if (copied) R.string.engine_settings_yuris_translate_export_success
-                        else R.string.engine_settings_yuris_translate_export_failed,
-                        android.widget.Toast.LENGTH_SHORT,
-                        if (copied) AppNotice.Kind.Success else AppNotice.Kind.Failure,
-                    ).show()
-                }
-            } else {
-                AppNotice.makeText(
-                    ctx,
-                    R.string.engine_settings_yuris_translate_export_failed,
-                    android.widget.Toast.LENGTH_SHORT,
-                    AppNotice.Kind.Failure,
-                ).show()
-            }
-        } else {
-            // 宿主回传的是错误码而不是文案：它是另一个 App，错误串可能非本地化或含路径，
-            // 直接显示会把技术细节丢到用户面前。未知码一并回落到通用失败文案；
-            // 码值记 warn 日志，方便报障时对线宿主版本。
-            val code = result.data?.getStringExtra(YurisHostContract.EXTRA_EXPORT_ERROR)
-            Log.w("yu-translate", "export cancelled/failed result=${result.resultCode} code=$code")
-            val messageRes = when (code) {
-                YurisHostContract.EXPORT_ERROR_NO_GAME_DIR ->
-                    R.string.engine_settings_yuris_translate_export_path_unavailable
-                else -> R.string.engine_settings_yuris_translate_export_failed
-            }
-            AppNotice.makeText(ctx, messageRes, android.widget.Toast.LENGTH_LONG, AppNotice.Kind.Failure).show()
-        }
-    }
-    val yurisExportPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri ->
-        if (uri == null || exportingYurisTranslate) return@rememberLauncherForActivityResult
-        val gameDir = GamePathUtils.safUriToPath(game.uri)
-        when {
-            gameDir == null -> AppNotice.makeText(
-                ctx,
-                R.string.engine_settings_yuris_translate_export_path_unavailable,
-                android.widget.Toast.LENGTH_SHORT,
-                AppNotice.Kind.Failure,
-            ).show()
-            !YurisTranslationFiles.hostSupportsExport(ctx) -> AppNotice.makeText(
-                ctx,
-                R.string.engine_settings_yuris_translate_export_host_required,
-                android.widget.Toast.LENGTH_SHORT,
-                AppNotice.Kind.Limit,
-            ).show()
-            else -> {
-                pendingYurisExport = uri
-                exportingYurisTranslate = true
-                runCatching { yurisExportLauncher.launch(YurisTranslationFiles.exportIntent(gameDir)) }
-                    .onFailure {
-                        exportingYurisTranslate = false
-                        pendingYurisExport = null
-                        AppNotice.makeText(
-                            ctx,
-                            R.string.engine_settings_yuris_translate_export_failed,
-                            android.widget.Toast.LENGTH_SHORT,
-                            AppNotice.Kind.Failure,
-                        ).show()
-                    }
-            }
-        }
-    }
-    // 导入即开启：翻译只有单游戏覆盖一个入口，导入动作本身的意图就是启用；
-    // 覆盖仍随「保存」一起落盘，放弃保存不会改设置。
-    val yurisTranslateLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent(),
-    ) { uri ->
-        if (uri != null && !importingYurisTranslate) {
-            importingYurisTranslate = true
+    // 单游戏字体：保存选择来源的原始本地路径（不复制），覆盖随「保存」落盘。
+    // YU-RIS 不复制文件，放弃保存只丢弃本页草稿路径，不会产生孤儿文件。
+    val yurisFontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && !importingYurisFont) {
+            importingYurisFont = true
             scope.launch {
                 try {
-                    when (val imported = YurisTranslationFiles.importToPrivate(ctx, gid, uri)) {
-                        is YurisTranslationFiles.TranslationImport.Success -> {
-                            // 从当前覆盖状态更新，不用回调捕获的快照：导入期间其它覆盖项
-                            // （fps、破译开关等）仍可编辑，完成时若整对象回写会把这段
-                            // 等待里的修改悄悄回滚。
-                            yurisOverride = (yurisOverride ?: YurisOverride()).copy(
-                                translate = true,
-                                translateFile = imported.path,
-                            )
-                            pendingYurisTranslateFiles.add(imported.path)
-                            AppNotice.makeText(
-                                ctx,
-                                R.string.engine_settings_yuris_translate_import_success,
-                                android.widget.Toast.LENGTH_SHORT,
-                                AppNotice.Kind.Success,
-                            ).show()
-                        }
-                        YurisTranslationFiles.TranslationImport.TooLarge -> AppNotice.makeText(
+                    val path = resolveYurisFontPath(ctx, uri)
+                    if (path != null) {
+                        yurisOverride = (yurisOverride ?: YurisOverride()).copy(fontFile = path)
+                    } else {
+                        AppNotice.makeText(
                             ctx,
-                            R.string.engine_settings_yuris_translate_too_large,
-                            android.widget.Toast.LENGTH_SHORT,
-                            AppNotice.Kind.Limit,
-                        ).show()
-                        YurisTranslationFiles.TranslationImport.InvalidFormat -> AppNotice.makeText(
-                            ctx,
-                            R.string.engine_settings_yuris_translate_invalid,
-                            android.widget.Toast.LENGTH_SHORT,
-                            AppNotice.Kind.Failure,
-                        ).show()
-                        YurisTranslationFiles.TranslationImport.Failed -> AppNotice.makeText(
-                            ctx,
-                            R.string.engine_settings_yuris_translate_import_failed,
+                            R.string.engine_settings_yuris_font_path_unavailable,
                             android.widget.Toast.LENGTH_SHORT,
                             AppNotice.Kind.Failure,
                         ).show()
                     }
                 } finally {
-                    importingYurisTranslate = false
+                    importingYurisFont = false
                 }
             }
-        }
-    }
-    // 离开页面 / 关闭弹窗且未走「保存」（清单为空时无副作用）：删除本页新建、尚未落盘
-    // 的导入翻译文件，避免反复「导入→放弃」在私有目录累积 16 MB 级孤儿。删除是元数据
-    // 操作，量级为个位数，主线程同步执行即可。
-    DisposableEffect(gid) {
-        onDispose {
-            val abandoned = pendingYurisTranslateFiles.toList()
-            pendingYurisTranslateFiles.clear()
-            abandoned.forEach { java.io.File(it).delete() }
         }
     }
     var importingFont by remember(gid) { mutableStateOf(false) }
@@ -934,6 +802,7 @@ private fun PerGameSettingsView(
     val yurisMovieBackendMap = yurisMovieBackendOptionsMap()
     val yurisSaveCodecMap = yurisSaveCodecOptionsMap()
     val yurisPatchMap = yurisPatchOptionsMap()
+    val yurisCompatMap = yurisCompatOptionsMap()
     val easyRpgUnlimitedLabel = stringResource(R.string.engine_settings_easyrpg_fps_unlimited)
     val engineDefault = stringResource(R.string.engine_option_engine_default)
     val builtinFont = stringResource(R.string.engine_settings_builtin_font)
@@ -1248,6 +1117,7 @@ private fun PerGameSettingsView(
         }
         // YU-RIS 覆盖只写 YU-RIS 游戏，避免 yuris_* 键进入其它游戏的覆盖 blob。
         if (game.engine == EngineType.YURIS) {
+            PerGameSettingsStore.clearLegacyYurisTranslate(ctx, gid)
             PerGameSettingsStore.setStr(
                 ctx, gid, PerGameSettingsStore.F_YURIS_FPS,
                 yuris.fps?.trim()?.toIntOrNull()
@@ -1273,17 +1143,10 @@ private fun PerGameSettingsView(
                 ctx, gid, PerGameSettingsStore.F_YURIS_PATCH,
                 yuris.patch?.takeIf { it in EngineSettingsStore.YURIS_PATCHES },
             )
-            PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_YURIS_TRANSLATE, yuris.translate)
             PerGameSettingsStore.setStr(
-                ctx, gid, PerGameSettingsStore.F_YURIS_TRANSLATE_FILE,
-                yuris.translateFile?.takeIf { it.isNotBlank() },
+                ctx, gid, PerGameSettingsStore.F_YURIS_FONT_FILE,
+                yuris.fontFile?.let { EngineSettingsStore.normalizeYurisPath(it) },
             )
-            // 保存落定：配置引用的导入文件保留，本页新建但未被引用的（导入后又再次导入的
-            // 旧候选）删除并清空清单；进入页面前已保存的翻译不在清单里，不受影响。
-            val referencedTranslateFile = yuris.translateFile?.takeIf { it.isNotBlank() }
-            val orphanTranslateFiles = pendingYurisTranslateFiles.filter { it != referencedTranslateFile }
-            pendingYurisTranslateFiles.clear()
-            orphanTranslateFiles.forEach { java.io.File(it).delete() }
             PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_YURIS_SHOW_FPS, yuris.showFps)
             PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_YURIS_SHOW_VERSION, yuris.showVersion)
             PerGameSettingsStore.setBool(
@@ -1291,6 +1154,11 @@ private fun PerGameSettingsView(
             )
             PerGameSettingsStore.setBool(
                 ctx, gid, PerGameSettingsStore.F_YURIS_FONT_FALLBACK, yuris.fontFallback,
+            )
+            PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_YURIS_FONT_LOCK, yuris.fontLock)
+            PerGameSettingsStore.setStr(
+                ctx, gid, PerGameSettingsStore.F_YURIS_COMPAT_MODE,
+                yuris.compatMode?.takeIf { it in EngineSettingsStore.YURIS_COMPAT_MODES },
             )
             PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_YURIS_PREFETCH, yuris.prefetch)
             PerGameSettingsStore.setBool(
@@ -2448,53 +2316,15 @@ private fun PerGameSettingsView(
                                 globalYuris.patch,
                                 yuris.patch,
                             ) { yurisOverride = yuris.copy(patch = it) }
-                            Text(
-                                stringResource(R.string.engine_settings_yuris_translate_section),
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            )
-                            SwitchPreference(
-                                checked = yuris.translate == true,
-                                onCheckedChange = { enabled ->
-                                    if (enabled && yuris.translateFile.isNullOrBlank()) {
-                                        // 无文件就拒绝开启翻译：操作被拒的说明，显式 Limit（资源名
-                                        // 的 need 不在推断关键词表里，不传会落 Info）
-                                        AppNotice.makeText(
-                                            ctx,
-                                            R.string.engine_settings_yuris_translate_need_file,
-                                            android.widget.Toast.LENGTH_SHORT,
-                                            AppNotice.Kind.Limit,
-                                        ).show()
-                                    } else {
-                                        yurisOverride = yuris.copy(translate = enabled)
-                                    }
-                                },
-                                title = stringResource(R.string.engine_settings_yuris_translate_enable),
-                                summary = stringResource(R.string.engine_settings_yuris_translate_summary),
-                            )
-                            ArrowPreference(
-                                title = stringResource(R.string.engine_settings_yuris_translate_import),
-                                summary = yuris.translateFile
-                                    ?.substringAfterLast('/')
-                                    ?.substringAfterLast('\\')
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?: stringResource(R.string.engine_settings_yuris_translate_none),
-                                onClick = {
-                                    if (!importingYurisTranslate) yurisTranslateLauncher.launch("*/*")
-                                },
-                                enabled = !importingYurisTranslate,
-                            )
-                            ArrowPreference(
-                                title = stringResource(R.string.engine_settings_yuris_translate_export),
-                                summary = stringResource(R.string.engine_settings_yuris_translate_export_summary),
-                                onClick = {
-                                    if (!exportingYurisTranslate) {
-                                        yurisExportPicker.launch(
-                                            YurisTranslationFiles.exportDefaultName(game.title),
-                                        )
-                                    }
-                                },
-                                enabled = !exportingYurisTranslate,
+                            OverrideFontPreference(
+                                label = stringResource(R.string.engine_settings_yuris_font),
+                                globalValue = globalYuris.fontFile,
+                                override = yuris.fontFile,
+                                // 宿主语义：font_file 为空 = 未选择字体（不加载自定义字体）。
+                                followGameDefaultLabel = stringResource(R.string.engine_settings_yuris_font_none),
+                                onSet = { yurisOverride = yuris.copy(fontFile = it) },
+                                onPick = { if (!importingYurisFont) yurisFontLauncher.launch("*/*") },
+                                enabled = !importingYurisFont,
                             )
                             OverrideSwitch(
                                 stringResource(R.string.engine_settings_yuris_show_fps),
@@ -2511,6 +2341,17 @@ private fun PerGameSettingsView(
                                 globalYuris.fontFallback,
                                 yuris.fontFallback,
                             ) { yurisOverride = yuris.copy(fontFallback = it) }
+                            OverrideSwitch(
+                                stringResource(R.string.engine_settings_yuris_font_lock),
+                                globalYuris.fontLock,
+                                yuris.fontLock,
+                            ) { yurisOverride = yuris.copy(fontLock = it) }
+                            OverrideChoice(
+                                stringResource(R.string.engine_settings_yuris_compat_mode),
+                                yurisCompatMap,
+                                globalYuris.compatMode,
+                                yuris.compatMode,
+                            ) { yurisOverride = yuris.copy(compatMode = it) }
                             OverrideChoice(
                                 stringResource(R.string.engine_settings_yuris_movie_backend),
                                 yurisMovieBackendMap,
@@ -3024,8 +2865,10 @@ private fun OverrideRestore(
 }
 
 /**
- * 覆盖版字体行（FVP）：三态——跟随全局（展示全局值）/ 跟随游戏默认 / 选择字体文件。
- * 覆盖值语义：null=跟随全局，""=跟随游戏默认，路径=自定义（App 私有字体）。
+ * 覆盖版字体行（FVP / CMVS / YU-RIS）：三态——跟随全局（展示全局值）/
+ * [followGameDefaultLabel] / 选择字体文件。覆盖值语义：null=跟随全局，
+ * ""=[followGameDefaultLabel]（FVP 等为跟随游戏默认，YU-RIS 为未选择），
+ * 路径=自定义（App 私有导入副本或原始共享存储路径，由调用方定义）。
  */
 @Composable
 private fun OverrideFontPreference(
@@ -3048,7 +2891,7 @@ private fun OverrideFontPreference(
         title = label,
         summary = summary,
         // 值落定（跟随全局 / 游戏默认 / 选中字体）时整行轻轻弹一下；
-        // 导入字体期间（调用方以 enabled = false 表示）缓缓明灭，表示正在处理
+        // 字体文件处理期间（调用方以 enabled = false 表示）缓缓明灭，表示正在处理
         modifier = Modifier
             .bounceOnChange(summary, depth = ROW_SETTLE_DEPTH)
             .breathing(active = !enabled, minAlpha = 0.6f),

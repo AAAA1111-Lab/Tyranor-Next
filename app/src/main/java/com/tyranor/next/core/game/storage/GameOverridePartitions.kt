@@ -182,8 +182,9 @@ internal object GameOverridePartitions {
     const val KEY_YURIS_MOVIE_BACKEND = "yuris_movie_backend"
     const val KEY_YURIS_SAVE_CODEC = "yuris_save_codec"
     const val KEY_YURIS_PATCH = "yuris_patch"
-    const val KEY_YURIS_TRANSLATE = "yuris_translate"
-    const val KEY_YURIS_TRANSLATE_FILE = "yuris_translate_file"
+    const val KEY_YURIS_FONT_FILE = "yuris_font_file"
+    const val KEY_YURIS_COMPAT_MODE = "yuris_compat_mode"
+    const val KEY_YURIS_FONT_LOCK = "yuris_font_lock"
     const val KEY_YURIS_SHOW_FPS = "yuris_show_fps"
     const val KEY_YURIS_SHOW_VERSION = "yuris_show_version"
     const val KEY_YURIS_BILINEAR_SCALE = "yuris_bilinear_scale"
@@ -261,8 +262,8 @@ internal object GameOverridePartitions {
         KEY_EASYRPG_DISABLE_AUDIO, KEY_EASYRPG_MUSIC_VOLUME, KEY_EASYRPG_SOUND_VOLUME,
         KEY_EASYRPG_NO_RTP, KEY_EASYRPG_PATCH_MODE, KEY_EASYRPG_TEST_PLAY,
         KEY_YURIS_FPS, KEY_YURIS_BACKEND, KEY_YURIS_GPU_BACKEND, KEY_YURIS_MOVIE_BACKEND,
-        KEY_YURIS_SAVE_CODEC, KEY_YURIS_PATCH, KEY_YURIS_TRANSLATE,
-        KEY_YURIS_TRANSLATE_FILE,
+        KEY_YURIS_SAVE_CODEC, KEY_YURIS_PATCH,
+        KEY_YURIS_FONT_FILE, KEY_YURIS_COMPAT_MODE, KEY_YURIS_FONT_LOCK,
         KEY_YURIS_SHOW_FPS, KEY_YURIS_SHOW_VERSION,
         KEY_YURIS_BILINEAR_SCALE, KEY_YURIS_FONT_FALLBACK, KEY_YURIS_PREFETCH,
         KEY_YURIS_SNAPSHOT_DEFER, KEY_YURIS_DEBUG_LOG, KEY_YURIS_MOUSE_MODE, KEY_YURIS_AUDIO,
