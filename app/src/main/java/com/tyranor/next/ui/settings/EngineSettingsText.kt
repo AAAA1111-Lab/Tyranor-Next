@@ -633,6 +633,16 @@ internal fun yurisPatchOptions(): List<Pair<String, String>> = listOf(
 @Composable
 internal fun yurisPatchOptionsMap(): Map<String, String> = yurisPatchOptions().toMap()
 
+@Composable
+internal fun yurisCompatOptions(): List<Pair<String, String>> = listOf(
+    EngineSettingsStore.YURIS_COMPAT_AUTO to stringResource(R.string.engine_settings_yuris_compat_auto),
+    EngineSettingsStore.YURIS_COMPAT_STRICT to stringResource(R.string.engine_settings_yuris_compat_strict),
+    EngineSettingsStore.YURIS_COMPAT_LOOSE to stringResource(R.string.engine_settings_yuris_compat_loose),
+)
+
+@Composable
+internal fun yurisCompatOptionsMap(): Map<String, String> = yurisCompatOptions().toMap()
+
 // ───────────────────────── RPG Maker RGSS 外置模块 ─────────────────────────
 
 /** 窗口尺寸全为尺寸字面量，无需本地化。 */

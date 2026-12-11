@@ -412,7 +412,11 @@ object EngineSettingsResolver {
             yuris = EffectiveEngineSettings.mergeYuris(
                 EngineSettingsStore.loadYuris(app),
                 PerGameSettingsStore.toYurisOverride(override),
-            ),
+            ).let { merged ->
+                merged.copy(
+                    fontFile = EngineSettingsStore.sanitizeYurisFontPath(app, merged.fontFile),
+                )
+            },
             winlator = if (
                 !ExternalEngineModuleRegistry.isExternalEngine(game.engine) &&
                 ExternalEmulatorRegistry.forEngine(game.engine)?.launchStyle == EmulatorLaunchStyle.WINLATOR_EXTERNAL

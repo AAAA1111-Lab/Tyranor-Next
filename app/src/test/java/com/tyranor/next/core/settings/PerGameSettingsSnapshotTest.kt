@@ -89,6 +89,9 @@ class PerGameSettingsSnapshotTest {
         PerGameSettingsStore.F_IMPACTO_LOG_LEVEL,
         PerGameSettingsStore.F_EASYRPG_ENCODING,
         PerGameSettingsStore.F_YURIS_FPS,
+        PerGameSettingsStore.F_YURIS_FONT_FILE,
+        PerGameSettingsStore.F_YURIS_COMPAT_MODE,
+        PerGameSettingsStore.F_YURIS_FONT_LOCK,
     ) + PerGameSettingsStore.KR_FIELDS
 
     @Test

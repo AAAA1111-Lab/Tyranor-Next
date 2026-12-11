@@ -242,8 +242,12 @@ object PerGameSettingsStore {
     const val F_YURIS_MOVIE_BACKEND = "yuris_movie_backend"
     const val F_YURIS_SAVE_CODEC = "yuris_save_codec"
     const val F_YURIS_PATCH = "yuris_patch"
-    const val F_YURIS_TRANSLATE = "yuris_translate"
-    const val F_YURIS_TRANSLATE_FILE = "yuris_translate_file"
+    const val F_YURIS_FONT_FILE = "yuris_font_file"
+    const val F_YURIS_COMPAT_MODE = "yuris_compat_mode"
+    const val F_YURIS_FONT_LOCK = "yuris_font_lock"
+    // 旧版单游戏翻译键（翻译功能已移除）：保存时清理，避免覆盖 blob 永久残留。
+    private const val LEGACY_F_YURIS_TRANSLATE = "yuris_translate"
+    private const val LEGACY_F_YURIS_TRANSLATE_FILE = "yuris_translate_file"
     const val F_YURIS_SHOW_FPS = "yuris_show_fps"
     const val F_YURIS_SHOW_VERSION = "yuris_show_version"
     const val F_YURIS_BILINEAR_SCALE = "yuris_bilinear_scale"
@@ -633,10 +637,18 @@ object PerGameSettingsStore {
         return override.takeIf { it != EasyRpgOverride() }
     }
 
+    /** 清理旧版单游戏翻译覆盖键（翻译功能已移除）。 */
+    fun clearLegacyYurisTranslate(context: Context, gameId: String) {
+        update(context, gameId) {
+            remove(LEGACY_F_YURIS_TRANSLATE)
+            remove(LEGACY_F_YURIS_TRANSLATE_FILE)
+        }
+    }
+
     /**
      * YU-RIS 外置宿主覆盖快照 → 类型化模型（缺失键 / null = 跟随全局，
      * 供 [EffectiveEngineSettings.mergeYuris] 使用）。枚举字段去空白并小写；
-     * 翻译两项不跟随全局，只在这里取到；全部缺失时返回 null 表示「无覆盖」。
+     * 全部缺失时返回 null 表示「无覆盖」。
      */
     fun toYurisOverride(json: JSONObject?): YurisOverride? {
         if (json == null) return null
@@ -653,8 +665,9 @@ object PerGameSettingsStore {
             movieBackend = strLowerOrNull(F_YURIS_MOVIE_BACKEND),
             saveCodec = strLowerOrNull(F_YURIS_SAVE_CODEC),
             patch = strLowerOrNull(F_YURIS_PATCH),
-            translate = boolOrNull(F_YURIS_TRANSLATE),
-            translateFile = rawStrOrNull(F_YURIS_TRANSLATE_FILE),
+            fontFile = rawStrOrNull(F_YURIS_FONT_FILE),
+            compatMode = strLowerOrNull(F_YURIS_COMPAT_MODE),
+            fontLock = boolOrNull(F_YURIS_FONT_LOCK),
             showFps = boolOrNull(F_YURIS_SHOW_FPS),
             showVersion = boolOrNull(F_YURIS_SHOW_VERSION),
             bilinearScale = boolOrNull(F_YURIS_BILINEAR_SCALE),

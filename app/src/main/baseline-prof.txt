@@ -11397,7 +11397,6 @@ HSPLcom/tyranor/next/core/engine/external/RenPy86ExternalEngineModule;->**(**)**
 HSPLcom/tyranor/next/core/engine/external/RpgMakerRuntimeEnvironment;->**(**)**
 HSPLcom/tyranor/next/core/engine/external/ShiinaRioExternalEngineModule;->**(**)**
 HSPLcom/tyranor/next/core/engine/external/YurisExternalEngineModule;->**(**)**
-HSPLcom/tyranor/next/core/engine/external/YurisTranslationFiles;->**(**)**
 HSPLcom/tyranor/next/core/engine/runtime/RuntimeModuleDescriptor;->**(**)**
 HSPLcom/tyranor/next/core/engine/runtime/RuntimeModuleRegistry$setEnabled$2$1;->**(**)**
 HSPLcom/tyranor/next/core/engine/runtime/RuntimeModuleSettingCardSpec;->**(**)**
