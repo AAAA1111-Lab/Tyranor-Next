@@ -89,11 +89,31 @@ static int run_one(const char *tmp, const uint8_t *data, size_t len) {
 }
 
 /* The decoded image lives for the game lifetime; isolate one fuzz case per process. */
+/* 把子进程捕获到的 stderr 回放到父进程：只在该用例异常时调用，正常用例的 loader WARNING 不刷屏。 */
+static void dump_case_log(const char *err_path) {
+    FILE *log = fopen(err_path, "r");
+    if (!log)
+        return;
+    char buf[512];
+    size_t got;
+    fputs("---- captured stderr ----\n", stderr);
+    while ((got = fread(buf, 1, sizeof buf, log)) > 0)
+        fwrite(buf, 1, got, stderr);
+    fputs("-------------------------\n", stderr);
+    fclose(log);
+}
+
 static int run_one_isolated(const char *tmp, const uint8_t *data, size_t len) {
     char case_path[128];
     int n = snprintf(case_path, sizeof case_path, "%s.%ld", tmp, (long)getpid());
     if (n < 0 || (size_t)n >= sizeof case_path) {
         fprintf(stderr, "case path too long\n");
+        return -1;
+    }
+    char err_path[160];
+    n = snprintf(err_path, sizeof err_path, "%s.err", case_path);
+    if (n < 0 || (size_t)n >= sizeof err_path) {
+        fprintf(stderr, "case log path too long\n");
         return -1;
     }
     pid_t child = fork();
@@ -103,9 +123,11 @@ static int run_one_isolated(const char *tmp, const uint8_t *data, size_t len) {
     }
     if (child == 0) {
         /* The loader WARNINGs on every rejected case; the parent keeps the counts.
+         * Capture them per case instead of discarding: sanitizer reports go to the same
+         * stream, and a run that dies of UB must not look like a clean accept/reject.
          * If redirecting fails the child must not fall back to the parent's stderr
          * (that would interleave warnings with the counters), so report as harness error. */
-        if (freopen("/dev/null", "w", stderr) == NULL)
+        if (freopen(err_path, "w", stderr) == NULL)
             _exit(12);
         int accepted = run_one(case_path, data, len);
         _exit(accepted ? 10 : 11);
@@ -118,16 +140,28 @@ static int run_one_isolated(const char *tmp, const uint8_t *data, size_t len) {
         perror("waitpid");
         return -1;
     }
+    int result;
     if (!WIFEXITED(status)) {
+        dump_case_log(err_path);
         fprintf(stderr, "case terminated abnormally (status=%d)\n", status);
-        return -1;
+        result = -1;
+    } else if (WEXITSTATUS(status) == 10) {
+        result = 1;
+    } else if (WEXITSTATUS(status) == 11) {
+        result = 0;
+    } else {
+        dump_case_log(err_path);
+        fprintf(stderr, "case harness error (exit=%d)\n", WEXITSTATUS(status));
+        result = -1;
     }
-    if (WEXITSTATUS(status) == 10)
-        return 1;
-    if (WEXITSTATUS(status) == 11)
-        return 0;
-    fprintf(stderr, "case harness error (exit=%d)\n", WEXITSTATUS(status));
-    return -1;
+    /* 成功用例的两个临时文件立即回收；失败的保留成复现材料，并把路径打出来。 */
+    if (result < 0)
+        fprintf(stderr, "reproducer kept: %s (stderr: %s)\n", case_path, err_path);
+    else {
+        unlink(err_path);
+        unlink(case_path);
+    }
+    return result;
 }
 
 int main(int argc, char **argv) {
@@ -145,7 +179,16 @@ int main(int argc, char **argv) {
     }
     size_t seedlen = fread(seed, 1, MAXINPUT, f);
     int read_err = ferror(f);
-    int too_long = !feof(f);
+    /* fread 读满缓冲区时不会置 EOF：恰好 MAXINPUT 字节的种子不能用 feof 判超限，
+     * 必须再取一个字节，只有真的多出数据才算超限。 */
+    int too_long = 0;
+    if (!read_err && seedlen == MAXINPUT && !feof(f)) {
+        int extra = fgetc(f);
+        if (extra != EOF)
+            too_long = 1;
+        else if (ferror(f))
+            read_err = 1;
+    }
     fclose(f);
     if (read_err) {
         fprintf(stderr, "read error on seed: %s\n", seed_path);

@@ -28,15 +28,15 @@ BUILD=<用 build-xsys35.sh 配置过一次的构建树>
 cp "$BUILD/xsystem35/config.h" "$WORK/config.h"   # portab.h 会 include 它
 
 # 1) 编码层：往返 + 全码位 UTF-8 合法性 + fuzz
-"${CC[@]}" -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
+"${CC[@]}" -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$WORK" \
     -o test_encoding test_encoding.c "$WORK/utfsjis.c" -lm
 
 # 2) 三态判定（YES / NO / 未决）的语义检查
-"${CC[@]}" -O1 -w -fsanitize=address,undefined -I"$WORK" \
+"${CC[@]}" -O1 -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$WORK" \
     -o test_verdict test_verdict.c "$WORK/utfsjis.c" -lm
 
 # 3) .ain 加载器：以真实 .ain 为种子的截断/位翻转/长度字段破坏
-"${CC[@]}" -O1 -g -w -fsanitize=address,undefined -I"$WORK" \
+"${CC[@]}" -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$WORK" \
     -o fuzz_ain fuzz_ain.c stubs.c "$WORK/s39ain.c" "$WORK/utfsjis.c" -lm
 
 adb push test_encoding test_verdict fuzz_ain /data/local/tmp/
@@ -109,22 +109,26 @@ SHA-256 必须匹配下方证据记录；marker 检查确认 0008 的收窄条�
 ```bash
 BASE=021536ffe8a0ec09cfd2ff6a75d276fe1744c290
 EXPECTED_CMD_CHECK_SHA256=e0c4f520198e63cbd9a26d592bc7ec76d465f6717366789a4d72c3a7782b2bed
-test "$(git -C "$WORK" rev-parse HEAD)" = "$BASE"
-test "$(sha256sum "$WORK/src/cmd_check.c" | cut -d' ' -f1)" = "$EXPECTED_CMD_CHECK_SHA256"
-grep -Fq 'if (CHECKGBK1BYTE(c0))' "$WORK/src/cmd_check.c"
-! grep -Fq 'if (CHECKGBK1BYTE(c0) || gbk_run)' "$WORK/src/cmd_check.c"
-
 CLANG=<ndk-root>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang
 CC=("$CLANG" --target=aarch64-linux-android26)
 WORK=<build-dir>/xsystem35-work
 BUILD=<build-dir>
 SDL2_INCLUDE=<build-dir>/third_party/SDL2/include
 
-"${CC[@]}" -O1 -g -fsanitize=address,undefined \
-    -ffunction-sections -fdata-sections \
-    -I"$WORK/src" -I"$WORK" -I"$BUILD/xsystem35" -I"$SDL2_INCLUDE" \
-    -o test_message_dispatch test_message_dispatch.c \
-    "$WORK/src/utfsjis.c" -Wl,--gc-sections -lm
+# 先在子 shell 里核身份，再用同一个子 shell 编译：检查失败时不会留下一个看起来
+# 「已经过身份校验」的测试程序。WORK 必须在上面的赋值之后才能用。
+(
+    set -e
+    test "$(git -C "$WORK" rev-parse HEAD)" = "$BASE"
+    test "$(sha256sum "$WORK/src/cmd_check.c" | cut -d' ' -f1)" = "$EXPECTED_CMD_CHECK_SHA256"
+    grep -Fq 'if (CHECKGBK1BYTE(c0))' "$WORK/src/cmd_check.c"
+    ! grep -Fq 'if (CHECKGBK1BYTE(c0) || gbk_run)' "$WORK/src/cmd_check.c"
+    "${CC[@]}" -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+        -ffunction-sections -fdata-sections \
+        -I"$WORK/src" -I"$WORK" -I"$BUILD/xsystem35" -I"$SDL2_INCLUDE" \
+        -o test_message_dispatch test_message_dispatch.c \
+        "$WORK/src/utfsjis.c" -Wl,--gc-sections -lm
+)
 adb push test_message_dispatch /data/local/tmp/
 adb shell chmod 755 /data/local/tmp/test_message_dispatch
 adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_dispatch"

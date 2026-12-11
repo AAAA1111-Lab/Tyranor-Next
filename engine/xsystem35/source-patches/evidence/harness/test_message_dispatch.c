@@ -17,6 +17,7 @@ int sl_index;
 
 static int probe_claim_results[4];
 static int probe_claim_calls;
+static int probe_claimed;
 static int encoding_set_calls;
 static char captured_message[1024];
 static int captured_message_calls;
@@ -46,7 +47,15 @@ bool sys_claimEncodingProbe(bool title) {
 	if (title)
 		abort();
 	int call = probe_claim_calls++;
-	return call < 4 && probe_claim_results[call] != 0;
+	/* 生产实现一旦认领成功就把该探测点的 *done 置位，同一次 message() 里后续认领必然失败。
+	 * 替身必须同样单调，否则「先失败后成功」这种生产不可达的顺序也能通过测试。 */
+	if (probe_claimed)
+		return false;
+	if (call < 4 && probe_claim_results[call] != 0) {
+		probe_claimed = 1;
+		return true;
+	}
+	return false;
 }
 
 void sys_setDefaultCharacterEncoding(CharacterEncoding encoding, bool locked) {
@@ -88,6 +97,7 @@ static void reset(const uint8_t *bytes, size_t len, CharacterEncoding encoding,
 	probe_claim_results[2] = 0;
 	probe_claim_results[3] = 0;
 	probe_claim_calls = 0;
+	probe_claimed = 0;
 	encoding_set_calls = 0;
 	captured_message[0] = '\0';
 	captured_message_calls = 0;
@@ -152,8 +162,8 @@ int main(void) {
 
 	failures += !expect("claimed undecided run keeps 0x5d after single-byte 0x80",
 		undecided_then_euro_command, sizeof(undecided_then_euro_command),
-		SHIFT_JIS, 0, 1, expected_claimed_message, sizeof(expected_claimed_message),
-		GBK, 2, 1, 0x5d);
+		SHIFT_JIS, 1, 0, expected_claimed_message, sizeof(expected_claimed_message),
+		GBK, 1, 1, 0x5d);
 	failures += !expect("already-GBK 0x80 keeps 0x5d command",
 		already_gbk, sizeof(already_gbk), GBK, 1, 1, only_euro, sizeof(only_euro),
 		GBK, 0, 0, 0x5d);

@@ -328,6 +328,11 @@ fi
 
 # ---- 3) xsystem35 源码 ------------------------------------------------------
 
+# 上游固定 commit 没有 .gitattributes，Windows 的 core.autocrlf=true 会把检出的源码转成
+# CRLF，随后 source-patches 的 git apply --check 必然失败。固定 LF 只用命令级 `-c`：
+# 写 `git config` 会改到外部 --src checkout 共享的 .git/config，让用户的仓库凭空变脏。
+LF_CONFIG=(-c core.autocrlf=false -c core.eol=lf)
+
 if [ -n "${SRC_DIR}" ]; then
     SRC_DIR="$(cd "${SRC_DIR}" && pwd)" || die "找不到 --src 目录"
     SRC_DIR_EXTERNAL=1
@@ -348,15 +353,10 @@ else
     else
         log "clone fork：${FORK_URL}"
         rm -rf "${SRC_DIR}"
-        git clone "${FORK_URL}" "${SRC_DIR}"
+        git "${LF_CONFIG[@]}" clone "${FORK_URL}" "${SRC_DIR}"
     fi
-    # 上游固定 commit 没有 .gitattributes，Windows 的 core.autocrlf=true 会把检出的源码
-    # 转成 CRLF，随后 source-patches 的 git apply --check 必然失败。自管 clone/worktree
-    # 一律固定 LF；这是仓库本地配置，不碰用户的 --src checkout。
-    git -C "${SRC_DIR}" config core.autocrlf false
-    git -C "${SRC_DIR}" config core.eol lf
-    git -C "${SRC_DIR}" checkout --detach "${FORK_COMMIT}"
-    git -C "${SRC_DIR}" reset -q --hard   # 令工作区按 LF 重新检出，清掉 CRLF 缓存
+    git "${LF_CONFIG[@]}" -C "${SRC_DIR}" checkout --detach "${FORK_COMMIT}"
+    git "${LF_CONFIG[@]}" -C "${SRC_DIR}" reset -q --hard   # 按 LF 重新检出，清掉 CRLF 缓存
     log "checkout 固定 commit：${FORK_COMMIT}"
 fi
 [ -f "${SRC_DIR}/CMakeLists.txt" ] || die "源码目录缺少 CMakeLists.txt：${SRC_DIR}"
@@ -411,12 +411,10 @@ if [ -d "${SOURCE_PATCH_DIR}" ]; then
                 base_commit="$(git -C "${SRC_DIR}" rev-parse --verify --quiet "${FORK_COMMIT}^{commit}")" || \
                     die "源码 checkout 里没有固定基线 ${FORK_COMMIT}（当前 HEAD=$(git -C "${SRC_DIR}" rev-parse --short HEAD 2>/dev/null || echo 未知)）。
 --src 必须指向含该 commit 的 checkout（本项目的 fork clone）；要构建其它基线请先 clone 对应 commit。"
-                git -C "${SRC_DIR}" worktree add --force --detach "${WORKTREE}" "${base_commit}" >/dev/null \
+                git "${LF_CONFIG[@]}" -C "${SRC_DIR}" worktree add --force --detach "${WORKTREE}" "${base_commit}" >/dev/null \
                     || die "无法在 ${WORKTREE} 建立工作树"
-                # worktree 会继承主仓库配置，但已有 CRLF 缓存块仍需重写工作区。
-                git -C "${WORKTREE}" config core.autocrlf false
-                git -C "${WORKTREE}" config core.eol lf
-                git -C "${WORKTREE}" reset -q --hard
+                # 同样用命令级 -c：写 config 会落到外部 checkout 的共享 .git/config。
+                git "${LF_CONFIG[@]}" -C "${WORKTREE}" reset -q --hard
                 SRC_DIR="${WORKTREE}"
                 log "在独立工作树里构建：${SRC_DIR}（基准 ${external_src}）"
             else

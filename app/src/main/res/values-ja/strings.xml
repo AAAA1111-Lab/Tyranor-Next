@@ -389,7 +389,7 @@
     <string name="engine_settings_xsys35_renderer_software">ソフトウェア</string>
     <string name="engine_settings_xsys35_integer_scale_title">整数倍スケーリング</string>
     <string name="engine_settings_xsys35_mute_unfocus_title">非フォーカス時にミュート</string>
-    <string name="engine_settings_xsys35_note">テキストは Shift-JIS / GBK を自動判定（UTF-8 はゲームのメッセージ表か自身の宣言が必要で、どちらも無い場合は UTF-8 と判定されません）。ゲームが自身で宣言した場合はそちらが優先。独立セーブ有効時はアプリのセーブフォルダ、無効時はゲームフォルダの save/</string>
+    <string name="engine_settings_xsys35_note">テキストは Shift-JIS / GBK を自動判定（UTF-8 はゲームのメッセージ表か自身の宣言が必要で、どちらも無い場合は UTF-8 と判定されません）。ゲームが自身で宣言した場合はそちらが優先（ただしその宣言はゲーム内再起動で失効します）。独立セーブ有効時はアプリのセーブフォルダ、無効時はゲームフォルダの save/</string>
     <string name="engine_settings_xsys35_uninstall_hint">アンインストールまたはゲーム削除時にアプリ専用セーブフォルダが消去されます</string>
     <string name="engine_settings_xsys4_title">System4 エンジン設定</string>
     <string name="engine_settings_xsys4_encoding_title">文字コード</string>

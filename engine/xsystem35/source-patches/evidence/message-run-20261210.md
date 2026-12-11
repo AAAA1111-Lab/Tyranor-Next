@@ -22,7 +22,10 @@
 1. 至少两个"首字节 `0xA1–0xDF` + ASCII 尾字节"的歧义对；
 2. 每个歧义对后面还接着正文（`>=0x80` 或空格），不是 ASCII 命令字节；
 3. 游程带有文字证据（`cjk_has_text_evidence`）；
-4. 并且要么 `cjk_gbk_verdict` 判 YES，要么「GBK 零错误而 Shift_JIS 明确出错」且 GBK 合法字数 ≥2；\n5. 空格（`0x20`）不算游程边界，跳过继续配对（否则含空格的 GBK 句子仍走旧的切断路径）。\n\n判定成立且认领成功后，会话编码切到 GBK（`sys_setDefaultCharacterEncoding(GBK, false)`，不锁）。
+4. 并且要么 `cjk_gbk_verdict` 判 YES，要么「GBK 零错误而 Shift_JIS 明确出错」且 GBK 合法字数 ≥2；
+5. 空格（`0x20`）不算游程边界，跳过继续配对（否则含空格的 GBK 句子仍走旧的切断路径）。
+
+判定成立且认领成功后，会话编码切到 GBK（`sys_setDefaultCharacterEncoding(GBK, false)`，不锁）。
 这是**会话状态**而不是单条覆盖：后续消息按 GBK 解码，不会逐条重新判定；能回到 Shift_JIS 的只有游戏
 自己声明的 `ZU` 或**应用**重新启动；游戏内重启不撤销探测切换（切换写入了 `default_encoding`，`nact_init()` 会沿用它）。不做「这一条临时用 GBK」：渲染走 `codeconv(nact->encoding)`、字体有自己的
 `encoding`、选项正文会延迟到 `]` 才绘制，任何一层没跟上都会乱码。
@@ -40,7 +43,8 @@
 | 用例 | 期望 | 结果 |
 | --- | --- | --- |
 | ASCII 尾歧义对 ×2 + GB2312 + 标点 | GBK | ok |
-| ASCII 尾歧义对 ×2 + Shift_JIS 非法对 `FD 93` | GBK | ok |\n| **含 ASCII 空格的 GBK 句子** | GBK | ok |
+| ASCII 尾歧义对 ×2 + Shift_JIS 非法对 `FD 93` | GBK | ok |
+| **含 ASCII 空格的 GBK 句子** | GBK | ok |
 | 两者叠加 | GBK | ok |
 | 只有 1 个歧义对 | Shift_JIS | ok |
 | 歧义对后紧跟 ASCII 命令字节 | Shift_JIS | ok |
@@ -70,8 +74,10 @@
 NDK=<ndk>/toolchains/llvm/prebuilt/windows-x86_64/bin/clang
 CC=("$NDK" --target=aarch64-linux-android26)
 WORK=<已应用 0001–0008 的源码树>        # 另需 config.h（取自构建树）
-"${CC[@]}" -O1 -g -w -fsanitize=address,undefined -I"$WORK/src" -I"$WORK/config" \
-    -o test_message_run test_message_run.c "$WORK/src/utfsjis.c" -lm
+HARNESS=engine/xsystem35/source-patches/evidence/harness   # 相对仓库根目录
+"${CC[@]}" -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+    -I"$WORK/src" -I"$WORK/config" \
+    -o test_message_run "$HARNESS/test_message_run.c" "$WORK/src/utfsjis.c" -lm
 adb push test_message_run /data/local/tmp/
 adb shell chmod 755 /data/local/tmp/test_message_run
 adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_run"
@@ -97,7 +103,9 @@ adb shell "ASAN_OPTIONS=detect_leaks=0 /data/local/tmp/test_message_run"
 | `daiakuji`（大悪司 汉化） | GBK | 正文全中文：「在遥远的东方有一个岛国，其名日本。首都京都位于日本西部。…」 | 0 |
 | `xsys35-real` | Shift_JIS | 正文全日文：「ガイは人間達に関心を示さず、大陸の東半分を、人間達が自由に住める土地として開放した。」 | 0 |
 
-第二行是兔子那条 Major 的直接反证：第十一至十二轮改过 GBK 判定，当前库仍不会把日文正文判成 GBK。
+第二行只是**上一版库 `947a95e3…`** 的历史观察：该库在 `xsys35-real` 上把日文正文按 Shift_JIS 渲染、0 错误行。
+当前库 `c9e48c88…` 尚未在这个样本上重跑，因此**不能**用它反证当前库的日文兼容性；也不能把单条
+半角假名用例推广成「普通日文文本不会被误切」。当前库的日文正文证据仍待补。
 
 已知的验收方法限制：
 
