@@ -59,7 +59,7 @@ internal object MinoriPazProbe {
         val header = decodeV1Layout(head) ?: return null
         if (!isValidIndexSize(header.indexSize)) return null
         val upperBound = effectiveUpperBound(head!!, fileSize, headBufferLimit)
-        if (upperBound != null && PAZ_V1_HEADER_LEN.toLong() + header.indexSize > upperBound) return null
+        if (PAZ_V1_HEADER_LEN.toLong() + header.indexSize > upperBound) return null
         return header
     }
 
@@ -100,7 +100,7 @@ internal object MinoriPazProbe {
         if (!isValidIndexSize(indexSize)) return null
         val upperBound = effectiveUpperBound(head, fileSize, headBufferLimit)
         // v0 无前缀魔数，严格要求除索引外存在数据区，避免截断或极小伪文件误判。
-        if (upperBound != null && PAZ_V0_HEADER_LEN.toLong() + indexSize >= upperBound) return null
+        if (PAZ_V0_HEADER_LEN.toLong() + indexSize >= upperBound) return null
         return PazV0Header(indexSize = indexSize, xorKey = xorKey)
     }
 
@@ -108,6 +108,7 @@ internal object MinoriPazProbe {
         coreArchiveNodes: Map<String, List<T>>,
         headOf: (T) -> ByteArray?,
         sizeOf: (T) -> Long?,
+        lengthUpTo: (T, Long) -> Long? = { _, _ -> null },
         headBufferLimit: Int = EthornellArchiveProbe.MAX_BYTES,
     ): Boolean {
         val scrNodes = coreArchiveNodes[SCRIPT_ARCHIVE_NAME].orEmpty()
@@ -120,7 +121,14 @@ internal object MinoriPazProbe {
         // 缓存本次校验已读取的头与大小，避免 v1+ -> v0 回退时重复读盘。
         val readCache = HashMap<T, Pair<ByteArray?, Long?>>()
         fun headerAndSize(node: T): Pair<ByteArray?, Long?> =
-            readCache.getOrPut(node) { headOf(node) to sizeOf(node) }
+            readCache.getOrPut(node) {
+                val head = headOf(node)
+                // 部分 SAF 提供方不给文件大小：头读满时才需要另行确认索引范围确实存在（读取量以索引上限为界）。
+                val size = sizeOf(node) ?: head?.takeIf { it.size >= headBufferLimit }
+                    ?.let { requiredLength(it) }
+                    ?.let { lengthUpTo(node, it) }
+                head to size
+            }
 
         // scr.paz 与至少 [MIN_COMPANION_COUNT] 个伴生包取值一致即成立；个别伴生包被补丁换成其他格式不影响识别。
         fun <K : Any> agrees(keyOf: (head: ByteArray?, size: Long?) -> K?): Boolean {
@@ -140,6 +148,36 @@ internal object MinoriPazProbe {
             }
     }
 
+    /** 头部声明的索引要成立所需的最小文件长度；两种版式都解不出时返回 null。 */
+    private fun requiredLength(head: ByteArray): Long? {
+        decodeV1Layout(head)?.let { header ->
+            return (PAZ_V1_HEADER_LEN + header.indexSize).takeIf { isValidIndexSize(header.indexSize) }
+        }
+        val xorKey = head[3].toInt() and 0xFF
+        val decoded = ByteArray(PAZ_V0_HEADER_LEN) { ((head[it].toInt() and 0xFF) xor xorKey).toByte() }
+        val indexSize = readLittleEndianU32(decoded, 0)
+        // v0 要求索引之外还有数据区，多确认 1 字节。
+        return (PAZ_V0_HEADER_LEN + indexSize + 1).takeIf { isValidIndexSize(indexSize) }
+    }
+
+    /** 从流里最多数到 [limit] 字节，用于大小未知时确认长度；不使用可能越过 EOF 的 skip。 */
+    fun countUpTo(input: java.io.InputStream, limit: Long): Long {
+        val buffer = ByteArray(EthornellArchiveProbe.MAX_BYTES)
+        var count = 0L
+        while (count < limit) {
+            if (Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException()
+            val read = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - count).toInt())
+            if (read < 0) break
+            if (read == 0) {
+                if (input.read() < 0) break
+                count++
+            } else {
+                count += read
+            }
+        }
+        return count
+    }
+
     private fun readLittleEndianU32(bytes: ByteArray, offset: Int): Long =
         (bytes[offset].toLong() and 0xFFL) or
             ((bytes[offset + 1].toLong() and 0xFFL) shl 8) or
@@ -151,10 +189,11 @@ internal object MinoriPazProbe {
             indexSize <= MAX_INDEX_SIZE &&
             (indexSize and 7L) == 0L
 
-    private fun effectiveUpperBound(head: ByteArray, fileSize: Long?, headBufferLimit: Int): Long? =
-        when {
-            head.size < headBufferLimit && fileSize != null -> minOf(fileSize, head.size.toLong())
-            head.size < headBufferLimit -> head.size.toLong()
-            else -> fileSize
+    /** 已证实存在的字节数：头没读满即为实际长度；读满且大小未知时，只认读到的部分。 */
+    private fun effectiveUpperBound(head: ByteArray, fileSize: Long?, headBufferLimit: Int): Long =
+        if (head.size < headBufferLimit) {
+            minOf(fileSize ?: head.size.toLong(), head.size.toLong())
+        } else {
+            fileSize ?: head.size.toLong()
         }
 }

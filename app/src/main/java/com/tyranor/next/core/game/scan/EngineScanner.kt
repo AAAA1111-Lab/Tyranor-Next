@@ -589,6 +589,17 @@ object EngineScanner {
         fun detectSeenArchive(node: SafNode): EngineType? =
             SeenArchiveProbe.detect(node.size) { resolver.openInputStream(node.uri) }
 
+        /** 提供方未给出大小时，最多读到 [limit] 字节确认实际长度。 */
+        fun readableLength(node: SafNode, limit: Long): Long? = try {
+            resolver.openInputStream(node.uri)?.use { MinoriPazProbe.countUpTo(it, limit) }
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+
         /** Bounded content evidence for the engine scanners. */
         fun readHead(node: SafNode, maxBytes: Int = 64 * 1024): ByteArray? = try {
             resolver.openInputStream(node.uri)?.use { input ->
@@ -1094,6 +1105,17 @@ object EngineScanner {
                 }
             },
             sizeOf = { it.length().takeIf { size -> size > 0 } },
+            lengthUpTo = { file, limit ->
+                try {
+                    context.contentResolver.openInputStream(file.uri)?.use { MinoriPazProbe.countUpTo(it, limit) }
+                } catch (cancelled: java.util.concurrent.CancellationException) {
+                    throw cancelled
+                } catch (_: java.io.IOException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                }
+            },
             seenArchiveKind = { file ->
                 SeenArchiveProbe.detect(file.length().takeIf { it > 0 }) {
                     context.contentResolver.openInputStream(file.uri)
@@ -1161,6 +1183,7 @@ object EngineScanner {
             childrenOf = session::children,
             headOf = session::readHead,
             sizeOf = { it.size },
+            lengthUpTo = session::readableLength,
             seenArchiveKind = session::detectSeenArchive,
             shiinaRioCatalog = session.shiinaRioCatalog,
             ageCatalog = session.ageCatalog,
@@ -1195,6 +1218,7 @@ object EngineScanner {
         childrenOf: (T) -> Iterable<T>,
         headOf: (T) -> ByteArray? = { null },
         sizeOf: (T) -> Long? = { null },
+        lengthUpTo: (T, Long) -> Long? = { _, _ -> null },
         seenArchiveKind: (T) -> EngineType? = { null },
         shiinaRioCatalog: ShiinaRioGameCatalog = ShiinaRioGameCatalog.EMPTY,
         ageCatalog: AgeGameCatalog = AgeGameCatalog.BUILTIN,
@@ -1722,7 +1746,7 @@ object EngineScanner {
             null
         }
         // Minori：与 AGE 同理，先算出结果作为网页类判定的护栏（汉化版常附带网页说明），最终返回仍排在所有既有引擎之后。
-        val isMinori = MinoriPazProbe.isValidMinoriDirectory(minoriCorePazNodes, headOf, sizeOf)
+        val isMinori = MinoriPazProbe.isValidMinoriDirectory(minoriCorePazNodes, headOf, sizeOf, lengthUpTo)
         // Flash 包装目录：根目录 index.html/htm + 叶子目录（无子目录）+ 唯一顶层 SWF。
         // 必须排在通用 hasIndex -> WEB_OTHER 之前，但不得覆盖 Tyrano/RPGM/VN/Node 等既有判定，
         // 也不得抢走其后才判定的 KRKR/ONS/XSYS4/AGE 或 PSP/Switch ROM：

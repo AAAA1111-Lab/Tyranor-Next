@@ -183,6 +183,37 @@ class EngineScannerMinoriTest {
     }
 
     @Test
+    fun unknownSizeStillRequiresTheDeclaredIndexToExist() {
+        val buffer = 64 * 1024
+        val head = syntheticV1Paz("eden_main", 0x2D, indexSize = 1024 * 1024, extraBodyBytes = buffer)
+            .copyOf(buffer)
+        val nodes = listOf("scr.paz", "bg.paz", "sys.paz")
+        fun detect(size: Long?, realLength: Long?): EngineType = EngineScanner.detectEngine(
+            children = nodes,
+            nameOf = { it },
+            isDirectory = { false },
+            childrenOf = { emptyList() },
+            headOf = { head },
+            sizeOf = { size },
+            lengthUpTo = { _, limit -> realLength?.let { minOf(it, limit) } },
+        ).engine
+
+        val complete = MinoriPazProbe.PAZ_V1_HEADER_LEN + 1024L * 1024L
+        // 大小已知：只有 64 KiB 的包放不下声明的 1 MiB 索引
+        assertEquals(EngineType.UNKNOWN, detect(size = buffer.toLong(), realLength = null))
+        assertEquals(EngineType.MINORI, detect(size = complete, realLength = null))
+        // 大小未知：以有界读取到的长度为准
+        assertEquals(EngineType.UNKNOWN, detect(size = null, realLength = buffer.toLong()))
+        assertEquals(EngineType.UNKNOWN, detect(size = null, realLength = complete - 1))
+        assertEquals(EngineType.MINORI, detect(size = null, realLength = complete))
+        // 大小未知且读不出长度时不放行
+        assertEquals(EngineType.UNKNOWN, detect(size = null, realLength = null))
+
+        assertEquals(10L, MinoriPazProbe.countUpTo(ByteArray(10).inputStream(), 64L))
+        assertEquals(64L, MinoriPazProbe.countUpTo(ByteArray(200).inputStream(), 64L))
+    }
+
+    @Test
     fun doesNotOverrideExistingEnginesInMixedDirectories() {
         val krkrMixed = temporaryFolder.newFolder("mixed_krkr")
         createV1Archives(krkrMixed, listOf("scr.paz", "bg.paz", "sys.paz"), "eden_main", 0x19, 64, 64)
