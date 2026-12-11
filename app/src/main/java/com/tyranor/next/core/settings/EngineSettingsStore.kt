@@ -4,6 +4,7 @@ import com.tyranor.next.core.diagnostics.AppDiagnosticOperation
 import com.tyranor.next.core.diagnostics.AppDiagnostics
 import android.content.Context
 import android.content.SharedPreferences
+import java.io.File
 import com.core.engine.EnginePrefs
 import com.core.engine.LaunchContract
 import com.tyranor.next.core.engine.EngineType
@@ -185,10 +186,11 @@ object EngineSettingsStore {
     const val KEY_YURIS_SAVE_CODEC = "yuris_save_codec"
     const val KEY_YURIS_PATCH = "yuris_patch"
     const val KEY_YURIS_FONT_FILE = "yuris_font_file"
-    // 旧版全局翻译项：翻译已改为单游戏覆盖（见 PerGameSettingsStore.F_YURIS_TRANSLATE*），
-    // 这里只为在 saveYuris / resetYuris 时清掉历史值而保留，本身不再读写。
-    const val KEY_YURIS_TRANSLATE = "yuris_translate"
-    const val KEY_YURIS_TRANSLATE_FILE = "yuris_translate_file"
+    const val KEY_YURIS_COMPAT_MODE = "yuris_compat_mode"
+    const val KEY_YURIS_FONT_LOCK = "yuris_font_lock"
+    // 旧版全局翻译键（翻译功能已移除）：仅用于保存 / 重置时清掉历史值。
+    private const val LEGACY_KEY_YURIS_TRANSLATE = "yuris_translate"
+    private const val LEGACY_KEY_YURIS_TRANSLATE_FILE = "yuris_translate_file"
     const val KEY_YURIS_SHOW_FPS = "yuris_show_fps"
     const val KEY_YURIS_SHOW_VERSION = "yuris_show_version"
     const val KEY_YURIS_BILINEAR_SCALE = "yuris_bilinear_scale"
@@ -467,9 +469,15 @@ object EngineSettingsStore {
     val YURIS_PATCHES: Set<String> =
         linkedSetOf(YURIS_PATCH_AUTO, "original", "gbk", "big5", "cp949", "cp1252", "tunnel", "utf8")
 
+    const val YURIS_COMPAT_AUTO = "auto"
+    const val YURIS_COMPAT_STRICT = "strict"
+    const val YURIS_COMPAT_LOOSE = "loose"
+    val YURIS_COMPAT_MODES: Set<String> =
+        linkedSetOf(YURIS_COMPAT_AUTO, YURIS_COMPAT_STRICT, YURIS_COMPAT_LOOSE)
+
     const val YURIS_FPS_DEFAULT = 60
     val YURIS_FPS_RANGE: IntRange = 30..120
-    const val YURIS_FONT_MAX_LENGTH = 1024
+    const val YURIS_FONT_MAX_LENGTH = 4096
 
     // Siglus 语言取值常量（auto 不设置 SIGLUS_LANGUAGE，保持引擎默认 JP）
     const val SIGLUS_LANGUAGE_AUTO = "auto"
@@ -1643,6 +1651,16 @@ object EngineSettingsStore {
         prefs(context).edit().putString(godotSettingsKey(engine), settings.toJson().toString()).apply()
     }
 
+    private const val KEY_MINORI_SETTINGS = "minori_settings"
+
+    fun loadMinori(context: Context): MinoriSettings =
+        MinoriSettings.fromStoredJson(prefs(context).getString(KEY_MINORI_SETTINGS, null))
+            .withFallback(MinoriSettings.Defaults)
+
+    fun saveMinori(context: Context, settings: MinoriSettings) {
+        prefs(context).edit().putString(KEY_MINORI_SETTINGS, settings.toJson().toString()).apply()
+    }
+
     private const val KEY_SHIINARIO_SETTINGS = "shiinario_settings"
 
     fun loadShiinaRio(context: Context): ShiinaRioSettings =
@@ -1753,9 +1771,8 @@ object EngineSettingsStore {
     )
 
     /**
-     * YU-RIS 外置宿主配置节。字段与 `EXTRA_SETTINGS` JSON 键不是一一对应：JSON 是扁平 17 键，
-     * 布尔 [Yuris.translate] 与 [Yuris.translateFile] 合并下发为同一个字符串键 `translate`
-     * （空串 = 关闭），映射见 `YurisExternalEngineModule.buildSettingsJson`。
+     * YU-RIS 外置宿主配置节。字段与 `EXTRA_SETTINGS` JSON 键一一对应（扁平 18 键），
+     * 映射见 `YurisExternalEngineModule.buildSettingsJson`。
      */
     data class Yuris(
         var fps: Int = YURIS_FPS_DEFAULT,
@@ -1764,12 +1781,12 @@ object EngineSettingsStore {
         var movieBackend: String = YURIS_MOVIE_BACKEND_AUTO,
         var saveCodec: String = YURIS_SAVE_CODEC_AUTO,
         var patch: String = YURIS_PATCH_AUTO,
-        /** 已导入到应用私有目录的字体文件绝对路径；空 = 内置字体。 */
+        /** 数据兼容模式：auto（先严格、失败再宽松）/ strict / loose。 */
+        var compatMode: String = YURIS_COMPAT_AUTO,
+        /** 强制字体：所选字体覆盖存档 / 脚本的字体选择（内核默认开启）。 */
+        var fontLock: Boolean = true,
+        /** 字体文件绝对路径（YU-RIS 为宿主可读的原始共享存储路径）；空 = 未选择字体。 */
         var fontFile: String = "",
-        /** 运行时翻译开关；打开时 [translateFile] 必须非空。 */
-        var translate: Boolean = false,
-        /** 已导入到应用私有目录的翻译文件绝对路径（保留用户选择的文件名；宿主侧固定复制为 translate.json）。 */
-        var translateFile: String = "",
         var showFps: Boolean = true,
         var showVersion: Boolean = true,
         var bilinearScale: Boolean = true,
@@ -1786,6 +1803,7 @@ object EngineSettingsStore {
         KEY_YURIS_BILINEAR_SCALE, KEY_YURIS_FONT_FALLBACK,
         KEY_YURIS_PREFETCH, KEY_YURIS_SNAPSHOT_DEFER, KEY_YURIS_DEBUG_LOG,
         KEY_YURIS_MOUSE_MODE, KEY_YURIS_AUDIO,
+        KEY_YURIS_FONT_LOCK,
     )
 
     private val YURIS_INT_KEYS = listOf(KEY_YURIS_FPS)
@@ -1793,6 +1811,7 @@ object EngineSettingsStore {
     private val YURIS_STRING_KEYS = listOf(
         KEY_YURIS_BACKEND, KEY_YURIS_GPU_BACKEND, KEY_YURIS_MOVIE_BACKEND,
         KEY_YURIS_SAVE_CODEC, KEY_YURIS_PATCH, KEY_YURIS_FONT_FILE,
+        KEY_YURIS_COMPAT_MODE,
     )
 
     private val EASYRPG_BOOL_KEYS = listOf(
@@ -1856,7 +1875,9 @@ object EngineSettingsStore {
             movieBackend = normalizeYurisMovieBackend(p.getString(KEY_YURIS_MOVIE_BACKEND, null)),
             saveCodec = normalizeYurisSaveCodec(p.getString(KEY_YURIS_SAVE_CODEC, null)),
             patch = normalizeYurisPatch(p.getString(KEY_YURIS_PATCH, null)),
-            fontFile = normalizeYurisPath(p.getString(KEY_YURIS_FONT_FILE, null)),
+            compatMode = normalizeYurisCompatMode(p.getString(KEY_YURIS_COMPAT_MODE, null)),
+            fontLock = p.getBoolean(KEY_YURIS_FONT_LOCK, d.fontLock),
+            fontFile = sanitizeYurisFontPath(c, normalizeYurisPath(p.getString(KEY_YURIS_FONT_FILE, null))),
             showFps = p.getBoolean(KEY_YURIS_SHOW_FPS, d.showFps),
             showVersion = p.getBoolean(KEY_YURIS_SHOW_VERSION, d.showVersion),
             bilinearScale = p.getBoolean(KEY_YURIS_BILINEAR_SCALE, d.bilinearScale),
@@ -1877,9 +1898,11 @@ object EngineSettingsStore {
             putString(KEY_YURIS_MOVIE_BACKEND, normalizeYurisMovieBackend(s.movieBackend))
             putString(KEY_YURIS_SAVE_CODEC, normalizeYurisSaveCodec(s.saveCodec))
             putString(KEY_YURIS_PATCH, normalizeYurisPatch(s.patch))
+            putString(KEY_YURIS_COMPAT_MODE, normalizeYurisCompatMode(s.compatMode))
+            putBoolean(KEY_YURIS_FONT_LOCK, s.fontLock)
             putString(KEY_YURIS_FONT_FILE, normalizeYurisPath(s.fontFile))
-            remove(KEY_YURIS_TRANSLATE)
-            remove(KEY_YURIS_TRANSLATE_FILE)
+            remove(LEGACY_KEY_YURIS_TRANSLATE)
+            remove(LEGACY_KEY_YURIS_TRANSLATE_FILE)
             putBoolean(KEY_YURIS_SHOW_FPS, s.showFps)
             putBoolean(KEY_YURIS_SHOW_VERSION, s.showVersion)
             putBoolean(KEY_YURIS_BILINEAR_SCALE, s.bilinearScale)
@@ -1898,9 +1921,8 @@ object EngineSettingsStore {
         YURIS_BOOL_KEYS.forEach(editor::remove)
         YURIS_INT_KEYS.forEach(editor::remove)
         YURIS_STRING_KEYS.forEach(editor::remove)
-        // 旧版全局翻译键不在上面三组里，单独清，避免重置后残留历史值。
-        editor.remove(KEY_YURIS_TRANSLATE)
-        editor.remove(KEY_YURIS_TRANSLATE_FILE)
+        editor.remove(LEGACY_KEY_YURIS_TRANSLATE)
+        editor.remove(LEGACY_KEY_YURIS_TRANSLATE_FILE)
         editor.apply()
     }
 
@@ -1922,9 +1944,53 @@ object EngineSettingsStore {
     fun normalizeYurisPatch(v: String?): String =
         normalizeAllowed(v, YURIS_PATCHES, YURIS_PATCH_AUTO)
 
-    /** 字体 / 翻译文件路径：仅裁剪与限长，是否存在由导入与启动准备阶段检查。 */
-    fun normalizeYurisPath(v: String?): String =
-        v?.trim()?.take(YURIS_FONT_MAX_LENGTH) ?: ""
+    fun normalizeYurisCompatMode(v: String?): String =
+        normalizeAllowed(v, YURIS_COMPAT_MODES, YURIS_COMPAT_AUTO)
+
+    /** 字体文件路径：去首尾空白并按长度限长（不劈开代理对）；是否存在/可读由使用方负责。 */
+    fun normalizeYurisPath(v: String?): String {
+        val value = v?.trim() ?: return ""
+        if (value.length <= YURIS_FONT_MAX_LENGTH) return value
+        var end = YURIS_FONT_MAX_LENGTH
+        if (value[end - 1].isHighSurrogate()) end--
+        return value.substring(0, end)
+    }
+
+    /**
+     * 清理旧版 YU-RIS 私有字体路径：旧版把导入字体复制到应用私有 `filesDir/fonts`，
+     * 升级后宿主读不到，这些路径按「未选择」（空串）处理，避免带旧字体的游戏启动失败；
+     * null（跟随全局）保持 null。共享存储限制由导入侧（`resolveYurisFontPath`）保证，
+     * 这里只做旧值自愈。
+     *
+     * 对值做 canonical 确认（兼容 `/var` → `/private/var`、`/data/data` → `/data/user/0`
+     * 等前缀差异）；`canonicalPath` 失败（如未授予共享存储权限）时保留原值，避免误清。
+     */
+    internal fun sanitizeYurisFontPath(fontsDir: File, path: String?): String? {
+        if (path == null) return null
+        val value = path.trim()
+        if (value.isEmpty()) return ""
+        val root = try {
+            fontsDir.canonicalPath
+        } catch (_: Exception) {
+            return value
+        }
+        val candidate = try {
+            File(value).canonicalPath
+        } catch (_: Exception) {
+            return value
+        }
+        return if (candidate == root || candidate.startsWith(root + File.separator)) "" else value
+    }
+
+    /**
+     * [sanitizeYurisFontPath] 的 Context 版：非空输入总得到非空结果。
+     * `filesDir` 不可用（测试替身等）时原样保留，不做旧值清理。
+     */
+    fun sanitizeYurisFontPath(context: Context, path: String): String = try {
+        sanitizeYurisFontPath(File(context.filesDir, "fonts"), path).orEmpty()
+    } catch (_: Exception) {
+        path
+    }
 
     /** 仅重置 easyRpg 节，其余引擎设置不动。 */
     fun resetEasyRpg(c: Context) {

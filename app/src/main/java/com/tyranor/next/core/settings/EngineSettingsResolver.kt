@@ -400,6 +400,11 @@ object EngineSettingsResolver {
             } else {
                 AgeSettings.Defaults
             },
+            minori = if (game.engine == EngineType.MINORI) {
+                PerGameSettingsStore.toMinoriOverride(override).withFallback(EngineSettingsStore.loadMinori(app))
+            } else {
+                MinoriSettings.Defaults
+            },
             easyRpg = EffectiveEngineSettings.mergeEasyRpg(
                 EngineSettingsStore.loadEasyRpg(app),
                 PerGameSettingsStore.toEasyRpgOverride(override),
@@ -407,7 +412,11 @@ object EngineSettingsResolver {
             yuris = EffectiveEngineSettings.mergeYuris(
                 EngineSettingsStore.loadYuris(app),
                 PerGameSettingsStore.toYurisOverride(override),
-            ),
+            ).let { merged ->
+                merged.copy(
+                    fontFile = EngineSettingsStore.sanitizeYurisFontPath(app, merged.fontFile),
+                )
+            },
             winlator = if (
                 !ExternalEngineModuleRegistry.isExternalEngine(game.engine) &&
                 ExternalEmulatorRegistry.forEngine(game.engine)?.launchStyle == EmulatorLaunchStyle.WINLATOR_EXTERNAL
@@ -562,6 +571,7 @@ data class ResolvedEngineSettings(
     val systemNnnDebugMode: Boolean = SystemNnnHost.DEFAULT_DEBUG_MODE,
     val shiinaRio: ShiinaRioSettings = ShiinaRioSettings.Defaults,
     val age: AgeSettings = AgeSettings.Defaults,
+    val minori: MinoriSettings = MinoriSettings.Defaults,
     val godot: GodotSettings = GodotSettings.Defaults,
 )
 

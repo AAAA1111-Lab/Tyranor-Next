@@ -113,6 +113,7 @@ object EnginePluginBootstrap {
             EngineType.EASYRPG,
             EngineType.SHIINARIO,
             EngineType.AGE,
+            EngineType.MINORI,
             EngineType.PSP,
             EngineType.NINTENDO_SWITCH,
             EngineType.RUNTIME_MODULE,

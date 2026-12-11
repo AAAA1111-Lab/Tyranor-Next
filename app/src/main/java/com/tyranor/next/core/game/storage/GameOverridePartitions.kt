@@ -91,6 +91,7 @@ internal object GameOverridePartitions {
     const val KEY_RENPY_VERSION = "renpy_engine_version"
     // Siglus 无独立分区：语言覆盖随 tyrano 分区持久化（与 RPG Maker 会话键同策略）
     const val KEY_SIGLUS_LANGUAGE = "siglus_language"
+    const val KEY_MINORI_SETTINGS = "minori_settings"
     // framebuffer 引擎（RealLive / AVG32 / UK2）无独立分区：文本编码覆盖随 tyrano 分区持久化
     const val KEY_FB_NLS = "fb_nls"
     // FVP 无独立分区：编码/字体开关覆盖同样随 tyrano 分区持久化
@@ -181,8 +182,9 @@ internal object GameOverridePartitions {
     const val KEY_YURIS_MOVIE_BACKEND = "yuris_movie_backend"
     const val KEY_YURIS_SAVE_CODEC = "yuris_save_codec"
     const val KEY_YURIS_PATCH = "yuris_patch"
-    const val KEY_YURIS_TRANSLATE = "yuris_translate"
-    const val KEY_YURIS_TRANSLATE_FILE = "yuris_translate_file"
+    const val KEY_YURIS_FONT_FILE = "yuris_font_file"
+    const val KEY_YURIS_COMPAT_MODE = "yuris_compat_mode"
+    const val KEY_YURIS_FONT_LOCK = "yuris_font_lock"
     const val KEY_YURIS_SHOW_FPS = "yuris_show_fps"
     const val KEY_YURIS_SHOW_VERSION = "yuris_show_version"
     const val KEY_YURIS_BILINEAR_SCALE = "yuris_bilinear_scale"
@@ -254,14 +256,14 @@ internal object GameOverridePartitions {
         KEY_IMPACTO_SUBTITLES,
         KEY_IMPACTO_CLOSE_BACKLOG_AT_END, KEY_IMPACTO_DELUSION_MOUSE, KEY_IMPACTO_LOG_LEVEL,
         KEY_IMPACTO_DEBUG_MODE,
-        KEY_SHIINARIO_SETTINGS, KEY_AGE_SETTINGS, KEY_GODOT_SETTINGS,
+        KEY_SHIINARIO_SETTINGS, KEY_AGE_SETTINGS, KEY_MINORI_SETTINGS, KEY_GODOT_SETTINGS,
         KEY_EASYRPG_ENCODING, KEY_EASYRPG_SCALING, KEY_EASYRPG_GAME_RESOLUTION,
         KEY_EASYRPG_STRETCH, KEY_EASYRPG_VSYNC, KEY_EASYRPG_FPS_LIMIT, KEY_EASYRPG_SHOW_FPS,
         KEY_EASYRPG_DISABLE_AUDIO, KEY_EASYRPG_MUSIC_VOLUME, KEY_EASYRPG_SOUND_VOLUME,
         KEY_EASYRPG_NO_RTP, KEY_EASYRPG_PATCH_MODE, KEY_EASYRPG_TEST_PLAY,
         KEY_YURIS_FPS, KEY_YURIS_BACKEND, KEY_YURIS_GPU_BACKEND, KEY_YURIS_MOVIE_BACKEND,
-        KEY_YURIS_SAVE_CODEC, KEY_YURIS_PATCH, KEY_YURIS_TRANSLATE,
-        KEY_YURIS_TRANSLATE_FILE,
+        KEY_YURIS_SAVE_CODEC, KEY_YURIS_PATCH,
+        KEY_YURIS_FONT_FILE, KEY_YURIS_COMPAT_MODE, KEY_YURIS_FONT_LOCK,
         KEY_YURIS_SHOW_FPS, KEY_YURIS_SHOW_VERSION,
         KEY_YURIS_BILINEAR_SCALE, KEY_YURIS_FONT_FALLBACK, KEY_YURIS_PREFETCH,
         KEY_YURIS_SNAPSHOT_DEFER, KEY_YURIS_DEBUG_LOG, KEY_YURIS_MOUSE_MODE, KEY_YURIS_AUDIO,

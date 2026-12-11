@@ -4,11 +4,18 @@
 
 - 修复 Bangumi 封面刮削与游玩状态条目绑定搜索无法召回受限（NSFW）条目的问题：`BangumiCoverService.searchCandidates` 透传 `Context`，已授权且未失效时附带 `Authorization: Bearer` 走 v0 `POST /v0/search/subjects`（`filter.nsfw = true`），并在 `401` 时静默回退匿名检索而不置位 `needsReauth`；无有效令牌时优先走匿名可用的旧版 `GET /search/subject/{kw}`（归一化 `http://` 封面地址、清洗路径斜杠，仅在 `404`/`410` 或非法路径段时兜底匿名 v0，避免 `5xx` 重复请求）；`fetchBestCover` 在已有 `bangumiId` 时优先直查 `GET /v0/subjects/{id}`。已通过 JVM 回归、Android CI 及实机验证。
 
+- 修复引擎补丁目录在 Windows `core.autocrlf=true` 下的行尾漂移与 provenance 输入校验不一致；固定来源构建默认验证 xsystem4 fork master 是否包含基线，只有本地验证可显式使用 `--allow-unsynced-fork`（该产物不可作为发版来源）。
+
+- YU-RIS 设置对齐内核 v0.5.9：新增「强制字体」与「兼容模式」（全局 + 单游戏覆盖），分别下发 `font_lock` / `compat_mode`（需宿主 0.2.0 在 `SETTINGS` 白名单转发）；单游戏设置补齐字体选择（跟随全局 / 未选择 / 单游戏字体，#258）；YU-RIS 字体选择保存原始本地路径、不复制，路径去空白后随设置下发（无法解析本地路径或不在共享存储的来源拒绝选择）；旧版本的应用私有字体路径在加载 / 解析时按「未选择」刷新，避免升级后启动失败。
+
 - 修复 RPG Maker MV/MZ 标准存档在存在同存档位副本（`file1_1.rpgsave`、`global_2.rmmzsave` 等 `_N` 后缀）时只能转化一部分、其余永远留在标准目录的问题：检测弹窗按存档位计数，转化结果区分存档位（`converted`/`skipped`）与文件（`failed`/`duplicates`）；转化优先取规范名（PC/JoiPlay 实际读写的名字），只有副本时取修改时间较新者作代表写回引擎生效目录，其余副本移入 `original/` 并收敛回 `_1`/`_2` 连续编号（副本数单独计为 `duplicates`）；常规双向同步同样识别副本，标准侧只剩副本时会补一份规范名供 JoiPlay/PC 读取，同目录内内容不同的副本保留原位，只有两个标准目录的规范名内容冲突才隔离进 `deleted/`，Tyranor 侧删除槽位时把该槽位所有副本一并归入 `deleted/`（避免残留副本在下一轮复活已删存档），标准侧 `deleted/`/`original/` 留底也按规范名连续编号（Tyranor 侧 `original/` 保持 Tyranor 名，冲突时追加 `_N`）。转化会识别引擎读不出的目标（同步/导入按字节写入的 MZ deflate、0 字节残留、超过引擎 8 MiB 读取上限的档）并先留底再重写，空载荷/超限载荷按失败处理；全部槽位因目标已存在而跳过时提示跳过数量并说明源文件已留底（不再误报失败），真正无待转化项才提示「没有需要转化的存档」。该场景由 JVM 回归覆盖（构造夹具复现「标准目录只剩 `_1` 副本」），未做真机验收。
 
 - 在工具页新增「日志诊断工具」。统一记录应用和内置引擎的可观测错误，关联同一次启动的事件，补收系统仍保留的退出摘要，并支持本地筛选、清空和手动导出脱敏 ZIP。认证刷新失败避免跨层重复记录，批处理中途取消保留此前故障，列表读取不完整时重试或明确提示失败；共享进程的崩溃不误归到最后启动的 SystemNNN 任务。
 
 - 应用和引擎统一使用 Android SDK 37.2 编译，升级到 AGP 9.5.3、Gradle 9.9.3 和 Build Tools 37.0.0。JNI 桥改用 NDK r30 与 CMake 4.1.2，应用继续支持 API 26，目标版本为 API 36。
+- System35（xsystem35）运行库基线更新至 `021536f`（SDL2 路径最远基线；上游此后 Android 迁 SDL3），并加入本项目自己维护的八个源码补丁（`engine/xsystem35/source-patches/`，上游不收这类改动）：剧本文本被重编码成引擎不支持的编码（如 GBK 汉化版）时不再越界崩溃，改为给出可读的页越界诊断；`.ain` 加载器按文件大小设界；新增 GBK 作为第三种剧本编码，按 `.ain` 消息表、消息游程、窗口标题三处判定自动识别，游戏自己发过 `ZU` 时以游戏声明为准；未决游程按 GBK 配对解码时先认领本会话唯一的消息探测机会，已判过 YES/NO 的会话不会被后来的歧义游程改写；输入框里的「€」在 GBK 下不再变成 `?`；`.xsys35rc` 指定的字体在已覆盖简体时不再被系统字体顶掉。自动识别按语料统计判定，极短或高度歧义的文本（例如整表只有几个同时符合两种编码的字符）仍可能判错，**已验证范围**：第十二轮记录里大悪司（GBK 汉化）与 `xsys35-real` 的正文观察，其**库身份未与截图绑定**（记录写于提交之前，不能证明运行用的是 `947a95e3…`），只能当作行为观察；更早几轮在同一判定链上验过兰斯IV 的标题、菜单、状态栏与正文对话。当前入库库（`c9e48c88…`，1 740 736 B）在未决游程改为「先认领探测机会再切会话」之后已在 iQOO Neo9 / Android 17 / API 37 复验：身份用例 `OK (1 test)`，大悪司（GBK）标题与正文中文、超昂天使（日文 SJIS）标题与菜单正确，运行期 `[ERROR]` 均为 0；「先判 NO、后出现歧义游程」场景没有专门触发用例，完整流程与存档往返未验。运行库身份由设备用例 `Xsystem35RuntimePackDeviceTest` 断言 pack 内库的 SHA-256。判定分三态（确定是 / 确定不是 / 证据不足），证据不足时不消耗那次机会、留待后续文本再判，避免误判概率随行数累加。构建可复现：第九、十一轮各用两个不同 `--build-dir` 各构建一次，字节一致（第十二轮只改注释与判定分支，未重做双目录对照）。完整流程与存档往返未验收。`libSDL2x.so` 与 `libSDL2_mixer_xs35.so` 未变（入库保留原产物；本机重建出的依赖字节与入库不同，原因见 `engine/xsystem35/BUILD.md` §6 注）。
+
+- 接入 Minori（PAZ / Musica）外置 APK 引擎模块：扫描层通过根目录 `scr.paz` + 至少 2 个与之一致的伴生核心 `.paz`（PAZ v1+ / v0 头部）通用识别 Minori 作品（忽略大小写、不依赖宿主安装、排在既有引擎之后，附带网页说明时不误判为网页游戏）；启动按 [Minori 宿主启动协议](docs/Minori宿主启动协议.md) 显式拉起外置宿主（协议版本 1），不维护作品清单；除游戏语言外的新设置需要按该协议接收的宿主（`versionCode` ≥ 3）才生效；新增 Minori 全局与单游戏设置（游戏语言、文字与自动播放速度、三路音量、推进时停止语音、画面效果、立绘动画、屏上快捷栏，未设置的项不覆盖游戏内设置）；引擎页 GAL 分类展示专属卡片封面、安装状态与 `SIRENA-Core/Tyranor-Next-Minori` 更新检查，存档由宿主私有目录管理。
 
 - 更新 CMVS 运行库至 cmvs-rs `4f89392`，加入《アオイトリ》v1.03 启动配置，纳入上游字体、电影、渲染和存档恢复修复。补齐 Android 单显示器模式和游戏内高质量缩放，修复切回游戏时 AAudio 缓冲欠载导致退出的问题，打包时校验运行库哈希与两个入口符号。
 
@@ -42,11 +49,13 @@
 
 - 修复 CI 中 Ethornell 发版策略测试误读 SoftPAL 校验步骤的问题，保留逐个 Release APK 的静态校验和 16 KB 对齐断言。
 
-- 接入 SoftPAL（sena-rs）内置运行时：新增 `SOFTPAL` 引擎识别（`data/archive.dat`、根 `archive.dat`/`Script.src`、`data.pac`/`csv.pac` + 根 `koikake.exe`/`PAL.dll`、`File/Text/Mem/Point.dat` 至少三类）、`sena_*` 全局与单游戏设置（编码、语言、整数倍缩放、调试日志），以及游戏目录 `save/` 的文件存档管理。运行库固定 sena-rs `5ea58b0` 并附 `0001-audio-master-mute` 本地补丁；beta-release 新增 `tools/sena/verify_provenance.py` 校验字节、哈希、API 26、16 KB 页对齐、系统库依赖与必需导出。宿主在 `onPause`/`onResume` 通过本地补丁新增的 `sena_host_set_audio_paused` 静音与恢复主混音；真实 Koikake 样本已通过标题→ADV、暂停/恢复与退出冒烟，多机型与存档槽位往返未验收。
+- 接入 SoftPAL（sena-rs）内置运行时：新增 `SOFTPAL` 引擎识别（`data/archive.dat`、根 `archive.dat`/`Script.src`、根 `data.pac`/`csv.pac` + 根 `koikake.exe`、根 `PAL.dll` 或根下 `dll/Pal.dll`、`File/Text/Mem/Point.dat` 至少三类）、`sena_*` 全局与单游戏设置（编码、语言、整数倍缩放、调试日志），以及游戏目录 `save/` 的文件存档管理。运行库固定 sena-rs `5ea58b0` 并附 `0001-audio-master-mute` 本地补丁；beta-release 新增 `tools/sena/verify_provenance.py` 校验字节、哈希、API 26、16 KB 页对齐、系统库依赖与必需导出。宿主在 `onPause`/`onResume` 通过本地补丁新增的 `sena_host_set_audio_paused` 静音与恢复主混音；真实 Koikake 样本已通过标题→ADV、暂停/恢复与退出冒烟，多机型与存档槽位往返未验收。
 
 - 修复 SoftPAL 设置入口：全局设置因引擎卡片未启用而不可达，单游戏设置页在 debug 包触发 `VerifyError`（巨型 Composable lambda 捕获超过 JVM 参数上限）；四项设置现已在全局与单游戏页完成设备截图验收。
 
 - SoftPAL 扫描优先保留已有引擎的匹配结果。宿主增加双返回退出、重复启动提示和入场方向锁，修正黑边抬手及消息框退后台时的释放行为，并接入游玩时长。本地 Gradle 增加运行库必需符号校验。
+
+- 修复 SoftPAL 扫描漏判：`data.pac`/`csv.pac` 的旁证不再只认根 `koikake.exe`/`PAL.dll`，根下 `dll/Pal.dll` 也计入 90 档。`dll/` 仍不进入通用扫描白名单，只为 SoftPAL 探测 `Pal.dll` 一个文件名。修复根目录无 `koikake.exe`、`Pal.dll` 位于 `dll/` 的 SoftPAL 游戏（如 `kanoimo.exe` 发行形态）无法入库。
 
 - SoftPAL 宿主改为沉浸式全屏：`WindowInsetsControllerCompat` 隐藏 system bars，并补 legacy `FLAG_FULLSCREEN`/`IMMERSIVE_STICKY` 与短边挖孔配置；真机实时截图确认状态栏不再露出。
 
@@ -216,11 +225,10 @@
 
 - 接入 YU-RIS 外置宿主 APK（[`SIRENA-Core/Tyranor-Next-YU-RIS`](https://github.com/SIRENA-Core/Tyranor-Next-YU-RIS)，内核 yuris-kernel）：
   - 新增 `YurisExternalEngineModule` 与 `YurisHostContract`（包名 `com.tyranor.next.yuris`，下发 `GAME_DIR` / `TITLE` / `SETTINGS`）。YU-RIS 启动改走原生宿主，不再默认经 Winlator；未安装或版本低于 `YurisHostContract.VERSION_CODE` 时按外置模块统一流程提示下载/更新，CatSystem2 / 手动添加的 PC 仍保留 Winlator。
-  - 引擎页新增「YU-RIS 引擎设置」：渲染后端（wgpu / soft）、帧率上限（30–120）、GPU 接口、双线性缩放、快照延迟、音频、文本编码（日文 CP932 / GBK / Big5 / CP949 / CP1252 / UTF-8 / 隧道）、字体文件、缺字回补、帧率与引擎版本浮层、视频解码、存档压缩、虚拟光标、资产预取、调试日志；单游戏设置逐项覆盖（字体除外：字体只在全局设置），未设置项跟随全局。翻译改为单游戏管理：单游戏设置内可导出 `translate.json` 模板、导入翻译文件并开启翻译，不再提供全局翻译项。
-  - 宿主版本要求 `YurisHostContract.VERSION_CODE = 4`（对应 yuris-kernel v0.5.5，新增 FFmpeg 软解与单游戏翻译导出）；旧宿主按外置模块统一流程提示更新。
+  - 引擎页新增「YU-RIS 引擎设置」：渲染后端（wgpu / soft）、帧率上限（30–120）、GPU 接口、双线性缩放、快照延迟、音频、文本编码（日文 CP932 / GBK / Big5 / CP949 / CP1252 / UTF-8 / 隧道）、字体文件、缺字回补、强制字体、兼容模式、帧率与引擎版本浮层、视频解码、存档压缩、虚拟光标、资产预取、调试日志；单游戏设置逐项覆盖（含字体：跟随全局 / 未选择 / 单游戏字体），未设置项跟随全局。
+  - 宿主版本要求 `YurisHostContract.VERSION_CODE = 13`（宿主 0.2.0，转发 `compat_mode` / `font_lock`；内核仍为 v0.5.9）；更老的宿主按外置模块统一流程提示更新。字体路径去空白后下发、由宿主读取。
   - YU-RIS 视频解码选项改为 `自动 / 系统媒体解码（硬解） / 外置 FFmpeg（软解） / 内置（MPEG-1）`，对应内核 v0.5.5 的 `movie_backend=auto|media|ffmpeg|builtin`。
-  - 启动前把字体复制到 `<游戏目录>/fonts/tyranor/`、翻译复制为 `<游戏目录>/tyranor/translate.json`（宿主读不到主 App 私有目录）；目标已与源同长度同修改时间时跳过复制，源内容改写（即使长度不变）后能正确重拷。
-  - 翻译导入按失败原因分型提示（超过 16 MB / 格式无效 / 读取失败），任何失败（含取消）都清理已写入的半截文件；重复导入不覆盖旧文件（新导入为带时间戳的独立文件，正在生效的配置不受影响）；翻译文件目录（应用私有 `yuris/`）排除出云备份与设备迁移——可随时重新导入，且大文件会顶掉 25 MB 云备份配额。
+  - 字体不再复制到游戏目录：字体路径去空白后随设置下发，读取与内核侧注册由宿主负责；YU-RIS 字体选择保存原始本地路径、不复制。旧版本保存在应用私有目录的字体路径在加载 / 解析时按「未选择」刷新，避免升级后启动失败。
   - YU-RIS 游戏不再显示「启动文件」（宿主直接消费游戏目录）；存档仍为游戏目录 `save/`，统一存档管理与 WebDAV 同步不变。
 
 - 调整游戏页「书架」藏书阁「书脊立排」的书本比例与轻微错落排布：
