@@ -1,5 +1,7 @@
 package com.tyranor.next.core.game.scan
 
+import com.tyranor.next.core.diagnostics.AppDiagnosticOperation
+import com.tyranor.next.core.diagnostics.AppDiagnostics
 import com.core.xsys4.Xs4Entry
 import android.content.Context
 import android.net.Uri
@@ -325,11 +327,9 @@ object EngineScanner {
                     scanRootIncremental(context, safSession, rootNode, 0, maxDepth, known, found, runtimeModules)
                 }
                 // 只有 SAF 不可用时才走真实路径兜底；正常的“没有新游戏”不再重复扫描整棵目录树。
-                if (found.size == beforeCount && (safRoot == null || safSession.queryFailed)) {
-                    GamePathUtils.safUriToPath(root)?.let { path ->
-                        scanRootIncrementalFile(
-                            context, FileScanSession(shiinaRioCatalog, ageCatalog), File(path), 0, maxDepth, known, found, runtimeModules,
-                        )
+                if (safRoot == null || safSession.queryFailed) {
+                    recoverRootScan(rootUri, found.size > beforeCount, shiinaRioCatalog, ageCatalog) { file, fileSession ->
+                        scanRootIncrementalFile(context, fileSession, file, 0, maxDepth, known, found, runtimeModules)
                     }
                 }
             }
@@ -414,13 +414,39 @@ object EngineScanner {
         }
         // SAF 成功但未发现游戏是正常结果，不重复用 File API 扫一遍。
         // 查询异常/权限失效时仍保留 SD 卡真实路径兼容兜底。
-        if (results.isEmpty() && (safRoot == null || safSession.queryFailed)) {
-            GamePathUtils.safUriToPath(rootUriStr)?.let { path ->
-                traverseFileDirectories(context, FileScanSession(shiinaRioCatalog, ageCatalog), File(path), 0, maxDepth, results, runtimeModules)
+        if (safRoot == null || safSession.queryFailed) {
+            recoverRootScan(rootUri, results.isNotEmpty(), shiinaRioCatalog, ageCatalog) { file, fileSession ->
+                traverseFileDirectories(context, fileSession, file, 0, maxDepth, results, runtimeModules)
             }
         }
         val seen = HashSet<String>()
         return results.filter { seen.add(it.uri) }
+    }
+
+    private inline fun recoverRootScan(
+        rootUri: Uri,
+        hasSafResults: Boolean,
+        shiinaRioCatalog: ShiinaRioGameCatalog,
+        ageCatalog: AgeGameCatalog,
+        scanFiles: (File, FileScanSession) -> Unit,
+    ) {
+        if (hasSafResults) {
+            AppDiagnostics.record(AppDiagnosticOperation.GAME_SCAN, "SAF", "PARTIAL_RESULTS", warning = true)
+            return
+        }
+        val path = GamePathUtils.safUriToPath(rootUri.toString())
+        if (path == null) {
+            AppDiagnostics.record(AppDiagnosticOperation.GAME_SCAN, "SAF", "ROOT_UNAVAILABLE")
+            return
+        }
+        val file = File(path)
+        val session = FileScanSession(shiinaRioCatalog, ageCatalog)
+        scanFiles(file, session)
+        if (!file.isDirectory || session.queryFailed) {
+            AppDiagnostics.record(AppDiagnosticOperation.GAME_SCAN, "FILE", "DIRECTORY_UNAVAILABLE")
+        } else if (rootUri.scheme == "content") {
+            AppDiagnostics.record(AppDiagnosticOperation.GAME_SCAN, "SAF", "FILE_FALLBACK", warning = true)
+        }
     }
 
     private fun traverseDirectories(
@@ -536,6 +562,7 @@ object EngineScanner {
                     }
                 }
             }.onFailure { error ->
+                if (error is java.util.concurrent.CancellationException) throw error
                 queryFailed = true
                 Log.w(TAG, "Unable to query SAF directory ${dir.uri}", error)
             }.getOrDefault(emptyList())
@@ -869,8 +896,14 @@ object EngineScanner {
         private val childrenCache = HashMap<String, Array<File>>()
         private val headCache = HashMap<String, ByteArray?>()
 
+        var queryFailed: Boolean = false
+            private set
+
         fun children(dir: File): Array<File> = childrenCache.getOrPut(dir.absolutePath) {
-            dir.listFiles() ?: emptyArray()
+            dir.listFiles() ?: run {
+                queryFailed = true
+                emptyArray()
+            }
         }
 
         /** Bounded content evidence for the engine scanners. */
@@ -1242,8 +1275,9 @@ object EngineScanner {
         var cmvsStartCount = 0
         var hasCmvsStartHeader = false
         var hasCmvsExe = false
-        // SoftPAL（sena-rs）：data/archive.dat / 根 archive.dat / Script.src / data.pac + koikake.exe /
-        // 经典 File/Text/Mem/Point.dat 组合。SYSTEM.INI 不作判据（真实样本内无 SoftPAL 标记）。
+        // SoftPAL（sena-rs）：data/archive.dat / 根 archive.dat / Script.src / data.pac 或 csv.pac
+        // 配合 koikake.exe、根 Pal.dll 或根下 dll/Pal.dll / 经典 File/Text/Mem/Point.dat 组合。
+        // SYSTEM.INI 不作判据（真实样本内无 SoftPAL 标记）。
         var hasSoftpalDataArchive = false
         var hasSoftpalRootArchive = false
         var hasSoftpalScriptSrc = false
@@ -1349,6 +1383,17 @@ object EngineScanner {
                         if (isXs35SupportName(childName)) hasXs35Support = true
                         // 与根目录分支同口径：精确名 System39.* 是 System 3.x 标记（System 4 判定的护栏）
                         if (childName in XS35_SUPPORT_EXACT_NAMES) hasSystem39Marker = true
+                    }
+                }
+                if (rel.isEmpty() && lower == "dll") {
+                    // SoftPAL（sena-rs）：Pal.dll 常位于根下 dll/。上游 PAL_PATHS 同时列出
+                    // dll/Pal.dll 与 DLL/PAL.DLL 等大小写变体，故这里按大小写不敏感探测。
+                    // dll/ 不进入通用目录白名单，只为 SoftPAL 探测这一个文件名，避免把
+                    // 其它 DLL 暴露给既有引擎的检测规则（与 pac/GAMEDATA 分支同策略）。
+                    childrenOf(entry).forEach { child ->
+                        if (!isDirectory(child) && nameOf(child).lowercase(Locale.ROOT) == "pal.dll") {
+                            hasSoftpalPalDll = true
+                        }
                     }
                 }
                 if (lower in ENGINE_SEARCH_DIRECTORIES) {
@@ -1474,8 +1519,8 @@ object EngineScanner {
                 rel.isEmpty() && lower == "easy_rt.edb" -> hasEasyRtEdb = true
                 rel.isEmpty() && lower == "easy_rt.emt" -> hasEasyRtEmt = true
                 // SoftPAL（sena-rs）：上游首选 data/archive.dat；根 archive.dat / Script.src 次之。
-                // data.pac / csv.pac 不解析内部，只作根目录旁证；dll/ 不在扫描白名单，
-                // 所以 Pal.dll 实际只能从根目录命中（真实样本的 dll/Pal.dll 由根 koikake.exe 覆盖）。
+                // data.pac / csv.pac 不解析内部，只作根目录旁证；根下 dll/Pal.dll 由 collect 的
+                // dll 专用分支单独探测，不经过这里的通用文件名匹配。
                 childRel == "data/archive.dat" -> hasSoftpalDataArchive = true
                 rel.isEmpty() && lower == "archive.dat" -> hasSoftpalRootArchive = true
                 rel.isEmpty() && lower == "script.src" -> hasSoftpalScriptSrc = true
@@ -1755,7 +1800,7 @@ object EngineScanner {
         }
         // SoftPAL（sena-rs，docs/SoftPAL-sena-rs引擎接入方案.md §3.1）：仅在既有引擎均未命中时识别，避免通用文件名抢占。
         // 96 = data/archive.dat（上游首选路径，待样本）；92 = 根 archive.dat / Script.src（待样本）；
-        // 90 = data.pac/csv.pac + 根 koikake.exe（真实 Koikake 样本已验证）；86 = 经典四件 .dat 中 ≥3。
+        // 90 = data.pac/csv.pac 配合根 koikake.exe 或 Pal.dll（根或根下 dll/）；86 = 经典四件 .dat 中 ≥3。
         if (hasSoftpalDataArchive) {
             return Detection(EngineType.SOFTPAL, 96, LAUNCH_TARGET_GAME_DIR)
         }

@@ -158,7 +158,15 @@ bash engine/xsystem4/scripts/build-xsys4.sh --src /Volumes/HUAWEI-M2LITE/app/xsy
     --shaders-out "$TMPDIR/xsys4-verify/shaders" --licenses-out "$TMPDIR/xsys4-verify/licenses"
 ```
 
-脚本参数：`--build-dir` `--out` `--shaders-out` `--licenses-out` `--src` `--ref` `--sdk` `--cmake` `--ndk` `--jobs` `--clean` `--help`。
+脚本参数：`--build-dir` `--out` `--shaders-out` `--licenses-out` `--src` `--ref` `--sdk` `--cmake` `--ndk` `--jobs` `--clean` `--allow-unsynced-fork` `--help`。
+
+`--allow-unsynced-fork` 只在本地验证尚未同步到固定基线的 fork 时使用：脚本会跳过
+「fork master 是否包含目标 commit」的来源可得性校验并打印 warning，**该产物不能作为发版来源**。
+正常构建在 fork master 取不到、解析失败或未包含目标 commit 时直接终止。
+
+脚本对 `--build-dir` 加独占锁（`<build-dir>/.build.lock`，内含 PID）：同一构建目录的第二次并发运行
+会直接失败，避免两次构建共用 `<build-dir>/src` 克隆而互相重置源码。构建正常退出时锁随 `EXIT` 清理；
+异常退出（如 SIGKILL）会留下残留锁，脚本会识别「PID 已不存在」并提示删除该目录后重试。
 
 ---
 

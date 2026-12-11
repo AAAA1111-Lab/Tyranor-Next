@@ -55,11 +55,11 @@
 - 在模块和所有已有引擎均未命中时检查 SoftPAL，避免通用文件名抢占识别。判据按以下顺序匹配：
   - `data/archive.dat` 存在 → `SOFTPAL`，confidence 96（上游首选路径；当前真实样本不含，未验证）；
   - 根 `archive.dat` 或 `Script.src` → 92（当前真实样本不含，未验证）；
-  - `data.pac`/`csv.pac` +（根 `koikake.exe` 或 `PAL.dll`）→ **90（已在真实样本验证命中）**；不解析 PAC 内部；
+  - 根 `data.pac`/`csv.pac` +（根 `koikake.exe`、根 `PAL.dll` 或根下 `dll/Pal.dll`）→ **90（Koikake 样本覆盖根 exe 分支，kanoimo 样本覆盖根下 dll 分支）**；不解析 PAC 内部；`dll/` 不进通用白名单，只为 SoftPAL 探测 `Pal.dll` 一个文件名（对应上游 `assets/native_profile.rs` 的 `PAL_PATHS`，含大小写变体；2026-12 kanoimo 样本核对）；
   - `File.dat`+`Text.dat`+`Mem.dat`+`Point.dat` 中 ≥3 → 86（未验证）；
   - **`SYSTEM.INI` 不作为 SoftPAL 判据**：真实样本的 `SYSTEM.INI`（CP932，卷标 `KOIKAKE`）不含 `SoftPAL`/`PAL`/`NLS` 标记，v2 的「SYSTEM.INI + PAL 标记」护栏在该样本上不可能命中。若未来出现仅 `SYSTEM.INI` 的变体，再单独设计低置信度补充规则，本期不纳入。
-- `launchTarget = DIR`（`EngineScanner.kt:1698`，同型分支）。
-- 真实样本核对：根目录 `koikake.exe`、`data.pac`、`SYSTEM.INI`、`dll/Pal.dll`、`movie/*.wmv`，无 `data/archive.dat`、无 `Script.src`；`dll/` 不在扫描白名单，`Pal.dll` 不会被扫描到，但根 `koikake.exe` 已满足 90 分支。样本带汉化补丁（`koikake_chs.dll`、`Koikake_chs.exe`、`汉化补丁/`），`gbk`/`cn` 的设备记录见 §11。
+- `launchTarget = DIR`（同型分支）。
+- 真实样本核对：根目录 `koikake.exe`、`data.pac`、`SYSTEM.INI`、`dll/Pal.dll`、`movie/*.wmv`，无 `data/archive.dat`、无 `Script.src`；根 `koikake.exe` 已满足 90 分支；样本带汉化补丁（`koikake_chs.dll`、`Koikake_chs.exe`、`汉化补丁/`），`gbk`/`cn` 的设备记录见 §11。kanoimo 样本（根 `kanoimo.exe`、根 `data.pac`/`csv.pac`、根下 `dll/Pal.dll`、无根 `SYSTEM.INI`）由根下 `dll/` 的 `Pal.dll` 专用探测满足 90 分支。
 - 合成夹具覆盖四档和 Tyrano、KIRIKIRI、ONS 优先级；96/92/86 分支的真实样本待验。
 
 ### 3.2 进程与宿主
@@ -307,4 +307,5 @@ ANDROID_NDK_HOME=$HOME/Library/Android/sdk/ndk/28.0.13004108 \
 - 同步门禁复核（Q5）：`SaveSyncRuntime` 从 Manifest 识别 `:sena`，以 `ROOT_URI` 登记活动会话；宿主身份或记录缺失时按忙碌处理。SoftPAL 沿用通用 WebDAV 同步路径和忙碌门禁，尚无 SoftPAL 存档同步的设备端到端记录。
 - 审查修复复验（2026-12-05，TB375FC / API 36）：在隔离包中使用 Koikake 副本运行五项 Sena 设备用例，全部通过。宿主用例确认黑边抬手发送 `CANCEL`、重复 Intent 保留原会话、首次返回后保持运行、二次返回后清理登记并写入新的闭合时长检查点。后台静音及恢复日志通过，已人工核对标题进入 ADV 和两处设置页的四项选项。未传 opt-in 时，设置用例按前置条件跳过。
 - 统一加载界面复验（2026-12-05，TB375FC / API 36）：使用隔离包及 Koikake 副本运行六项 Sena 设备用例，全部通过。实机截图确认启动频谱、游戏名和本地化失败页。设备用例验证游戏首帧到揭层的顺序、失败时结算游玩时长及双返回退出。关闭系统动画后复跑正常启动，首帧仍能解除遮罩。
+- kanoimo 样本扫描与启动冒烟（2026-12-11，TB375FC / API 36）：`カノジョの妹のあざと誘惑～純愛なんてゴミですよ先輩～`（根 `data.pac`/`csv.pac` + 根下 `dll/Pal.dll`）经应用扫描以 SOFTPAL/90 入库，书页显示 SoftPAL 与累计时长；内置宿主 `create ok`、`first game frame drawn`，渲染 Caution → 标题并稳定约 29 fps。标题主菜单（START/LOAD 等）常态 alpha=0、悬停才显示，位于逻辑坐标 y=580–660；可见的 Clothing/Underwear/Naked 是服装按钮。点击逻辑坐标 (300,620) 的 START 后进入启动流程，但引擎约 1.5 秒后以 `script stack overflow at pc=0x000E64E0, limit=65536` 终止，macOS 桌面宿主以同一数据同帧复现，故未进入 ADV；存档往返与多机型未验收。样本 `dll/Pal.dll` SHA-256 `7e2e0280…a1f0` 不属于上游已逆向的 Koikake/reference/Totsulover 构建。
 - 未覆盖项目见 §10。

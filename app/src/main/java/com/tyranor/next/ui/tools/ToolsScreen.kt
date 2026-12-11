@@ -34,6 +34,7 @@ import com.tyranor.next.ui.common.motion.startActivityWithPageTransition
 import com.tyranor.next.ui.common.toErrorState
 import com.tyranor.next.ui.runtime.EngineModuleManagementActivity
 import com.tyranor.next.ui.save.WebDavSettingsActivity
+import com.tyranor.next.ui.settings.DiagnosticsActivity
 import com.tyranor.next.ui.settings.InputSettingsActivity
 import com.tyranor.next.ui.settings.PrivacySettingsActivity
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +86,9 @@ fun ToolsScreen(modifier: Modifier = Modifier) {
         },
         ToolEntry(R.string.privacy_settings_title, R.drawable.ic_settings_privacy) {
             startActivityWithPageTransition(context, PrivacySettingsActivity.createIntent(context))
+        },
+        ToolEntry(R.string.diagnostics_title, R.drawable.ic_tools_diagnostics) {
+            startActivityWithPageTransition(context, DiagnosticsActivity.createIntent(context))
         },
         ToolEntry(
             R.string.tools_hide_game_images,

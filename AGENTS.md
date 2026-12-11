@@ -94,6 +94,7 @@ Windows PowerShell 使用 `./gradlew.bat`；Linux/macOS 使用 `./gradlew`。Pyt
 | 内置播放器宿主的首次启动、加载遮罩和就绪判定，包括相关设备测试 | 引擎层的[内置播放器加载界面统一规范](#内置播放器加载界面统一规范)和[启动加载规格](SPEC.md#内置引擎宿主启动加载)。改动启动参数时核对 `LaunchContract` 两侧。 |
 | 内置播放器宿主、SDL 消息框或 Tyrano / RPG Maker JavaScript 弹窗 | [内置播放器弹窗统一规范](#内置播放器弹窗统一规范)。改动 App 启动参数时核对两层契约。 |
 | 构建、OAuth、测试安装或发版 | [构建、授权与发版配置](docs/standards/build-and-release.md)和[构建命令](#构建)。 |
+| 应用或引擎诊断日志、诊断上下文与导出 | 下方[诊断日志接入规范](#诊断日志接入规范)，读取[诊断日志规格](SPEC.md#诊断日志)。 |
 
 常用组件章节：[页面顶部栏统一规范](docs/standards/ui-components.md#页面顶部栏统一规范)、[搜索/输入框统一规范](docs/standards/ui-components.md#搜索输入框统一规范)、[标签栏统一规范](docs/standards/ui-components.md#标签栏统一规范)、[功能跳转条目统一规范](docs/standards/ui-components.md#功能跳转条目统一规范)。
 
@@ -223,3 +224,10 @@ Windows PowerShell 使用 `./gradlew.bat`；Linux/macOS 使用 `./gradlew`。Pyt
 存量偏差：`KrkrOnlinePatchService` 与 `core/updater`（`GitHubUpdateChecker`、`UpdateApkDownloader`）仍有本地化字符串载荷。上述协议是新增/改动代码的约束，并非全仓已完成迁移；修改相关接口时连同 UI 映射和调用方一起对齐，不新增并行错误风格。
 
 游玩状态错误词表 `play_error_*`（`core/status/PlayStatusErrors.kt`）为 status 域文案，授权域 UI（`CoverScraperSettingsActivity` 摘要与未知异常兜底、`CredentialTokenDialog` 未知异常兜底，以及 `ui/auth/BangumiAuthMessages.kt` / `HikarinagiAuthMessages.kt` / `NextMoeAuthMessages.kt` 的 `PERMISSION` 错误码映射）按语义借用为既有约定，不为授权域另设同义键（对照 PlayStatusErrors.kt KDoc 同款注记）。
+
+### 诊断日志接入规范
+
+- 应用 core 与内置引擎统一使用 `com.core.diagnostics.Diagnostics.record(code, context, details)`。UI 自身拥有的故障通过 core 调用。引擎、Web 和 JNI 在可控宿主边界将已有返回值或回调转换为稳定诊断码。公共入口负责队列、脱敏和持久化。JVM 崩溃槽和系统退出归并由采集设施通过专用路径处理，使用同一事件格式。
+- 在掌握原始原因的业务或宿主边界记录一次。同一故障经类型化结果传递或转成弹窗时沿用已有关联。应用和引擎错误码由各功能域维护，使用稳定标识而非枚举序号或本地化文案。取消继续原样传播，正常退出、权限引导、会话占用和预期重试按现有业务语义处理。
+- 调用端仅提交注册诊断码、当前操作或会话的上下文和白名单字段。严禁传入或持久化原始路径、URI、账号、凭据、脚本内容、远端响应或异常消息。异常栈仅通过结构化过滤入口采集。导出复用相同字段限制。
+- 正常记录不要求业务线程等待文件 I/O。采集失败不改变原有结果、重试、回退或退出时序。改动宿主时保留 `[来源, 启动尝试, 当前会话]` 的归属，避免将已退出会话的回调记到新会话；验证错误、正常和降级分支各自的记录结果。 [实施方案](docs/应用与引擎错误日志实施方案.md)

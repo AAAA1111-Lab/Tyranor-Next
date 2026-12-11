@@ -30,7 +30,13 @@ import com.core.engine.DoubleBackExit
 import com.core.engine.EnginePlayerOrientation
 import com.core.engine.EnginePrefs
 import com.core.engine.EngineSessionRegistry
+import com.core.diagnostics.DiagnosticContext
+import com.core.diagnostics.DiagnosticDetails
+import com.core.diagnostics.DiagnosticTermination
+import com.core.diagnostics.Diagnostics
+import com.core.engine.EngineHostDiagnostic
 import com.core.engine.EngineStartupOverlay
+import com.core.engine.EngineWebDiagnostic
 import com.core.engine.EngineWebChromeClient
 import com.core.engine.EngineThemeColors
 import com.core.engine.LaunchContract
@@ -97,6 +103,8 @@ class RpgMakerActivity : Activity() {
      * 见 `assets/rpgmaker/__steam_compat.js` 与 [LaunchContract.RPG_STEAM_COMPAT]。
      */
     private var steamCompatSession = false
+    private var diagnosticContext = DiagnosticContext()
+    private var startupFailed = false
     private var startupOverlay: EngineStartupOverlay? = null
     private var initialMainFramePending = true
     private var startupNavigationGeneration = 0L
@@ -140,13 +148,24 @@ class RpgMakerActivity : Activity() {
         // singleInstance 启动模式下切换游戏只走到这里：路径或行为相关 extras
         // （独立存档目录、修改器开关、运行时版本等）变化时整体重建，让 onCreate 按 Intent 重新解析
         val newDir = resolveGameDir(intent)
-        if (newDir.isNullOrBlank()) return // 无法解析的意图不接管当前游戏，保留原 Intent
+        val requestedDiagnostics = DiagnosticContext.fromIntent(intent)
+        if (newDir.isNullOrBlank() || isFinishing) {
+            EngineHostDiagnostic.recordAdmission(intent, rejected = true)
+            if (newDir.isNullOrBlank()) return
+        }
         val changed = newDir != gameDir || behaviorSignature(intent) != behaviorSignature(getIntent())
         val activeRootUri = getIntent().getStringExtra(LaunchContract.ROOT_URI)
         val requestedRootUri = intent.getStringExtra(LaunchContract.ROOT_URI)
         if (!changed && !activeRootUri.isNullOrBlank() && activeRootUri == requestedRootUri) {
             // Same running game re-dispatched (e.g. shortcut/update): keep its original time session.
             LaunchContract.forwardPlaytimeSession(getIntent(), intent)
+        }
+        if (!changed && !isFinishing) {
+            if (requestedDiagnostics.launchId != null && requestedDiagnostics.launchId != diagnosticContext.launchId) {
+                EngineHostDiagnostic.ENGINE_LAUNCH_CONTEXT_REUSED.record(requestedDiagnostics)
+            }
+            // Keep the active session even when an equivalent launch supplies a different root URI.
+            LaunchContract.forwardDiagnostics(getIntent(), intent)
         }
         EnginePlayerOrientation.syncOnNewIntent(this, intent, changed)
         setIntent(intent)
@@ -181,6 +200,8 @@ class RpgMakerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         EnginePlayerOrientation.lockOnCreate(this, savedInstanceState)
         super.onCreate(savedInstanceState)
+        diagnosticContext = DiagnosticContext.fromIntent(intent)
+        Diagnostics.bindHost(diagnosticContext)
         // 新会话接管 :rpgmaker 进程：推进期号，让上一个实例已排队的 killProcess 失效。
         // 不推进的话，用户在旧会话退出后的延迟窗口内重开游戏，会被旧任务杀掉整个进程
         // （该 Activity 是独立进程 + singleInstance，进程还活着就会被复用给新会话）。
@@ -204,7 +225,7 @@ class RpgMakerActivity : Activity() {
         Log.i(TAG, "onCreate gameDir=$gameDir")
         val resolvedGameDir = gameDir
         if (resolvedGameDir.isNullOrBlank()) {
-            failLaunch(getString(R.string.engine_rpgmaker_empty_game_directory))
+            failLaunch(getString(R.string.engine_rpgmaker_empty_game_directory), EngineHostDiagnostic.ENGINE_GAME_DIRECTORY_INVALID)
             return
         }
 
@@ -218,7 +239,7 @@ class RpgMakerActivity : Activity() {
             val resourcesAsar = File(File(gameRoot, "resources"), "app.asar")
             val index = File(gameRoot, "index.html")
             Log.e(TAG, "entry not found index=${index.absolutePath} app.asar=${rootAsar.absolutePath} resources/app.asar=${resourcesAsar.absolutePath} (searched subdirs: ${WEB_ENTRY_SUBDIRS.joinToString()})")
-            failLaunch(getString(R.string.engine_rpgmaker_entry_not_found))
+            failLaunch(getString(R.string.engine_rpgmaker_entry_not_found), EngineHostDiagnostic.ENGINE_ENTRY_MISSING)
             return
         }
         val contentRoot = entry.contentRoot
@@ -232,7 +253,7 @@ class RpgMakerActivity : Activity() {
                 asarArchive = AsarArchive(File(requireNotNull(asarPath)))
             } catch (error: Throwable) {
                 Log.e(TAG, "open asar failed", error)
-                failLaunch(getString(R.string.engine_rpgmaker_asar_unreadable))
+                failLaunch(getString(R.string.engine_rpgmaker_asar_unreadable), EngineHostDiagnostic.ENGINE_ASAR_UNREADABLE, error)
                 return
             }
         }
@@ -247,7 +268,7 @@ class RpgMakerActivity : Activity() {
         val saves = resolveSaveDirectory(intent, gameRoot)
         saveDirectory = saves
         if (!ensureWritableSaveDirectory(saves)) {
-            failLaunch(getString(R.string.engine_rpgmaker_unwritable_save_directory))
+            failLaunch(getString(R.string.engine_rpgmaker_unwritable_save_directory), EngineHostDiagnostic.ENGINE_SAVE_DIRECTORY_UNAVAILABLE)
             return
         }
         Log.i(TAG, "save directory=${saves?.absolutePath ?: "none"} scoped=${intent.getBooleanExtra(LaunchContract.SCOPED_SAVE_DIR, false)}")
@@ -295,6 +316,7 @@ class RpgMakerActivity : Activity() {
                 val overlay = buildRpgMvV1Overlay(assets)
                 if (overlay.isEmpty()) {
                     Log.w(TAG, "v1 overlay incomplete, downgrading session to v0 resources")
+                    EngineHostDiagnostic.ENGINE_WEB_ASSET_FALLBACK.record(diagnosticContext)
                     v12Session = false
                     v2Session = false
                     useCoreScriptOverlay = false
@@ -350,6 +372,7 @@ class RpgMakerActivity : Activity() {
                 val base = loadAssetOrNull(NWJS_POLYFILL_ASSET)
                 if (base == null) {
                     Log.e(TAG, "nw.js compat base asset missing: $NWJS_POLYFILL_ASSET")
+                    EngineHostDiagnostic.ENGINE_WEB_ASSET_FALLBACK.record(diagnosticContext)
                     emptyList()
                 } else {
                     buildList {
@@ -387,6 +410,7 @@ class RpgMakerActivity : Activity() {
                         PolyfillScript(STEAM_COMPAT_RESOURCE_KEY, "window.__tyranorSteamCompatReady", it)
                     } ?: run {
                         Log.e(TAG, "steam compat asset missing: $STEAM_COMPAT_ASSET")
+                        EngineHostDiagnostic.ENGINE_WEB_ASSET_FALLBACK.record(diagnosticContext)
                         null
                     }
                 } else {
@@ -437,7 +461,7 @@ class RpgMakerActivity : Activity() {
             InjectionBundle(contentRoot, lateHook, scriptAppends, internalResources, earlyHtml, modHtml, legacyRenderer)
         } catch (error: Throwable) {
             Log.e(TAG, "build injection bundle failed", error)
-            failLaunch(getString(R.string.engine_rpgmaker_server_failed))
+            failLaunch(getString(R.string.engine_rpgmaker_server_failed), EngineHostDiagnostic.ENGINE_WEB_ASSET_UNAVAILABLE, error)
             null
         }
     }
@@ -465,7 +489,7 @@ class RpgMakerActivity : Activity() {
             }.also { it.start() }
         } catch (error: Throwable) {
             Log.e(TAG, "start local server failed", error)
-            failLaunch(getString(R.string.engine_rpgmaker_server_failed))
+            failLaunch(getString(R.string.engine_rpgmaker_server_failed), EngineHostDiagnostic.ENGINE_WEB_SERVER_START_FAILED, error)
         }
     }
 
@@ -552,7 +576,9 @@ class RpgMakerActivity : Activity() {
         browser.loadUrl(url)
     }
 
-    private fun failLaunch(message: String) {
+    private fun failLaunch(message: String, diagnostic: EngineHostDiagnostic, failure: Throwable? = null) {
+        startupFailed = true
+        diagnostic.record(diagnosticContext, failure?.let { DiagnosticDetails.fromException(it) } ?: DiagnosticDetails())
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         finish()
     }
@@ -693,42 +719,48 @@ class RpgMakerActivity : Activity() {
 
             override fun onReceivedError(
                 view: WebView?,
-                request: android.webkit.WebResourceRequest?,
+                request: WebResourceRequest?,
                 error: android.webkit.WebResourceError?,
             ) {
-                super.onReceivedError(view, request, error)
-                Log.e(TAG, "onReceivedError url=${request?.url} code=${error?.errorCode} desc=${error?.description}")
-                if (view === webView && !isFinishing && !isDestroyed && request?.isForMainFrame == true && initialMainFramePending) {
-                    initialMainFramePending = false
-                    startupOverlay?.fail(null)
+                if (!isCurrentWebView(view)) return
+                val mainFrame = request?.isForMainFrame == true
+                val initial = mainFrame && initialMainFramePending
+                EngineWebDiagnostic.network(diagnosticContext, mainFrame, initial, error?.errorCode)
+                if (initial) failStartupPresentation()
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: android.webkit.SslErrorHandler?,
+                error: android.net.http.SslError?,
+            ) {
+                super.onReceivedSslError(view, handler, error)
+                if (isCurrentWebView(view)) {
+                    EngineHostDiagnostic.ENGINE_WEB_CERTIFICATE_REJECTED.record(
+                        diagnosticContext, DiagnosticDetails(status = error?.primaryError),
+                    )
                 }
             }
 
             override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
                 if (view == null) return true
-                return handleRendererGone(view)
+                return handleRendererGone(view, detail?.didCrash() == true)
             }
 
-            @Suppress("DEPRECATION")
-            override fun onReceivedError(view: WebView?, errorCode: Int, description: String?, failingUrl: String?) {
-                super.onReceivedError(view, errorCode, description, failingUrl)
-                Log.e(TAG, "onReceivedError(code=$errorCode, url=$failingUrl, desc=$description)")
-            }
-
-            @Suppress("DEPRECATION")
             override fun onReceivedHttpError(
                 view: WebView?,
                 request: WebResourceRequest?,
-                errorResponse: android.webkit.WebResourceResponse?,
+                errorResponse: WebResourceResponse?,
             ) {
-                super.onReceivedHttpError(view, request, errorResponse)
-                Log.w(TAG, "onReceivedHttpError url=${request?.url} status=${errorResponse?.statusCode}")
-                if (view === webView && !isFinishing && !isDestroyed && request?.isForMainFrame == true &&
-                    initialMainFramePending && (errorResponse?.statusCode ?: 0) >= 400
-                ) {
-                    initialMainFramePending = false
-                    startupOverlay?.fail(null)
+                val status = errorResponse?.statusCode ?: return
+                if (!isCurrentWebView(view) || status < 400) return
+                val mainFrame = request?.isForMainFrame == true
+                val initial = mainFrame && initialMainFramePending
+                // The interception policy deliberately denies requests outside our allowed origins.
+                if (request?.url?.let(::isAllowedGameResource) != false) {
+                    EngineWebDiagnostic.http(diagnosticContext, mainFrame, initial, status)
                 }
+                if (initial) failStartupPresentation()
             }
 
             override fun shouldInterceptRequest(
@@ -746,15 +778,8 @@ class RpgMakerActivity : Activity() {
         }
         browser.webChromeClient = object : EngineWebChromeClient(this) {
             override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
-                if (consoleMessage != null) {
-                    val level = Log.INFO
-                    if (consoleMessage.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR ||
-                        consoleMessage.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.WARNING
-                    ) {
-                        Log.w(TAG, "JS[${consoleMessage.messageLevel()}] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
-                    } else {
-                        Log.i(TAG, "JS[${consoleMessage.messageLevel()}] ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})")
-                    }
+                if (isCurrentWebView(browser)) {
+                    EngineWebDiagnostic.console(diagnosticContext, consoleMessage?.messageLevel())
                 }
                 return super.onConsoleMessage(consoleMessage)
             }
@@ -788,12 +813,27 @@ class RpgMakerActivity : Activity() {
         }
     }
 
-    private fun handleRendererGone(view: WebView): Boolean {
+    private fun isCurrentWebView(view: WebView?): Boolean =
+        view != null && view === webView && !isFinishing && !isDestroyed
+
+    private fun failStartupPresentation() {
+        startupFailed = true
+        initialMainFramePending = false
+        startupOverlay?.fail(null, null)
+    }
+
+    private fun handleRendererGone(view: WebView, didCrash: Boolean): Boolean {
         (view.webChromeClient as? EngineWebChromeClient)?.dismissDialogs()
         if (webView !== view) {
             (view.parent as? ViewGroup)?.removeView(view)
             runCatching { view.destroy() }
             return true
+        }
+        if (isCurrentWebView(view)) {
+            val diagnostic = if (didCrash) EngineHostDiagnostic.ENGINE_WEB_RENDERER_CRASHED
+            else EngineHostDiagnostic.ENGINE_WEB_RENDERER_RECLAIMED
+            diagnostic.record(diagnosticContext)
+            startupFailed = startupFailed || initialMainFramePending
         }
         webView = null
         (view.parent as? ViewGroup)?.removeView(view)
@@ -802,7 +842,7 @@ class RpgMakerActivity : Activity() {
         runCatching { inputRemap?.onDestroy() }
         inputRemap = null
         initialMainFramePending = false
-        if (!isFinishing && !isDestroyed) startupOverlay?.fail(null)
+        if (!isFinishing && !isDestroyed) startupOverlay?.fail(null, null)
         Log.e(TAG, "WebView renderer exited; rendered WebView was discarded")
         return true
     }
@@ -822,9 +862,9 @@ class RpgMakerActivity : Activity() {
 
     private fun finishStartupForConsumedNavigation() {
         if (!initialMainFramePending || isFinishing || isDestroyed) return
-        initialMainFramePending = false
         startupNavigationGeneration++
-        startupOverlay?.fail(null)
+        EngineHostDiagnostic.ENGINE_WEB_NAVIGATION_CONSUMED.record(diagnosticContext)
+        failStartupPresentation()
     }
 
     private fun requestStartupVisualReveal(view: WebView?) {
@@ -852,9 +892,11 @@ class RpgMakerActivity : Activity() {
             if (view === webView && !isFinishing && !isDestroyed && initialMainFramePending &&
                 startupNavigationGeneration == navigationGeneration
             ) {
-                initialMainFramePending = false
                 startupNavigationGeneration++
-                startupOverlay?.fail(null)
+                EngineHostDiagnostic.ENGINE_WEB_VISUAL_STATE_FAILED.record(
+                    diagnosticContext, DiagnosticDetails.fromException(error),
+                )
+                failStartupPresentation()
             }
         }
     }
@@ -876,6 +918,7 @@ class RpgMakerActivity : Activity() {
             if (isFinishing || isDestroyed || !initialMainFramePending) return@Runnable
             if (startupNavigationGeneration != generation) return@Runnable
             Log.w(TAG, "page load did not finish within ${RpgMakerStartupGate.TIMEOUT_MS}ms, revealing anyway")
+            EngineHostDiagnostic.ENGINE_WEB_READINESS_FALLBACK.record(diagnosticContext)
             revealStartup()
         }
         startupWatchdog = watchdog
@@ -930,6 +973,7 @@ class RpgMakerActivity : Activity() {
                             RpgMakerStartupGate.Decision.TIMEOUT_REVEAL -> {
                                 // 不卡死：揭开并留一条可检索的 warn，由日志定位是哪个作品没跑起来
                                 Log.w(TAG, "mz scene not ready after ${elapsed}ms, revealing anyway")
+                                EngineHostDiagnostic.ENGINE_WEB_READINESS_FALLBACK.record(diagnosticContext)
                                 revealStartup()
                             }
                         }
@@ -940,6 +984,9 @@ class RpgMakerActivity : Activity() {
                         startupNavigationGeneration == navigationGeneration
                     ) {
                         initialMainFramePending = false
+                        EngineHostDiagnostic.ENGINE_WEB_READINESS_FALLBACK.record(
+                            diagnosticContext, DiagnosticDetails.fromException(error),
+                        )
                         startupOverlay?.reveal()
                     }
                 }
@@ -1039,6 +1086,10 @@ class RpgMakerActivity : Activity() {
             val epoch = sessionEpochAtCreate
             Handler(Looper.getMainLooper()).postDelayed({
                 if (sessionOwnership.isOwner(epoch)) {
+                    Diagnostics.recordTermination(
+                        diagnosticContext,
+                        if (startupFailed) DiagnosticTermination.STARTUP_FAILED else DiagnosticTermination.NORMAL,
+                    )
                     runCatching { android.os.Process.killProcess(android.os.Process.myPid()) }
                 } else {
                     Log.i(TAG, "skip process exit: a newer session took over")
@@ -1150,31 +1201,30 @@ class RpgMakerActivity : Activity() {
             Handler(Looper.getMainLooper()).postDelayed({
                 // 渲染进程已死时 evaluateJavascript 不会回调：这条路径同样拿不到落盘结果，
                 // 不能当成「0 个待写」，至少要在日志里留一条，否则数据丢了也无声
-                if (!flushReported.get()) {
+                if (flushReported.compareAndSet(false, true)) {
                     Log.w(TAG, "localStorage flush did not report before teardown")
+                    if (v2Session) EngineHostDiagnostic.ENGINE_WEB_SAVE_FLUSH_FAILED.record(diagnosticContext)
                 }
                 teardown.run()
             }, FLUSH_TEARDOWN_WATCHDOG_MS)
             runCatching {
                 dying.evaluateJavascript(FLUSH_LOCAL_STORAGE_FINAL_JS) { value ->
-                    flushReported.set(true)
+                    if (!flushReported.compareAndSet(false, true)) return@evaluateJavascript
                     // 脚本可能根本没装（v0/v1 会话）或抛错：这两种情况都拿不到数字，
                     // 不能当成「0 个待写」——那是把失败报成成功
                     val reported = value?.trim()?.trim('"')
-                    when {
-                        reported.isNullOrEmpty() -> Log.w(TAG, "localStorage flush reported no count")
-                        reported == FLUSH_REPORT_MISSING || reported == FLUSH_REPORT_ERROR ->
-                            Log.i(TAG, "localStorage flush hook unavailable: $reported")
-                        else -> when (val pending = reported.toIntOrNull()) {
-                            null -> Log.w(TAG, "localStorage flush reported unexpected value: $reported")
-                            in 1..Int.MAX_VALUE ->
-                                Log.w(TAG, "localStorage recovery still failing at exit (see pending storage logs)")
-                        }
+                    if (v2Session && reported != FLUSH_REPORT_MISSING) {
+                        val pending = reported?.toIntOrNull()
+                        if (pending != 0) EngineHostDiagnostic.ENGINE_WEB_SAVE_FLUSH_FAILED.record(
+                            diagnosticContext, DiagnosticDetails(count = pending?.takeIf { it > 0 }),
+                        )
                     }
                     teardown.run()
                 }
             }.onFailure {
-                Log.w(TAG, "localStorage final flush could not be dispatched", it)
+                if (flushReported.compareAndSet(false, true) && v2Session) EngineHostDiagnostic.ENGINE_WEB_SAVE_FLUSH_FAILED.record(
+                    diagnosticContext, DiagnosticDetails.fromException(it),
+                )
                 teardown.run()
             }
         }

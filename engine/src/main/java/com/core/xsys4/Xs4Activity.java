@@ -1,5 +1,8 @@
 package com.core.xsys4;
 
+import com.core.engine.EngineHostDiagnostic;
+import com.core.diagnostics.DiagnosticDetails;
+import com.core.diagnostics.DiagnosticTermination;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
@@ -55,9 +58,11 @@ public class Xs4Activity extends SDLActivity {
     private File entryFile;
     private int preflightError;
     private EngineSurfaceStartupController startupController;
+    private boolean userRequestedExit;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        EngineHostDiagnostic.bind(this);
         String rawGameRoot = firstNonEmpty(
                 getIntent().getStringExtra(LaunchContract.PATH),
                 getIntent().getStringExtra(LaunchContract.GAME_PATH),
@@ -128,6 +133,8 @@ public class Xs4Activity extends SDLActivity {
             }
             super.onDestroy();
         } finally {
+            if (mBrokenLibraries) EngineHostDiagnostic.recordTermination(this, DiagnosticTermination.STARTUP_FAILED);
+            else if (userRequestedExit) EngineHostDiagnostic.recordTermination(this, DiagnosticTermination.NORMAL);
             android.os.Process.killProcess(android.os.Process.myPid());
         }
     }
@@ -159,6 +166,7 @@ public class Xs4Activity extends SDLActivity {
         // 游戏内返回键由引擎自绘退出菜单处理（SDL 按键链消费）；本覆写仅覆盖系统直接调用
         // onBackPressed 的路径：单击提示，窗口期内再次返回才真正退出。
         if (DoubleBackExit.shouldExit(this)) {
+            userRequestedExit = true;
             superOnBackPressed();
             return;
         }
@@ -168,6 +176,7 @@ public class Xs4Activity extends SDLActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        EngineHostDiagnostic.recordAdmission(intent, true);
         // singleInstance：游戏运行中再次收到启动请求时不叠加新引擎实例。
         Toast.makeText(this, uiString(R.string.engine_another_game_running), Toast.LENGTH_SHORT).show();
     }
@@ -196,6 +205,14 @@ public class Xs4Activity extends SDLActivity {
     // 引擎库从运行库包按绝对路径加载；libSDL2x.so 同包，先加载依赖。
     private static volatile String sSdlLibraryPath;
     private static volatile String sEngineLibraryPath;
+
+    @Override
+    protected EngineHostDiagnostic startupFailureCode() {
+        if (preflightError == R.string.engine_xsys4_missing_game_dir) return EngineHostDiagnostic.ENGINE_GAME_DIRECTORY_INVALID;
+        if (preflightError == R.string.engine_xsys4_init_failed) return EngineHostDiagnostic.ENGINE_ENTRY_MISSING;
+        if (preflightError == R.string.engine_xsys4_gles3_required) return EngineHostDiagnostic.ENGINE_DEVICE_REQUIREMENT_UNMET;
+        return super.startupFailureCode();
+    }
 
     @Override
     public void loadLibraries() {
@@ -327,6 +344,7 @@ public class Xs4Activity extends SDLActivity {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             EnginePlayerOrientation.forwardToIntent(this, intent);
             Intent player = getIntent();
+            LaunchContract.forwardDiagnostics(player, intent);
             intent.putExtra(LaunchContract.ROOT_URI, player.getStringExtra(LaunchContract.ROOT_URI));
             intent.putExtra(LaunchContract.UI_LANGUAGE_TAG, player.getStringExtra(LaunchContract.UI_LANGUAGE_TAG));
             intent.putExtra(LaunchContract.DARK_MODE, player.getBooleanExtra(LaunchContract.DARK_MODE, false));
@@ -338,6 +356,7 @@ public class Xs4Activity extends SDLActivity {
             intent.putExtra(Xs4ManualActivity.EXTRA_INDEX_PATH, page.getPath());
             startActivity(intent);
         } catch (IOException e) {
+            EngineHostDiagnostic.ENGINE_MANUAL_UNAVAILABLE.record(this, DiagnosticDetails.fromException(e));
             Log.w(TAG, "xsys4 manual path resolution failed", e);
         }
     }
