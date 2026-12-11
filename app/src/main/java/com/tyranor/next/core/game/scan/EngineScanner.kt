@@ -1532,7 +1532,7 @@ object EngineScanner {
                 rel.isEmpty() && lower == "koikake.exe" -> hasSoftpalKoikakeExe = true
                 rel.isEmpty() && lower == "pal.dll" -> hasSoftpalPalDll = true
                 rel.isEmpty() && lower in SOFTPAL_LEGACY_DAT_NAMES -> softpalLegacyDatNames.add(lower)
-                // Minori（PAZ / Musica）：根目录核心 .paz 集合（忽略大小写），头部校验延迟到既有引擎均未命中后再执行
+                // Minori（PAZ / Musica）：根目录核心 .paz 集合（忽略大小写）；头部校验在网页类判定前执行（作护栏），最终判定仍排在既有引擎之后
                 rel.isEmpty() && lower in MinoriPazProbe.CORE_ARCHIVES -> {
                     minoriCorePazNodes.getOrPut(lower) { mutableListOf() }.add(entry)
                 }
