@@ -950,7 +950,7 @@
     <string name="engine_settings_minori_screen_effects">画面效果</string>
     <string name="engine_settings_minori_sprite_animation">立绘动画</string>
     <string name="engine_settings_minori_quick_bar">屏上快捷栏</string>
-    <string name="external_minori_settings_hint">设为「跟随游戏内设置」的项不会下发，保留游戏里调过的值；其他项在每次启动时覆盖游戏内设置。速度数值越大越快。存档由 Minori 宿主管理。</string>
+    <string name="external_minori_settings_hint">设为「跟随游戏内设置」的项不会下发，保留游戏里调过的值；其他项在每次启动时覆盖游戏内设置，但需要新版 Minori 宿主，旧版只应用游戏语言。速度数值越大越快。存档由 Minori 宿主管理。</string>
     <string name="external_minori_language">游戏语言</string>
     <string name="external_minori_language_auto">自动（有汉化时用中文）</string>
     <string name="external_minori_language_ja">原版（日文）</string>

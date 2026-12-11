@@ -56,6 +56,15 @@ internal object MinoriPazProbe {
         fileSize: Long? = null,
         headBufferLimit: Int = EthornellArchiveProbe.MAX_BYTES,
     ): PazV1Header? {
+        val header = decodeV1Layout(head) ?: return null
+        if (!isValidIndexSize(header.indexSize)) return null
+        val upperBound = effectiveUpperBound(head!!, fileSize, headBufferLimit)
+        if (upperBound != null && PAZ_V1_HEADER_LEN.toLong() + header.indexSize > upperBound) return null
+        return header
+    }
+
+    /** 只认 v1+ 的头部版式（前缀 + 对齐的索引长度），不判断长度上限；用于区分格式，不代表档案有效。 */
+    private fun decodeV1Layout(head: ByteArray?): PazV1Header? {
         if (head == null || head.size < PAZ_V1_HEADER_LEN) return null
         val xorKey = head[35].toInt() and 0xFF
         val decoded = ByteArray(PAZ_V1_HEADER_LEN) { index ->
@@ -73,9 +82,7 @@ internal object MinoriPazProbe {
         if (nulPos <= 0) return null
         val prefix = String(decoded, 0, nulPos, Charsets.US_ASCII)
         val indexSize = readLittleEndianU32(decoded, 32)
-        if (!isValidIndexSize(indexSize)) return null
-        val upperBound = effectiveUpperBound(head, fileSize, headBufferLimit)
-        if (upperBound != null && PAZ_V1_HEADER_LEN.toLong() + indexSize > upperBound) return null
+        if (indexSize < MIN_INDEX_SIZE || (indexSize and 7L) != 0L) return null
         return PazV1Header(prefix = prefix, indexSize = indexSize, xorKey = xorKey)
     }
 
@@ -127,7 +134,10 @@ internal object MinoriPazProbe {
 
         // v1+（36 字节头）比对封包前缀；v0（早期 4 字节头）比对 XOR 密钥。
         return agrees { head, size -> parseV1Header(head, size, headBufferLimit)?.prefix } ||
-            agrees { head, size -> parseV0Header(head, size, headBufferLimit)?.xorKey }
+            // v1+ 头按 4 字节解也能凑出合法的 v0 值，长度或前缀没通过的 v1 包不能借 v0 放行。
+            agrees { head, size ->
+                if (decodeV1Layout(head) != null) null else parseV0Header(head, size, headBufferLimit)?.xorKey
+            }
     }
 
     private fun readLittleEndianU32(bytes: ByteArray, offset: Int): Long =

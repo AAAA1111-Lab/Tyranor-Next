@@ -950,7 +950,7 @@
     <string name="engine_settings_minori_screen_effects">画面効果</string>
     <string name="engine_settings_minori_sprite_animation">立ち絵演出</string>
     <string name="engine_settings_minori_quick_bar">画面上のクイックバー</string>
-    <string name="external_minori_settings_hint">「ゲーム内の設定に従う」の項目は送信せず、ゲーム内で変更した値を保持します。その他の項目は起動のたびにゲーム内設定を上書きします。速度は数値が大きいほど速くなります。セーブデータは Minori ホストが管理します。</string>
+    <string name="external_minori_settings_hint">「ゲーム内の設定に従う」の項目は送信せず、ゲーム内で変更した値を保持します。その他の項目は起動のたびにゲーム内設定を上書きしますが、新しい Minori ホストが必要です（旧版ではゲーム言語のみ反映されます）。速度は数値が大きいほど速くなります。セーブデータは Minori ホストが管理します。</string>
     <string name="external_minori_language">ゲーム言語</string>
     <string name="external_minori_language_auto">自動（中国語化があれば中国語）</string>
     <string name="external_minori_language_ja">オリジナル版（日本語）</string>

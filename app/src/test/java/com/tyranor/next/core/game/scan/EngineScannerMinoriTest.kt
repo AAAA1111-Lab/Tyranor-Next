@@ -153,6 +153,36 @@ class EngineScannerMinoriTest {
     }
 
     @Test
+    fun brokenV1ArchivesAreNotReinterpretedAsV0() {
+        // 前缀 yorino 的 v1 头按 4 字节解，正好得到对齐且不超限的 v0 索引长度
+        val truncated = temporaryFolder.newFolder("truncated_yorino")
+        createV1Archives(
+            truncated,
+            listOf("scr.paz", "bg.paz", "sys.paz"),
+            "yorino",
+            0x8B,
+            indexSize = 4 * 1024 * 1024,
+            extraBodyBytes = 2_000_000 - MinoriPazProbe.PAZ_V1_HEADER_LEN,
+        )
+        assertEquals(EngineType.UNKNOWN, EngineScanner.detectEngine(truncated).engine)
+
+        // 长度合法但前缀不一致的包同样不能借 v0 凑数
+        val mixed = temporaryFolder.newFolder("mixed_yorino")
+        val body = 2_000_000
+        mixed.resolve("scr.paz").writeBytes(syntheticV1Paz("yorino", 0x8B, 64, body))
+        mixed.resolve("bg.paz").writeBytes(syntheticV1Paz("yorino_bugbug", 0x8B, 64, body))
+        mixed.resolve("sys.paz").writeBytes(syntheticV1Paz("yorino_bugbug", 0x8B, 64, body))
+        assertEquals(EngineType.UNKNOWN, EngineScanner.detectEngine(mixed).engine)
+
+        // 真正的 v0 封包仍然识别
+        val v0 = temporaryFolder.newFolder("v0_archives")
+        listOf("scr.paz", "bg.paz", "sys.paz").forEach {
+            v0.resolve(it).writeBytes(syntheticV0Paz(0x5A, indexSize = 64, extraBodyBytes = 128))
+        }
+        assertEquals(EngineType.MINORI, EngineScanner.detectEngine(v0).engine)
+    }
+
+    @Test
     fun doesNotOverrideExistingEnginesInMixedDirectories() {
         val krkrMixed = temporaryFolder.newFolder("mixed_krkr")
         createV1Archives(krkrMixed, listOf("scr.paz", "bg.paz", "sys.paz"), "eden_main", 0x19, 64, 64)
