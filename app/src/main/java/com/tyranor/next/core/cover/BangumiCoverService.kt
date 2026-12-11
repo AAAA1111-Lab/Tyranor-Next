@@ -105,9 +105,10 @@ internal object BangumiCoverService {
         val url = "$V0_SUBJECT_URL${subjectId.urlEncodePathSegment()}"
         val authToken = resolveOptionalAccessToken(context)
         val headers = authToken?.let { mapOf("Authorization" to "Bearer $it") } ?: emptyMap()
-        var result = httpJsonResult(url, method = "GET", headers = headers)
+        val logUrl = "${V0_SUBJECT_URL}{id}"
+        var result = httpJsonResult(url, method = "GET", headers = headers, logUrl = logUrl)
         if (authToken != null && result.status == 401) {
-            result = httpJsonResult(url, method = "GET")
+            result = httpJsonResult(url, method = "GET", logUrl = logUrl)
         }
         if (result.status !in 200..299) return null
         val json = result.json ?: return null
@@ -124,7 +125,7 @@ internal object BangumiCoverService {
         if (isSafePathId(legacyPathKeyword)) {
             val legacyUrl =
                 "$LEGACY_SEARCH_URL${legacyPathKeyword.urlEncodePathSegment()}?type=4&responseGroup=large&max_results=$limit"
-            val legacyResult = httpJsonResult(legacyUrl, method = "GET")
+            val legacyResult = httpJsonResult(legacyUrl, method = "GET", logUrl = "${LEGACY_SEARCH_URL}{keyword}")
             if (legacyResult.status in 200..299) {
                 val json = legacyResult.json ?: throw CoverSearchException(CoverErrorCode.BANGUMI_NETWORK)
                 // 旧版接口无结果时返回 HTTP 200 + {"code": 404, "error": "Not Found"}
