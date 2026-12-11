@@ -217,9 +217,10 @@ class GameSaveManager(private val context: Context) {
         }
         // Ruffle 的 SWF 记录指向文件本身，且外置模块没有 App 可管理的文件存档接口；
         // 先于目录解析返回，避免 SWF 文件 URI 落到「无法解析游戏目录」的误导文案。
-        // MAGES.、ShiinaRio、AGE 与 Godot 的存档由各自宿主管理。
+        // MAGES.、ShiinaRio、AGE、Minori 与 Godot 的存档由各自宿主管理。
         if (game.engine == EngineType.RUFFLE || game.engine == EngineType.IMPACTO ||
             game.engine == EngineType.SHIINARIO || game.engine == EngineType.AGE ||
+            game.engine == EngineType.MINORI ||
             game.engine == EngineType.GODOT3 || game.engine == EngineType.GODOT4
         ) {
             return SaveLocation(
@@ -344,10 +345,11 @@ class GameSaveManager(private val context: Context) {
             EngineType.RUNTIME_MODULE,
             // ETHORNELL returns its game-local user root above; exhaustive fallback only.
             EngineType.ETHORNELL,
-            // IMPACTO / SHIINARIO / AGE 的存档在外置宿主 APK 的私有外部目录内，本 App 无法读写，因此不提供文件存档管理
+            // IMPACTO / SHIINARIO / AGE / MINORI 的存档在外置宿主 APK 的私有目录内，本 App 无法读写，因此不提供文件存档管理
             EngineType.IMPACTO,
             EngineType.SHIINARIO,
             EngineType.AGE,
+            EngineType.MINORI,
             EngineType.PSP, EngineType.NINTENDO_SWITCH, EngineType.CATSYSTEM2, EngineType.PC,
             // ANDROID_APP 在函数开头已提前返回（无文件存档接口），此分支仅为 when 完备性
             EngineType.ANDROID_APP ->

@@ -77,6 +77,7 @@ import com.tyranor.next.core.settings.EffectiveEngineSettings
 import com.tyranor.next.core.settings.PerGameSettingsStore
 import com.tyranor.next.core.settings.GodotSettings
 import com.tyranor.next.core.settings.AgeSettings
+import com.tyranor.next.core.settings.MinoriSettings
 import com.tyranor.next.core.settings.ShiinaRioSettings
 import com.tyranor.next.core.game.scan.ImpactoGameCatalog
 import com.tyranor.next.core.settings.EasyRpgOverride
@@ -386,6 +387,15 @@ private fun PerGameSettingsView(
                 PerGameSettingsStore.toShiinaRioOverride(overrideBlob)
             } else {
                 ShiinaRioSettings()
+            },
+        )
+    }
+    var minori by remember(gid, game.engine) {
+        mutableStateOf(
+            if (game.engine == EngineType.MINORI) {
+                PerGameSettingsStore.toMinoriOverride(overrideBlob)
+            } else {
+                MinoriSettings()
             },
         )
     }
@@ -961,6 +971,10 @@ private fun PerGameSettingsView(
         if (game.engine == EngineType.RENPY) {
             PerGameSettingsStore.setRenPyOverrides(ctx, gid, renpyVersion, renpy)
             PerGameSettingsStore.setRenPy86Overrides(ctx, gid, renpy86)
+            return
+        }
+        if (game.engine == EngineType.MINORI) {
+            PerGameSettingsStore.setMinoriOverride(ctx, gid, minori)
             return
         }
         if (game.engine == EngineType.AGE) {
@@ -2175,6 +2189,18 @@ private fun PerGameSettingsView(
                             )
                         }
                     }
+                    EngineType.MINORI -> item {
+                        val global = remember { EngineSettingsStore.loadMinori(ctx) }
+                        SectionCard(stringResource(R.string.engine_settings_minori_title)) {
+                            MinoriSettingsRows(minori, global) { minori = it }
+                            Text(
+                                stringResource(R.string.external_minori_settings_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
                     EngineType.IMPACTO -> item {
                         SectionCard(game.engine.displayName) {
                             OverrideSwitch(
@@ -2962,26 +2988,35 @@ internal fun OverrideSwitch(
     global: Boolean,
     override: Boolean?,
     enabled: Boolean = true,
+    followSummary: String = stringResource(R.string.engine_settings_follow_global),
+    restoreText: String = stringResource(R.string.engine_settings_restore_follow_global),
+    modifier: Modifier = Modifier,
     onSet: (Boolean?) -> Unit,
 ) {
     Column {
         SwitchPreference(
+            modifier = modifier,
             checked = override ?: global,
             onCheckedChange = { onSet(it) },
             title = label,
-            summary = if (override == null) stringResource(R.string.engine_settings_follow_global) else null,
+            summary = if (override == null) followSummary else null,
             enabled = enabled,
         )
-        OverrideRestore(visible = override != null, enabled = enabled) { onSet(null) }
+        OverrideRestore(visible = override != null, enabled = enabled, text = restoreText) { onSet(null) }
     }
 }
 
 /** 单独设置后展开的「恢复跟随全局」，开关行与滑条行共用。 */
 @Composable
-private fun OverrideRestore(visible: Boolean, enabled: Boolean, onRestore: () -> Unit) {
+private fun OverrideRestore(
+    visible: Boolean,
+    enabled: Boolean,
+    text: String = stringResource(R.string.engine_settings_restore_follow_global),
+    onRestore: () -> Unit,
+) {
     ExpandVisibility(visible) {
         NoRippleTextButton(
-            text = stringResource(R.string.engine_settings_restore_follow_global),
+            text = text,
             enabled = enabled,
             onClick = onRestore,
         )

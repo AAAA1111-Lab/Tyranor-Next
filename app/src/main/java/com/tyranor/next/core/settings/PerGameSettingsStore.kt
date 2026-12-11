@@ -335,6 +335,16 @@ object PerGameSettingsStore {
         }
     }
 
+    fun toMinoriOverride(blob: JSONObject?): MinoriSettings =
+        MinoriSettings.fromJson(blob?.optJSONObject(GameOverridePartitions.KEY_MINORI_SETTINGS))
+
+    fun setMinoriOverride(context: Context, gameId: String, settings: MinoriSettings) {
+        val values = settings.toJson()
+        update(context, gameId) {
+            put(GameOverridePartitions.KEY_MINORI_SETTINGS, values.takeIf { it.length() > 0 })
+        }
+    }
+
     fun toAgeOverride(blob: JSONObject?): AgeSettings =
         AgeSettings.fromJson(blob?.optJSONObject(GameOverridePartitions.KEY_AGE_SETTINGS))
 

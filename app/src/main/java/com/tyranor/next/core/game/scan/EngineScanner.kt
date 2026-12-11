@@ -589,6 +589,17 @@ object EngineScanner {
         fun detectSeenArchive(node: SafNode): EngineType? =
             SeenArchiveProbe.detect(node.size) { resolver.openInputStream(node.uri) }
 
+        /** 提供方未给出大小时，最多读到 [limit] 字节确认实际长度。 */
+        fun readableLength(node: SafNode, limit: Long): Long? = try {
+            resolver.openInputStream(node.uri)?.use { MinoriPazProbe.countUpTo(it, limit) }
+        } catch (cancelled: java.util.concurrent.CancellationException) {
+            throw cancelled
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+
         /** Bounded content evidence for the engine scanners. */
         fun readHead(node: SafNode, maxBytes: Int = 64 * 1024): ByteArray? = try {
             resolver.openInputStream(node.uri)?.use { input ->
@@ -864,6 +875,9 @@ object EngineScanner {
     /** 与 AgeExternalEngineModule.defaultAlias 同值。 */
     private const val AGE_MODULE_ALIAS = "internal.age"
 
+    /** 与 MinoriExternalEngineModule.defaultAlias 同值。 */
+    private const val MINORI_MODULE_ALIAS = "internal.minori"
+
     private fun detectRenpyVersionIfNeeded(
         detection: Detection,
         children: List<SafNode>,
@@ -1091,6 +1105,17 @@ object EngineScanner {
                 }
             },
             sizeOf = { it.length().takeIf { size -> size > 0 } },
+            lengthUpTo = { file, limit ->
+                try {
+                    context.contentResolver.openInputStream(file.uri)?.use { MinoriPazProbe.countUpTo(it, limit) }
+                } catch (cancelled: java.util.concurrent.CancellationException) {
+                    throw cancelled
+                } catch (_: java.io.IOException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                }
+            },
             seenArchiveKind = { file ->
                 SeenArchiveProbe.detect(file.length().takeIf { it > 0 }) {
                     context.contentResolver.openInputStream(file.uri)
@@ -1158,6 +1183,7 @@ object EngineScanner {
             childrenOf = session::children,
             headOf = session::readHead,
             sizeOf = { it.size },
+            lengthUpTo = session::readableLength,
             seenArchiveKind = session::detectSeenArchive,
             shiinaRioCatalog = session.shiinaRioCatalog,
             ageCatalog = session.ageCatalog,
@@ -1192,6 +1218,7 @@ object EngineScanner {
         childrenOf: (T) -> Iterable<T>,
         headOf: (T) -> ByteArray? = { null },
         sizeOf: (T) -> Long? = { null },
+        lengthUpTo: (T, Long) -> Long? = { _, _ -> null },
         seenArchiveKind: (T) -> EngineType? = { null },
         shiinaRioCatalog: ShiinaRioGameCatalog = ShiinaRioGameCatalog.EMPTY,
         ageCatalog: AgeGameCatalog = AgeGameCatalog.BUILTIN,
@@ -1294,6 +1321,7 @@ object EngineScanner {
         val shiinaRioTargetNames = mutableListOf<String>()
         var sys4IniNode: T? = null
         var hasAgeAlf = false
+        val minoriCorePazNodes = mutableMapOf<String, MutableList<T>>()
         // Impacto 按精确大小写匹配条目名（上游 Android 路径区分大小写），故另存原名：根目录条目名，
         // 以及识别规则里出现的子目录（如 Windows／Steam 版的 `data/`、`USRDIR/`）里的文件，记为 `目录名/文件名`
         val impactoEntries = HashSet<String>()
@@ -1528,6 +1556,10 @@ object EngineScanner {
                 rel.isEmpty() && lower == "koikake.exe" -> hasSoftpalKoikakeExe = true
                 rel.isEmpty() && lower == "pal.dll" -> hasSoftpalPalDll = true
                 rel.isEmpty() && lower in SOFTPAL_LEGACY_DAT_NAMES -> softpalLegacyDatNames.add(lower)
+                // Minori（PAZ / Musica）：根目录核心 .paz 集合（忽略大小写）；头部校验在网页类判定前执行（作护栏），最终判定仍排在既有引擎之后
+                rel.isEmpty() && lower in MinoriPazProbe.CORE_ARCHIVES -> {
+                    minoriCorePazNodes.getOrPut(lower) { mutableListOf() }.add(entry)
+                }
             }
         }
         children.forEach { collect(it, "") }
@@ -1713,6 +1745,8 @@ object EngineScanner {
         } else {
             null
         }
+        // Minori：与 AGE 同理，先算出结果作为网页类判定的护栏（汉化版常附带网页说明），最终返回仍排在所有既有引擎之后。
+        val isMinori = MinoriPazProbe.isValidMinoriDirectory(minoriCorePazNodes, headOf, sizeOf, lengthUpTo)
         // Flash 包装目录：根目录 index.html/htm + 叶子目录（无子目录）+ 唯一顶层 SWF。
         // 必须排在通用 hasIndex -> WEB_OTHER 之前，但不得覆盖 Tyrano/RPGM/VN/Node 等既有判定，
         // 也不得抢走其后才判定的 KRKR/ONS/XSYS4/AGE 或 PSP/Switch ROM：
@@ -1726,7 +1760,7 @@ object EngineScanner {
             hasRootIndex && !hasChildDirectory && swfCount == 1 && ruffleSwf != null &&
             !hasTyranoDir && !hasRpgMvCore && !hasRpgMzCore && !hasVnData && !hasAppAsar &&
             xp3Files.isEmpty() && !hasStartupTjs && !hasConfigTjs &&
-            !hasOnsScript && !hasOnsArchive && !isSystem4 && ageDetection == null && !hasConsoleRomChild
+            !hasOnsScript && !hasOnsArchive && !isSystem4 && ageDetection == null && !isMinori && !hasConsoleRomChild
         ) {
             return Detection(EngineType.RUFFLE, 88, ruffleSwf, RUFFLE_MODULE_ALIAS)
         }
@@ -1738,7 +1772,7 @@ object EngineScanner {
             val launchTarget = shiinaRioCatalog.launchTargetFor(shiinaRioTargetNames) ?: LAUNCH_TARGET_GAME_DIR
             return Detection(EngineType.SHIINARIO, 95, launchTarget, SHIINARIO_MODULE_ALIAS)
         }
-        if (hasIndex && !hasSystemNnnEntry && ageDetection == null) {
+        if (hasIndex && !hasSystemNnnEntry && ageDetection == null && !isMinori) {
             return Detection(EngineType.WEB_OTHER, 70, LAUNCH_TARGET_GAME_DIR)
         }
         if (xp3Files.isNotEmpty() || hasStartupTjs || hasConfigTjs) {
@@ -1812,6 +1846,11 @@ object EngineScanner {
         }
         if (softpalLegacyDatNames.size >= 3) {
             return Detection(EngineType.SOFTPAL, 86, LAUNCH_TARGET_GAME_DIR)
+        }
+        // Minori（PAZ / Musica）：通用引擎识别，排在所有既有引擎之后避免混合目录抢占；
+        // 要求根目录含 scr.paz 且至少 2 个伴生核心包与它通过同一种 PAZ（v1+ / v0）头部校验。
+        if (isMinori) {
+            return Detection(EngineType.MINORI, 95, LAUNCH_TARGET_GAME_DIR, MINORI_MODULE_ALIAS)
         }
         return UNKNOWN_DETECTION
     }

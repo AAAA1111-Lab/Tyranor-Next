@@ -115,7 +115,7 @@ internal fun AgeSettingsScreen() {
                 item {
                     Box(Modifier.staggeredEntrance(0)) {
                         EngineCard(stringResource(R.string.engine_settings_age_card)) {
-                            AgeHostStatusRow(installed = moduleReady, update = moduleUpdate)
+                            ExternalHostStatusRow(installed = moduleReady, update = moduleUpdate)
                             ExpandVisibility(!moduleReady || moduleUpdate != null) {
                                 val actionLabel = if (moduleUpdate != null) {
                                     R.string.engine_module_download_latest
@@ -155,15 +155,15 @@ internal fun AgeSettingsScreen() {
     }
 }
 
-private enum class AgeHostState { Ready, UpdateAvailable, Unavailable }
+private enum class ExternalHostState { Ready, UpdateAvailable, Unavailable }
 
-/** 宿主安装与更新检测状态行（对齐 MAGES. 外置模块卡片样式）。 */
+/** 外置宿主安装与更新检测状态行（对齐 MAGES. 外置模块卡片样式），AGE 与 Minori 设置页共用。 */
 @Composable
-private fun AgeHostStatusRow(installed: Boolean, update: ExternalEngineUpdate?) {
+internal fun ExternalHostStatusRow(installed: Boolean, update: ExternalEngineUpdate?) {
     val state = when {
-        update != null -> AgeHostState.UpdateAvailable
-        installed -> AgeHostState.Ready
-        else -> AgeHostState.Unavailable
+        update != null -> ExternalHostState.UpdateAvailable
+        installed -> ExternalHostState.Ready
+        else -> ExternalHostState.Unavailable
     }
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -176,9 +176,9 @@ private fun AgeHostStatusRow(installed: Boolean, update: ExternalEngineUpdate?) 
             )
             BlurCrossfade(Triple(state, update?.installedVersion, update?.latestVersion)) { (currentState, curVer, latestVer) ->
                 val summary = when {
-                    currentState == AgeHostState.UpdateAvailable && curVer != null && latestVer != null ->
+                    currentState == ExternalHostState.UpdateAvailable && curVer != null && latestVer != null ->
                         stringResource(R.string.engine_module_update_versions, curVer, latestVer)
-                    currentState == AgeHostState.Ready ->
+                    currentState == ExternalHostState.Ready ->
                         stringResource(R.string.engine_module_installed)
                     else ->
                         stringResource(R.string.engine_module_install_or_update)
@@ -192,14 +192,14 @@ private fun AgeHostStatusRow(installed: Boolean, update: ExternalEngineUpdate?) 
         }
         BlurCrossfade(state) { currentState ->
             val icon = when (currentState) {
-                AgeHostState.Ready -> Icons.Filled.CheckCircle
-                AgeHostState.UpdateAvailable -> Icons.AutoMirrored.Filled.Help
-                AgeHostState.Unavailable -> Icons.Filled.Cancel
+                ExternalHostState.Ready -> Icons.Filled.CheckCircle
+                ExternalHostState.UpdateAvailable -> Icons.AutoMirrored.Filled.Help
+                ExternalHostState.Unavailable -> Icons.Filled.Cancel
             }
             val tint = when (currentState) {
-                AgeHostState.Ready -> MiuixTheme.colorScheme.primary
-                AgeHostState.UpdateAvailable -> MaterialTheme.colorScheme.tertiary
-                AgeHostState.Unavailable -> MaterialTheme.colorScheme.error
+                ExternalHostState.Ready -> MiuixTheme.colorScheme.primary
+                ExternalHostState.UpdateAvailable -> MaterialTheme.colorScheme.tertiary
+                ExternalHostState.Unavailable -> MaterialTheme.colorScheme.error
             }
             Icon(
                 painter = rememberSharedVectorPainter(icon),

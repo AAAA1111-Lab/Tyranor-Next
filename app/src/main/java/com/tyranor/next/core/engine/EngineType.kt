@@ -35,6 +35,7 @@ enum class EngineType(val displayName: String, val abbr: String, val isManual: B
     EASYRPG("EasyRPG", "ERP"),
     SHIINARIO("ShiinaRio", "RIO"),
     AGE("AGE", "AGE"),
+    MINORI("Minori", "MNR"),
     PC("PC", "PC", isManual = true),
     ANDROID_APP("Android", "APP", isManual = true),
     PSP("PSP", "PSP"),

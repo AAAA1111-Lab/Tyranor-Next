@@ -1643,6 +1643,16 @@ object EngineSettingsStore {
         prefs(context).edit().putString(godotSettingsKey(engine), settings.toJson().toString()).apply()
     }
 
+    private const val KEY_MINORI_SETTINGS = "minori_settings"
+
+    fun loadMinori(context: Context): MinoriSettings =
+        MinoriSettings.fromStoredJson(prefs(context).getString(KEY_MINORI_SETTINGS, null))
+            .withFallback(MinoriSettings.Defaults)
+
+    fun saveMinori(context: Context, settings: MinoriSettings) {
+        prefs(context).edit().putString(KEY_MINORI_SETTINGS, settings.toJson().toString()).apply()
+    }
+
     private const val KEY_SHIINARIO_SETTINGS = "shiinario_settings"
 
     fun loadShiinaRio(context: Context): ShiinaRioSettings =

@@ -10,6 +10,8 @@
 
 - 应用和引擎统一使用 Android SDK 37.2 编译，升级到 AGP 9.5.3、Gradle 9.9.3 和 Build Tools 37.0.0。JNI 桥改用 NDK r30 与 CMake 4.1.2，应用继续支持 API 26，目标版本为 API 36。
 
+- 接入 Minori（PAZ / Musica）外置 APK 引擎模块：扫描层通过根目录 `scr.paz` + 至少 2 个与之一致的伴生核心 `.paz`（PAZ v1+ / v0 头部）通用识别 Minori 作品（忽略大小写、不依赖宿主安装、排在既有引擎之后，附带网页说明时不误判为网页游戏）；启动按 [Minori 宿主启动协议](docs/Minori宿主启动协议.md) 显式拉起外置宿主（协议版本 1），不维护作品清单；除游戏语言外的新设置需要按该协议接收的宿主（`versionCode` ≥ 3）才生效；新增 Minori 全局与单游戏设置（游戏语言、文字与自动播放速度、三路音量、推进时停止语音、画面效果、立绘动画、屏上快捷栏，未设置的项不覆盖游戏内设置）；引擎页 GAL 分类展示专属卡片封面、安装状态与 `SIRENA-Core/Tyranor-Next-Minori` 更新检查，存档由宿主私有目录管理。
+
 - 更新 CMVS 运行库至 cmvs-rs `4f89392`，加入《アオイトリ》v1.03 启动配置，纳入上游字体、电影、渲染和存档恢复修复。补齐 Android 单显示器模式和游戏内高质量缩放，修复切回游戏时 AAudio 缓冲欠载导致退出的问题，打包时校验运行库哈希与两个入口符号。
 
 - 接入 AGE（OpenMaidEngine）外置 APK 引擎模块（#267）：支持读取宿主 `tyn/profiles.json`（回退内置 13 作品身份表）与 `SYS4INI.BIN`（`S4IC` 文件头 + `.alf` 回退）识别并保持与 `XSYS4` 互斥；引擎页 GAL 分类新增卡片横幅、下载与 `ExternalEngineUpdateChecker` 版本更新检查；提供渲染后端、中文文本模式、语言、禁用 Mod、BMP 作为 AGF 与虚拟按键的全局/单游戏覆盖设置。
