@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 修复 Bangumi 封面刮削与游玩状态条目绑定搜索无法召回受限（NSFW）条目的问题：`BangumiCoverService.searchCandidates` 透传 `Context`，已授权且未失效时附带 `Authorization: Bearer` 走 v0 `POST /v0/search/subjects`（`filter.nsfw = true`），并在 `401` 时静默回退匿名检索而不置位 `needsReauth`；无有效令牌时优先走匿名可用的旧版 `GET /search/subject/{kw}`（归一化 `http://` 封面地址、清洗路径斜杠，仅在 `404`/`410` 或非法路径段时兜底匿名 v0，避免 `5xx` 重复请求）；`fetchBestCover` 在已有 `bangumiId` 时优先直查 `GET /v0/subjects/{id}`。已通过 JVM 回归、Android CI 及实机验证。
+
 - 修复 RPG Maker MV/MZ 标准存档在存在同存档位副本（`file1_1.rpgsave`、`global_2.rmmzsave` 等 `_N` 后缀）时只能转化一部分、其余永远留在标准目录的问题：检测弹窗按存档位计数，转化结果区分存档位（`converted`/`skipped`）与文件（`failed`/`duplicates`）；转化优先取规范名（PC/JoiPlay 实际读写的名字），只有副本时取修改时间较新者作代表写回引擎生效目录，其余副本移入 `original/` 并收敛回 `_1`/`_2` 连续编号（副本数单独计为 `duplicates`）；常规双向同步同样识别副本，标准侧只剩副本时会补一份规范名供 JoiPlay/PC 读取，同目录内内容不同的副本保留原位，只有两个标准目录的规范名内容冲突才隔离进 `deleted/`，Tyranor 侧删除槽位时把该槽位所有副本一并归入 `deleted/`（避免残留副本在下一轮复活已删存档），标准侧 `deleted/`/`original/` 留底也按规范名连续编号（Tyranor 侧 `original/` 保持 Tyranor 名，冲突时追加 `_N`）。转化会识别引擎读不出的目标（同步/导入按字节写入的 MZ deflate、0 字节残留、超过引擎 8 MiB 读取上限的档）并先留底再重写，空载荷/超限载荷按失败处理；全部槽位因目标已存在而跳过时提示跳过数量并说明源文件已留底（不再误报失败），真正无待转化项才提示「没有需要转化的存档」。该场景由 JVM 回归覆盖（构造夹具复现「标准目录只剩 `_1` 副本」），未做真机验收。
 
 - 在工具页新增「日志诊断工具」。统一记录应用和内置引擎的可观测错误，关联同一次启动的事件，补收系统仍保留的退出摘要，并支持本地筛选、清空和手动导出脱敏 ZIP。认证刷新失败避免跨层重复记录，批处理中途取消保留此前故障，列表读取不完整时重试或明确提示失败；共享进程的崩溃不误归到最后启动的 SystemNNN 任务。
