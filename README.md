@@ -65,7 +65,7 @@
 | SystemNNN            | 游戏目录下的 `spt/sys.spt`（不区分大小写）                            | 内置 [SystemNNN-Emberfall 0.8.1](https://github.com/PorisRora/SystemNNN-Emberfall)（ARM64） |
 | Ethornell / BGI      | 根目录的 `system.arc` 或 `system.<语言>.arc` 含 BGI 启动脚本 `ipl._bp` | 内置 Ethornell / BGI 运行时（`libethornell.so`） |
 | SoftPAL              | `data/archive.dat`；根 `archive.dat`/`Script.src`；根 `data.pac`/`csv.pac` + 根 `koikake.exe`、根 `PAL.dll` 或根下 `dll/Pal.dll`；`File/Text/Mem/Point.dat` 至少三类。已有引擎的判据优先 | 内置 sena-rs 运行时（`libsena.so`，实验接入，支持游玩时长，连续两次返回退出） |
-| YU-RIS               | `yscfg.dat`、`pac/*.ypf`、`YS*.DLL`、`.ymv`                          | 外置宿主 APK（[Tyranor-Next-YU-RIS](https://github.com/SIRENA-Core/Tyranor-Next-YU-RIS)） |
+| YU-RIS               | `yscfg.dat`、`pac/*.ypf`、`YS*.DLL`、`.ymv`                          | 外置宿主 APK（[Tyranor-Next-YU-RIS](https://github.com/SIRENA-Core/Tyranor-Next-YU-RIS)，0.2.0 起支持强制字体/兼容模式；字体保存共享存储原始路径） |
 | CatSystem2           | `config/startup.xml`、`*.int`、`*.cst`、`*.hg3`、`*.kcs` 等组合         | 外置 Winlator（winlator-cn）        |
 | PC（手动添加）        | 游戏页顶栏「添加 PC 游戏」选择目录并指定启动 exe（安装程序和崩溃处理程序排在候选最后，仍可手动选择） | 外置 Winlator（winlator-cn）        |
 | TyranoBuilder        | `index.html`、`tyrano/`                                              | 内置 Tyrano Web 运行环境           |

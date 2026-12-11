@@ -12,6 +12,10 @@ import com.tyranor.next.core.engine.runtime.RuntimeModuleSettingPathResolver
  * 拒绝），解析结果还需是普通文件；不校验字体格式，读取与格式判断由宿主负责。
  * 失败返回 null，由页面提示改选本地文件。
  */
-internal suspend fun resolveYurisFontPath(context: Context, uri: Uri): String? =
-    RuntimeModuleSettingPathResolver.resolveLocalPath(context, uri.toString())
-        ?.takeIf { java.io.File(it).isFile }
+internal suspend fun resolveYurisFontPath(context: Context, uri: Uri): String? {
+    val resolved = RuntimeModuleSettingPathResolver.resolveLocalPath(context, uri.toString()) ?: return null
+    // 保存与下发会用 normalizeYurisPath 去首尾空白；若去空白后不再是同一路径，
+    // 可能指向不存在的文件或另一个字体，直接按选择失败处理。
+    if (resolved != resolved.trim()) return null
+    return resolved.takeIf { java.io.File(it).isFile }
+}
