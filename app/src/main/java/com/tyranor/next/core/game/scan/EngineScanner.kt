@@ -1721,6 +1721,8 @@ object EngineScanner {
         } else {
             null
         }
+        // Minori：与 AGE 同理，先算出结果作为网页类判定的护栏（汉化版常附带网页说明），最终返回仍排在所有既有引擎之后。
+        val isMinori = MinoriPazProbe.isValidMinoriDirectory(minoriCorePazNodes, headOf, sizeOf)
         // Flash 包装目录：根目录 index.html/htm + 叶子目录（无子目录）+ 唯一顶层 SWF。
         // 必须排在通用 hasIndex -> WEB_OTHER 之前，但不得覆盖 Tyrano/RPGM/VN/Node 等既有判定，
         // 也不得抢走其后才判定的 KRKR/ONS/XSYS4/AGE 或 PSP/Switch ROM：
@@ -1734,7 +1736,7 @@ object EngineScanner {
             hasRootIndex && !hasChildDirectory && swfCount == 1 && ruffleSwf != null &&
             !hasTyranoDir && !hasRpgMvCore && !hasRpgMzCore && !hasVnData && !hasAppAsar &&
             xp3Files.isEmpty() && !hasStartupTjs && !hasConfigTjs &&
-            !hasOnsScript && !hasOnsArchive && !isSystem4 && ageDetection == null && !hasConsoleRomChild
+            !hasOnsScript && !hasOnsArchive && !isSystem4 && ageDetection == null && !isMinori && !hasConsoleRomChild
         ) {
             return Detection(EngineType.RUFFLE, 88, ruffleSwf, RUFFLE_MODULE_ALIAS)
         }
@@ -1746,7 +1748,7 @@ object EngineScanner {
             val launchTarget = shiinaRioCatalog.launchTargetFor(shiinaRioTargetNames) ?: LAUNCH_TARGET_GAME_DIR
             return Detection(EngineType.SHIINARIO, 95, launchTarget, SHIINARIO_MODULE_ALIAS)
         }
-        if (hasIndex && !hasSystemNnnEntry && ageDetection == null) {
+        if (hasIndex && !hasSystemNnnEntry && ageDetection == null && !isMinori) {
             return Detection(EngineType.WEB_OTHER, 70, LAUNCH_TARGET_GAME_DIR)
         }
         if (xp3Files.isNotEmpty() || hasStartupTjs || hasConfigTjs) {
@@ -1822,8 +1824,8 @@ object EngineScanner {
             return Detection(EngineType.SOFTPAL, 86, LAUNCH_TARGET_GAME_DIR)
         }
         // Minori（PAZ / Musica）：通用引擎识别，排在所有既有引擎之后避免混合目录抢占；
-        // 要求根目录含 scr.paz + 至少 2 个伴生核心包且全部通过 PAZ（v1+ / v0）头部结构校验。
-        if (MinoriPazProbe.isValidMinoriDirectory(minoriCorePazNodes, headOf, sizeOf)) {
+        // 要求根目录含 scr.paz 且至少 2 个伴生核心包与它通过同一种 PAZ（v1+ / v0）头部校验。
+        if (isMinori) {
             return Detection(EngineType.MINORI, 95, LAUNCH_TARGET_GAME_DIR, MINORI_MODULE_ALIAS)
         }
         return UNKNOWN_DETECTION

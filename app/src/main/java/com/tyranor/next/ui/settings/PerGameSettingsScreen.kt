@@ -76,8 +76,8 @@ import com.tyranor.next.core.settings.EngineSettingsStore
 import com.tyranor.next.core.settings.EffectiveEngineSettings
 import com.tyranor.next.core.settings.PerGameSettingsStore
 import com.tyranor.next.core.settings.GodotSettings
-import com.tyranor.next.core.engine.external.MinoriHostContract
 import com.tyranor.next.core.settings.AgeSettings
+import com.tyranor.next.core.settings.MinoriSettings
 import com.tyranor.next.core.settings.ShiinaRioSettings
 import com.tyranor.next.core.game.scan.ImpactoGameCatalog
 import com.tyranor.next.core.settings.EasyRpgOverride
@@ -293,9 +293,6 @@ private fun PerGameSettingsView(
         )
     }
     var siglusLanguage by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_SIGLUS_LANGUAGE)) }
-    var minoriLanguage by remember(gid) {
-        mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_MINORI_LANGUAGE))
-    }
     var fbNls by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_FB_NLS)) }
     var fvpNls by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_FVP_NLS)) }
     var ethornellNls by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ETHORNELL_NLS)) }
@@ -390,6 +387,15 @@ private fun PerGameSettingsView(
                 PerGameSettingsStore.toShiinaRioOverride(overrideBlob)
             } else {
                 ShiinaRioSettings()
+            },
+        )
+    }
+    var minori by remember(gid, game.engine) {
+        mutableStateOf(
+            if (game.engine == EngineType.MINORI) {
+                PerGameSettingsStore.toMinoriOverride(overrideBlob)
+            } else {
+                MinoriSettings()
             },
         )
     }
@@ -968,7 +974,7 @@ private fun PerGameSettingsView(
             return
         }
         if (game.engine == EngineType.MINORI) {
-            PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_MINORI_LANGUAGE, minoriLanguage)
+            PerGameSettingsStore.setMinoriOverride(ctx, gid, minori)
             return
         }
         if (game.engine == EngineType.AGE) {
@@ -2184,16 +2190,9 @@ private fun PerGameSettingsView(
                         }
                     }
                     EngineType.MINORI -> item {
-                        SectionCard(game.engine.displayName) {
-                            DropdownRow(
-                                stringResource(R.string.external_minori_language),
-                                listOf(
-                                    "" to stringResource(R.string.external_minori_language_auto),
-                                    MinoriHostContract.LANGUAGE_JA to stringResource(R.string.external_minori_language_ja),
-                                    MinoriHostContract.LANGUAGE_ZH_CN to stringResource(R.string.external_minori_language_zh),
-                                ),
-                                minoriLanguage.orEmpty(),
-                            ) { minoriLanguage = it.ifEmpty { null } }
+                        val global = remember { EngineSettingsStore.loadMinori(ctx) }
+                        SectionCard(stringResource(R.string.engine_settings_minori_title)) {
+                            MinoriSettingsRows(minori, global) { minori = it }
                             Text(
                                 stringResource(R.string.external_minori_settings_hint),
                                 style = MaterialTheme.typography.bodyMedium,

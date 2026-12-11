@@ -4,6 +4,10 @@ import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.save.GameSaveManager
 import com.tyranor.next.core.game.scan.EngineScanner
+import com.tyranor.next.core.game.storage.GameOverridePartitions
+import com.tyranor.next.core.settings.MinoriSettings
+import com.tyranor.next.core.settings.PerGameSettingsStore
+import com.tyranor.next.ui.settings.EngineSettingsKind
 import com.tyranor.next.ui.settings.engineSettingsKindOf
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -28,7 +32,7 @@ class MinoriExternalEngineModuleTest {
         assertSame(module, ExternalEngineModuleRegistry.moduleForAlias("com.tyranor.next.minori"))
         assertTrue(ExternalEngineModuleRegistry.isExternalEngine(EngineType.MINORI))
         assertTrue(ExternalEngineModuleRegistry.isRegisteredPackage("com.tyranor.next.minori"))
-        assertNull(engineSettingsKindOf(EngineType.MINORI))
+        assertEquals(EngineSettingsKind.MINORI, engineSettingsKindOf(EngineType.MINORI))
 
         assertEquals("com.tyranor.next.minori", module.packageName)
         assertEquals("com.tyranor.next.minori.action.RUN", module.action)
@@ -67,38 +71,95 @@ class MinoriExternalEngineModuleTest {
     }
 
     @Test
-    fun launchesAnyMinoriTitleWithAutoProfile() {
-        // eden、夏空的英仙座、未收录前缀：主 App 都放行并交给宿主解析。
-        listOf("eden_main" to 0xAA, "perseus" to 0x87, "supipara" to 0x55).forEach { (prefix, xorKey) ->
+    fun launchesAnyMinoriTitleWithStandardExtrasAndNoTitleSpecificData() {
+        // 已知前缀、体验版前缀、未收录前缀：主 App 都按同一协议交给宿主解析。
+        listOf("eden_main" to 0xAA, "yorino_bugbug" to 0x00, "unreleased" to 0x55).forEach { (prefix, xorKey) ->
             val dir = temporaryFolder.newFolder("game_$prefix")
             listOf("scr.paz", "bg.paz", "sys.paz").forEach { name ->
                 dir.resolve(name).writeBytes(syntheticV1Paz(prefix, xorKey, indexSize = 64, bodyBytes = 64))
             }
             assertNull(MinoriExternalEngineModule.validateGameDirectoryForLaunch(dir.path))
 
-            val spec = MinoriExternalEngineModule.buildLaunchIntentSpec(request(dir.path, title = prefix))
+            val spec = MinoriExternalEngineModule.buildLaunchIntentSpec(request(dir.path, title = prefix), "ja")
             assertEquals("com.tyranor.next.minori.action.RUN", spec.action)
             assertEquals("com.tyranor.next.minori", spec.packageName)
             assertEquals("com.tyranor.next.minori.MinoriLaunchActivity", spec.launchActivity)
             assertEquals(
-                mapOf(
-                    "com.tyranor.next.minori.extra.GAME_DIR" to dir.canonicalFile.path,
-                    "com.tyranor.next.minori.extra.PROFILE" to "auto",
-                    "com.tyranor.next.minori.extra.LANGUAGE" to "auto",
-                    "com.tyranor.next.minori.extra.TITLE" to prefix,
-                ),
-                spec.extras,
+                setOf(
+                    "PROTOCOL_VERSION", "ENGINE", "GAME_ID", "GAME_NAME", "GAME_DIR", "SETTINGS_JSON", "LOCALE",
+                ).map { "com.tyranor.next.extra.$it" }.toSet() +
+                    setOf("GAME_DIR", "LANGUAGE").map { "com.tyranor.next.minori.extra.$it" },
+                spec.extras.keys,
             )
+            assertEquals(1, spec.extras["com.tyranor.next.extra.PROTOCOL_VERSION"])
+            assertEquals("minori", spec.extras["com.tyranor.next.extra.ENGINE"])
+            assertEquals(dir.path, spec.extras["com.tyranor.next.extra.GAME_ID"])
+            assertEquals(prefix, spec.extras["com.tyranor.next.extra.GAME_NAME"])
+            assertEquals(dir.canonicalFile.path, spec.extras["com.tyranor.next.extra.GAME_DIR"])
+            assertEquals("ja", spec.extras["com.tyranor.next.extra.LOCALE"])
+            assertEquals(dir.canonicalFile.path, spec.extras["com.tyranor.next.minori.extra.GAME_DIR"])
+            assertEquals("auto", spec.extras["com.tyranor.next.minori.extra.LANGUAGE"])
         }
     }
 
     @Test
-    fun passesSelectedLanguageAndFallsBackToAuto() {
-        val dir = temporaryFolder.newFolder("language")
-        mapOf(null to "auto", "ja" to "ja", "zh-CN" to "zh-CN", "fr" to "auto").forEach { (selected, expected) ->
-            val spec = MinoriExternalEngineModule.buildLaunchIntentSpec(request(dir.path), selected)
-            assertEquals(expected, spec.extras["com.tyranor.next.minori.extra.LANGUAGE"])
+    fun settingsJsonSendsOnlyLanguageByDefaultAndEveryExplicitField() {
+        val dir = temporaryFolder.newFolder("settings")
+        fun json(settings: MinoriSettings): JSONObject {
+            val extras = MinoriExternalEngineModule.buildLaunchIntentSpec(request(dir.path), "zh-CN", settings).extras
+            val parsed = JSONObject(extras.getValue("com.tyranor.next.extra.SETTINGS_JSON") as String)
+            // 旧宿主读取的语言 extra 与 JSON 保持一致。
+            assertEquals(parsed.getString("gameLanguage"), extras["com.tyranor.next.minori.extra.LANGUAGE"])
+            return parsed
         }
+
+        // 未设置的字段不下发，宿主沿用游戏内的现值。
+        val defaults = json(MinoriSettings())
+        assertEquals(1, defaults.length())
+        assertEquals("auto", defaults.getString("gameLanguage"))
+
+        val full = json(
+            MinoriSettings(
+                gameLanguage = "ja", textSpeed = 0, readTextSpeed = 100, autoSpeed = 40,
+                bgmVolume = 0, voiceVolume = 70, seVolume = 100, stopVoiceOnAdvance = false,
+                screenEffects = true, spriteAnimation = false, quickBar = false,
+            ),
+        )
+        assertEquals(11, full.length())
+        assertEquals("ja", full.getString("gameLanguage"))
+        assertEquals(0, full.getInt("textSpeed"))
+        assertEquals(100, full.getInt("readTextSpeed"))
+        assertEquals(0, full.getInt("bgmVolume"))
+        assertFalse(full.getBoolean("quickBar"))
+    }
+
+    @Test
+    fun overridesRoundTripThroughGameStorageAndFollowGlobalPerField() {
+        val overrides = JSONObject(
+            """{"gameLanguage":"zh-CN","textSpeed":80,"bgmVolume":250,"quickBar":false,"seVolume":null}""",
+        )
+        val blob = JSONObject().put(GameOverridePartitions.KEY_MINORI_SETTINGS, overrides)
+        val reassembled = GameOverridePartitions.assemble(GameOverridePartitions.split("game", blob, 1L))
+        val global = MinoriSettings.Defaults.copy(textSpeed = 10, seVolume = 30, quickBar = true)
+        val resolved = PerGameSettingsStore.toMinoriOverride(reassembled).withFallback(global)
+
+        assertEquals("zh-CN", resolved.gameLanguage)
+        assertEquals(80, resolved.textSpeed)
+        assertEquals(100, resolved.bgmVolume)
+        assertEquals(30, resolved.seVolume)
+        assertEquals(false, resolved.quickBar)
+        assertNull(resolved.voiceVolume)
+        assertEquals(0, MinoriSettings().toJson().length())
+    }
+
+    @Test
+    fun corruptedAndUnknownStoredValuesAreIgnored() {
+        assertEquals(MinoriSettings(), MinoriSettings.fromStoredJson("{broken"))
+        assertEquals(
+            MinoriSettings(autoSpeed = 0),
+            MinoriSettings.fromStoredJson("""{"gameLanguage":"fr","textSpeed":"fast","autoSpeed":-5,"quickBar":"no"}"""),
+        )
+        assertEquals(MinoriSettings.Defaults, MinoriSettings.fromStoredJson(null).withFallback(MinoriSettings.Defaults))
     }
 
     @Test
@@ -118,13 +179,13 @@ class MinoriExternalEngineModuleTest {
     }
 
     @Test
-    fun trimsAndTruncatesTitleAndOmitsBlankTitle() {
+    fun trimsAndTruncatesGameName() {
         val dir = temporaryFolder.newFolder("titles")
-        val long = MinoriExternalEngineModule.buildLaunchIntentSpec(request("${dir.path}/", "  ${"e".repeat(250)}  "))
-        assertEquals("e".repeat(200), long.extras["com.tyranor.next.minori.extra.TITLE"])
-        assertEquals(dir.canonicalFile.path, long.extras["com.tyranor.next.minori.extra.GAME_DIR"])
-        val blank = MinoriExternalEngineModule.buildLaunchIntentSpec(request(dir.path, "   "))
-        assertFalse(blank.extras.containsKey("com.tyranor.next.minori.extra.TITLE"))
+        val long = MinoriExternalEngineModule.buildLaunchIntentSpec(
+            request("${dir.path}/", "  ${"e".repeat(250)}  "), "zh-CN",
+        )
+        assertEquals("e".repeat(200), long.extras["com.tyranor.next.extra.GAME_NAME"])
+        assertEquals(dir.canonicalFile.path, long.extras["com.tyranor.next.extra.GAME_DIR"])
     }
 
     private fun request(path: String, title: String = "") = ExternalEngineLaunchRequest(

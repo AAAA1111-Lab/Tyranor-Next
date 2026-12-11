@@ -923,6 +923,10 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
         AgeSettingsScreen()
         return
     }
+    if (kind == EngineSettingsKind.MINORI) {
+        MinoriSettingsScreen()
+        return
+    }
     if (kind == EngineSettingsKind.YURIS) {
         YurisSettingsScreen()
         return
@@ -1168,7 +1172,7 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
             EngineSettingsKind.PPSSPP -> EngineSettingsStore.setPpssppVersion(ctx, ppssppVersion)
             EngineSettingsKind.ETHORNELL, EngineSettingsKind.RUFFLE, EngineSettingsKind.IMPACTO,
             EngineSettingsKind.EASYRPG, EngineSettingsKind.SHIINARIO, EngineSettingsKind.AGE,
-            EngineSettingsKind.YURIS,
+            EngineSettingsKind.MINORI, EngineSettingsKind.YURIS,
             EngineSettingsKind.CMVS, EngineSettingsKind.SYSTEMNNN,
             // SoftPAL 走独立设置页（SoftpalSettingsScreen），不经过本页保存模型
             EngineSettingsKind.SOFTPAL,

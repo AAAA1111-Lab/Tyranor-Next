@@ -165,6 +165,74 @@ class EngineScannerMinoriTest {
         assertEquals(EngineType.ONS, EngineScanner.detectEngine(onsMixed).engine)
     }
 
+    @Test
+    fun detectsChinesePatchLayoutsAlongsideOriginalArchives() {
+        val core = listOf("scr.paz", "bg.paz", "sys.paz", "bgm.paz")
+        // cn 前缀封包，其中背景补丁是 FUYINPAK 而非 PAZ
+        val cnPrefixed = temporaryFolder.newFolder("cn_prefixed")
+        createV1Archives(cnPrefixed, core + listOf("cnscr.paz", "cnsys.paz"), "yorino", 0x8B, 64, 64)
+        cnPrefixed.resolve("cnbg.paz").writeBytes("FUYINPAK".toByteArray(Charsets.US_ASCII) + ByteArray(64))
+        assertEquals(EngineType.MINORI, EngineScanner.detectEngine(cnPrefixed).engine)
+
+        // MYS 外挂汉化
+        val mys = temporaryFolder.newFolder("mys")
+        createV1Archives(mys, core, "perseus", 0x87, 64, 64)
+        mys.resolve("perseus_chs.mys").writeBytes(ByteArray(64) { 0x68 })
+        assertEquals(EngineType.MINORI, EngineScanner.detectEngine(mys).engine)
+
+        // 补丁直接覆盖了某个伴生包（换成非 PAZ 内容），其余核心包仍一致
+        val overwritten = temporaryFolder.newFolder("overwritten")
+        createV1Archives(overwritten, core, "yorino", 0x8B, 64, 64)
+        overwritten.resolve("bg.paz").writeBytes("FUYINPAK".toByteArray(Charsets.US_ASCII) + ByteArray(64))
+        assertEquals(EngineType.MINORI, EngineScanner.detectEngine(overwritten).engine)
+    }
+
+    @Test
+    fun detectsTrialWithTinyArchivesAndUnrelatedFiles() {
+        val trial = temporaryFolder.newFolder("trial")
+        createV1Archives(
+            trial,
+            listOf("scr.paz", "bg.paz", "sys.paz", "se.paz", "cnscr.paz"),
+            "yorino_bugbug",
+            0x00,
+            indexSize = 104,
+            extraBodyBytes = 104,
+        )
+        trial.resolve("mov.paz").writeBytes(syntheticV1Paz("yorino_bugbug", 0x00, indexSize = 304, extraBodyBytes = 305))
+        // 同名风格的可执行文件冒充 .paz，不属于核心包
+        trial.resolve("yorino_bugbug_sc.paz").writeBytes("MZ".toByteArray() + ByteArray(64))
+        assertEquals(EngineType.MINORI, EngineScanner.detectEngine(trial).engine)
+    }
+
+    @Test
+    fun bundledWebManualDoesNotTurnGameIntoWebOrRuffle() {
+        val game = temporaryFolder.newFolder("with_manual")
+        createV1Archives(game, listOf("scr.paz", "bg.paz", "sys.paz"), "eden_main", 0xAA, 64, 64)
+        game.resolve("index.html").writeText("<html></html>")
+        assertEquals(EngineType.MINORI, EngineScanner.detectEngine(game).engine)
+        game.resolve("opening.swf").writeBytes(ByteArray(32))
+        assertEquals(EngineType.MINORI, EngineScanner.detectEngine(game).engine)
+    }
+
+    @Test
+    fun rejectsPazExtensionUsedByOtherFormats() {
+        // 非 Minori 命名的 .paz（如 pad00000.paz 一类数据包），即使头部结构凑巧合法也不识别
+        val numbered = temporaryFolder.newFolder("numbered_paz")
+        createV1Archives(numbered, listOf("pad00000.paz", "pad00001.paz", "data.paz"), "eden_main", 0xAA, 64, 64)
+        assertEquals(EngineType.UNKNOWN, EngineScanner.detectEngine(numbered).engine)
+
+        // 核心包同名但是其他格式：统一魔数头 / 全零 / 固定伪随机内容
+        listOf(
+            "magic" to "PACKFILE".toByteArray(Charsets.US_ASCII) + ByteArray(120),
+            "zero" to ByteArray(128),
+            "noise" to ByteArray(128) { ((it * 37 + 11) and 0xFF).toByte() },
+        ).forEach { (name, bytes) ->
+            val dir = temporaryFolder.newFolder("other_$name")
+            listOf("scr.paz", "bg.paz", "sys.paz", "bgm.paz").forEach { dir.resolve(it).writeBytes(bytes) }
+            assertEquals(name, EngineType.UNKNOWN, EngineScanner.detectEngine(dir).engine)
+        }
+    }
+
     private fun createV1Archives(
         root: File,
         names: List<String>,

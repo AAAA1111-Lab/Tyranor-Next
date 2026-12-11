@@ -11,10 +11,10 @@ package com.tyranor.next.core.game.scan
  *    - v1+（36 字节头）：以 `raw[35]` 为 XOR 密钥解码前 36 字节，前 32 字节内须含 NUL 终止的非空可打印
  *      ASCII 前缀（NUL 之后允许存在原版打包器未清零字节），后 4 字节小端 `index_size` 须满足
  *      `>= 8`、8 字节对齐（Blowfish 分组）、`<= 16 MiB` 且 `36 + index_size <= fileSize`；
- *      同目录命中的全部核心包解码后前缀须一致。
+ *      至少 2 个伴生包解码后前缀须与 `scr.paz` 一致。
  *    - v0（无 32 字节前缀的早期 4 字节头）：以 `raw[3]` 为 XOR 密钥解码前 4 字节得到小端 `index_size`，
- *      须满足 `>= 8`、8 字节对齐、`<= 16 MiB` 且 `4 + index_size < fileSize`；同目录命中的全部核心包
- *      须共享同一 `xorKey`。
+ *      须满足 `>= 8`、8 字节对齐、`<= 16 MiB` 且 `4 + index_size < fileSize`；至少 2 个伴生包须与
+ *      `scr.paz` 共享同一 `xorKey`。
  *
  * 分卷档案（`bg.paz` 后续的 `bg.pazA`…）只由首卷 `bg.paz` 参与识别，续卷名不在核心包集合内。
  *
@@ -115,41 +115,19 @@ internal object MinoriPazProbe {
         fun headerAndSize(node: T): Pair<ByteArray?, Long?> =
             readCache.getOrPut(node) { headOf(node) to sizeOf(node) }
 
-        // 路径 1：v1+（36 字节头），要求 scr.paz 与所有已命中的伴生核心包均通过 v1+ 校验且前缀一致。
-        val scrV1Prefixes = scrNodes.mapNotNull { node ->
-            val (head, size) = headerAndSize(node)
-            parseV1Header(head, size, headBufferLimit)?.prefix
-        }.toSet()
-        if (scrV1Prefixes.isNotEmpty()) {
-            val allCompanionsMatchPrefix = scrV1Prefixes.any { expectedPrefix ->
-                companionEntries.all { (_, nodes) ->
-                    nodes.any { node ->
-                        val (head, size) = headerAndSize(node)
-                        parseV1Header(head, size, headBufferLimit)?.prefix == expectedPrefix
-                    }
-                }
+        // scr.paz 与至少 [MIN_COMPANION_COUNT] 个伴生包取值一致即成立；个别伴生包被补丁换成其他格式不影响识别。
+        fun <K : Any> agrees(keyOf: (head: ByteArray?, size: Long?) -> K?): Boolean {
+            fun keyOfNode(node: T): K? = headerAndSize(node).let { (head, size) -> keyOf(head, size) }
+            return scrNodes.mapNotNull(::keyOfNode).toSet().any { expected ->
+                companionEntries.count { (_, nodes) ->
+                    nodes.any { keyOfNode(it) == expected }
+                } >= MIN_COMPANION_COUNT
             }
-            if (allCompanionsMatchPrefix) return true
         }
 
-        // 路径 2：v0（早期 4 字节头），要求 scr.paz 与所有已命中的伴生核心包均通过 v0 校验且共享 xorKey。
-        val scrV0Keys = scrNodes.mapNotNull { node ->
-            val (head, size) = headerAndSize(node)
-            parseV0Header(head, size, headBufferLimit)?.xorKey
-        }.toSet()
-        if (scrV0Keys.isNotEmpty()) {
-            val allCompanionsMatchKey = scrV0Keys.any { expectedKey ->
-                companionEntries.all { (_, nodes) ->
-                    nodes.any { node ->
-                        val (head, size) = headerAndSize(node)
-                        parseV0Header(head, size, headBufferLimit)?.xorKey == expectedKey
-                    }
-                }
-            }
-            if (allCompanionsMatchKey) return true
-        }
-
-        return false
+        // v1+（36 字节头）比对封包前缀；v0（早期 4 字节头）比对 XOR 密钥。
+        return agrees { head, size -> parseV1Header(head, size, headBufferLimit)?.prefix } ||
+            agrees { head, size -> parseV0Header(head, size, headBufferLimit)?.xorKey }
     }
 
     private fun readLittleEndianU32(bytes: ByteArray, offset: Int): Long =

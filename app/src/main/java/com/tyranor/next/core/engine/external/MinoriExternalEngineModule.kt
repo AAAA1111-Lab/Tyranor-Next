@@ -5,7 +5,8 @@ import android.content.Context
 import android.content.Intent
 import com.tyranor.next.R
 import com.tyranor.next.core.engine.EngineType
-import com.tyranor.next.core.settings.PerGameSettingsStore
+import com.tyranor.next.core.i18n.AppLocaleController
+import com.tyranor.next.core.settings.MinoriSettings
 import java.io.File
 import java.util.Locale
 
@@ -16,8 +17,8 @@ import java.util.Locale
  * 存档由宿主保存在其应用内部私有目录（`filesDir/games/<GAME_KEY>/userdata/`）。
  * 启动协议集中在本文件和 [MinoriHostContract] 内。
  *
- * 本模块不维护作品清单：任何识别为 Minori 的目录都以 `PROFILE=auto` 交给宿主，
- * 由宿主解析作品身份、派生 `GAME_KEY` 并判断能否运行。
+ * 本模块不维护作品清单：任何识别为 Minori 的目录都直接交给宿主，
+ * 由宿主解析作品身份、语言资源、密钥与存档身份并判断能否运行。
  */
 object MinoriExternalEngineModule : ExternalEngineModule {
     override val id: String = MinoriHostContract.ENGINE_ID
@@ -58,15 +59,13 @@ object MinoriExternalEngineModule : ExternalEngineModule {
     }
 
     override fun buildLaunchIntent(context: Context, request: ExternalEngineLaunchRequest): Intent {
-        val spec = buildLaunchIntentSpec(
-            request,
-            PerGameSettingsStore.getStr(context, request.game.uri, PerGameSettingsStore.F_MINORI_LANGUAGE),
-        )
+        val spec = buildLaunchIntentSpec(request, AppLocaleController.engineUiLanguageTag(context))
         return Intent(spec.action)
-            .setPackage(spec.packageName)
             .setComponent(ComponentName(spec.packageName, spec.launchActivity))
             .apply {
-                spec.extras.forEach { (key, value) -> putExtra(key, value) }
+                spec.extras.forEach { (key, value) ->
+                    if (value is Int) putExtra(key, value) else putExtra(key, value as String)
+                }
             }
     }
 
@@ -74,23 +73,31 @@ object MinoriExternalEngineModule : ExternalEngineModule {
         val action: String,
         val packageName: String,
         val launchActivity: String,
-        val extras: Map<String, String>,
+        val extras: Map<String, Any>,
     )
 
     internal fun buildLaunchIntentSpec(
         request: ExternalEngineLaunchRequest,
-        language: String? = null,
+        locale: String,
+        resolved: MinoriSettings = request.resolvedSettings?.minori ?: MinoriSettings.Defaults,
     ): LaunchIntentSpec {
         val canonicalDir = canonicalGameDirectory(normalizeGameDirectory(request.gameDirectoryPath))
-        val title = request.game.title.trim().take(MinoriHostContract.MAX_TITLE_LENGTH)
-        val extras = linkedMapOf(
+        val settings = resolved.withFallback(MinoriSettings.Defaults)
+        // 不下发 GAME_KEY 与 LAUNCH_TARGET：存档身份和入口由宿主解析作品后决定。
+        val extras = linkedMapOf<String, Any>(
+            MinoriHostContract.EXTRA_PROTOCOL_VERSION to MinoriHostContract.PROTOCOL_VERSION,
+            MinoriHostContract.EXTRA_ENGINE to id,
+            MinoriHostContract.EXTRA_GAME_ID to request.game.uri.ifBlank { canonicalDir },
+            MinoriHostContract.EXTRA_GAME_NAME to
+                request.game.title.trim().take(MinoriHostContract.MAX_TITLE_LENGTH),
             MinoriHostContract.EXTRA_GAME_DIR to canonicalDir,
-            MinoriHostContract.EXTRA_PROFILE to MinoriHostContract.PROFILE_AUTO,
-            MinoriHostContract.EXTRA_LANGUAGE to normalizeLanguage(language),
+            MinoriHostContract.EXTRA_SETTINGS_JSON to settings.toJson().toString(),
+            MinoriHostContract.EXTRA_LOCALE to locale,
+            // 过渡：versionCode 2 的宿主只读旧前缀。下发它才能启动并切换语言；最低版本升到 3 后删除。
+            MinoriHostContract.LEGACY_EXTRA_GAME_DIR to canonicalDir,
+            MinoriHostContract.LEGACY_EXTRA_LANGUAGE to
+                (settings.gameLanguage ?: MinoriSettings.LANGUAGE_AUTO),
         )
-        if (title.isNotEmpty()) {
-            extras[MinoriHostContract.EXTRA_TITLE] = title
-        }
         return LaunchIntentSpec(
             action = action,
             packageName = packageName,
@@ -140,29 +147,26 @@ object MinoriExternalEngineModule : ExternalEngineModule {
 
     internal fun canonicalGameDirectory(folder: String): String =
         resolveCanonicalGameDirectory(folder) ?: folder
-
-    /** 单游戏语言覆盖归一：未设置或未知值一律按 `auto`（有汉化进中文版，没有进原版）。 */
-    internal fun normalizeLanguage(raw: String?): String = when (raw) {
-        MinoriHostContract.LANGUAGE_JA, MinoriHostContract.LANGUAGE_ZH_CN -> raw
-        else -> MinoriHostContract.LANGUAGE_AUTO
-    }
 }
 
+/** 宿主启动协议，字段语义见 `docs/Minori宿主启动协议.md`。 */
 internal object MinoriHostContract {
     const val ENGINE_ID = "minori"
     const val PACKAGE = "com.tyranor.next.minori"
     const val LAUNCH_ACTIVITY = "com.tyranor.next.minori.MinoriLaunchActivity"
     const val ACTION_RUN = "com.tyranor.next.minori.action.RUN"
+    const val PROTOCOL_VERSION = 1
     const val MINIMUM_VERSION_CODE = 2L
-    const val PROFILE_AUTO = "auto"
-    const val LANGUAGE_AUTO = "auto"
-    const val LANGUAGE_JA = "ja"
-    const val LANGUAGE_ZH_CN = "zh-CN"
     const val MAX_TITLE_LENGTH = 200
 
-    private const val EXTRA_PREFIX = "com.tyranor.next.minori.extra."
-    const val EXTRA_GAME_DIR = "${EXTRA_PREFIX}GAME_DIR"
-    const val EXTRA_TITLE = "${EXTRA_PREFIX}TITLE"
-    const val EXTRA_PROFILE = "${EXTRA_PREFIX}PROFILE"
-    const val EXTRA_LANGUAGE = "${EXTRA_PREFIX}LANGUAGE"
+    const val EXTRA_PROTOCOL_VERSION = "com.tyranor.next.extra.PROTOCOL_VERSION"
+    const val EXTRA_ENGINE = "com.tyranor.next.extra.ENGINE"
+    const val EXTRA_GAME_ID = "com.tyranor.next.extra.GAME_ID"
+    const val EXTRA_GAME_NAME = "com.tyranor.next.extra.GAME_NAME"
+    const val EXTRA_GAME_DIR = "com.tyranor.next.extra.GAME_DIR"
+    const val EXTRA_SETTINGS_JSON = "com.tyranor.next.extra.SETTINGS_JSON"
+    const val EXTRA_LOCALE = "com.tyranor.next.extra.LOCALE"
+
+    const val LEGACY_EXTRA_GAME_DIR = "com.tyranor.next.minori.extra.GAME_DIR"
+    const val LEGACY_EXTRA_LANGUAGE = "com.tyranor.next.minori.extra.LANGUAGE"
 }

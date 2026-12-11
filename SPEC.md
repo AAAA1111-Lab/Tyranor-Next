@@ -225,10 +225,11 @@ MAGES. 引擎（经开源重新实现项目 impacto）由外置 Impacto 宿主 A
 
 ### Minori 外置 APK 引擎模块
 
-- 扫描与消歧：通用识别 Minori（PAZ / Musica）引擎——根目录须存在 `scr.paz` 且至少 2 个伴生核心 `.paz`（`bg/sys/bgm/voice/se/mov/st.paz`，忽略大小写，不含目录）；`*_cn.paz`、`PM*.paz` 等补丁/附加包不单独触发识别。所有命中的核心包须一致通过 PAZ 头部校验：v1+（36 字节头，以 `raw[35]` XOR 解码，前 32 字节内含 NUL 终止的非空可打印 ASCII 前缀且同目录核心包前缀一致，`index_size` 为 8 字节对齐、`8..16 MiB` 且不越界）或 v0（4 字节头，以 `raw[3]` XOR 解码，同目录核心包共享 `xorKey`，`index_size` 为 8 字节对齐、`8..16 MiB` 且 `4 + index_size < 文件长度`）。判定排在所有既有引擎之后，不依赖宿主安装。
+- 扫描与消歧：通用识别 Minori（PAZ / Musica）引擎——根目录须存在 `scr.paz` 且至少 2 个伴生核心 `.paz`（`bg/sys/bgm/voice/se/mov/st.paz`，忽略大小写，不含目录）；`*_cn.paz`、`cn*.paz`、`PM*.paz` 等补丁/附加包以及 `.mys`、`FUYINPAK` 不参与判定，`.pazA`..`.pazZ` 续卷只随首卷生效。`scr.paz` 与至少 2 个伴生包须通过同一种头部校验并取值一致：v1+（36 字节头，以 `raw[35]` XOR 解码，前 32 字节内含 NUL 终止的非空可打印 ASCII 前缀，前缀一致）或 v0（4 字节头，以 `raw[3]` XOR 解码，`xorKey` 一致），`index_size` 须 8 字节对齐、`8..16 MiB` 且不越界。个别伴生包被补丁换成其他格式不影响识别。判定排在所有既有引擎之后，但先于通用网页与 Ruffle 判定生效（附带 `index.html` 或 `.swf` 说明不误判），不依赖宿主安装。
 - 获取与更新：引擎页 GAL 分类展示 Minori 卡片，安装链接指向 `https://github.com/SIRENA-Core/Tyranor-Next-Minori/releases/latest/download/Tyranor-Next-Minori.apk`（最低宿主版本 `versionCode 2`），接入 `ExternalEngineUpdateChecker` 检查 GitHub `v` 前缀正式发布；仓库无公开 Release 时检查安全返回无更新，不崩溃。
-- 启动协议与存档边界：主 App 不维护作品清单，任何识别为 Minori 的目录都显式拉起 `com.tyranor.next.minori` / `com.tyranor.next.minori.MinoriLaunchActivity`（Action `com.tyranor.next.minori.action.RUN`），下发 `GAME_DIR`（规范化路径）、`TITLE`（≤200 字符）、`PROFILE=auto` 与 `LANGUAGE`；不下发 `GAME_KEY`，作品身份、`GAME_KEY` 派生与能否运行均由宿主判定（见宿主仓库 `docs/tyn-integration.md`）。单游戏引擎设置提供游戏语言：自动（默认 `auto`，有汉化进中文版、没有进原版）、原版（`ja`）、汉化版（`zh-CN`），下次启动生效；不提供全局设置页。存档由宿主保存在应用内部私有目录，主 App 不提供文件存档管理或 WebDAV 同步。
-- 验证状态：已在 MuMu Android 15（实例 0）用测试包 `com.tyranor.next.tyntest` 与宿主 `0.2.0-dev`（`versionCode=2`）验收：扫描 `/sdcard/TYN-Minori` 得到 `eden` 与《夏空的英仙座》各一条（后者带 `bg.pazA`–`J` 分卷）；两款默认进中文版正文，单游戏设置切到原版后进日文正文，改回自动后恢复中文；菜单“退出到 TYN”回到主 App。任意前缀作品的启动 extras、分卷识别与语言归一由 JVM 单测覆盖。ARM64 真机、其他 Minori 作品实物、未安装/版本过低弹窗的实机交互未验证。
+- 启动协议与存档边界：主 App 不维护作品清单，任何识别为 Minori 的目录都显式拉起 `com.tyranor.next.minori` / `com.tyranor.next.minori.MinoriLaunchActivity`（Action `com.tyranor.next.minori.action.RUN`，协议版本 1），下发游戏条目标识、显示名、规范化目录、界面语言和设置 JSON，并为 `versionCode=2` 的宿主附带旧版目录与语言 extra；除游戏语言外的设置需要宿主 `versionCode` ≥ 3；作品身份、语言资源、密钥、入口与 `GAME_KEY` 由宿主决定。extra 与字段定义见 [Minori 宿主启动协议](docs/Minori宿主启动协议.md)。存档由宿主保存在应用私有目录，主 App 不提供文件存档管理或 WebDAV 同步。
+- 设置：引擎页提供全局设置，单游戏设置可逐项覆盖：游戏语言（自动 / 原版 / 汉化版）、未读与已读文字速度、自动播放速度、BGM / 语音 / 音效音量、推进时停止语音、画面效果、立绘动画、屏上快捷栏。除语言外默认「跟随游戏内设置」，不下发、不覆盖游戏里调过的值。
+- 验证状态：识别规则、启动 extra、设置序列化与单游戏覆盖由 JVM 单测覆盖，封包头规则用本机《eden*》《夏空的英仙座》《ソレヨリノ前奏詩》（含序章）实物核对。协议版本 1 尚待支持它的宿主（`versionCode` ≥ 3）做设备验收；此前旧版 extra 搭配宿主 `0.2.0-dev` 在 MuMu 上完成过扫描与启动验收。
 
 ### 第三方 APK 运行时模块
 
