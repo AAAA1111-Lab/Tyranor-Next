@@ -1962,8 +1962,8 @@ object EngineSettingsStore {
      * null（跟随全局）保持 null。共享存储限制由导入侧（`resolveYurisFontPath`）保证，
      * 这里只做旧值自愈。
      *
-     * 只对文本上位于 `fontsDir` 下或 `/data/` 下的值做 canonical 确认；共享存储路径
-     * 直接保留，避免未授予存储权限时 `canonicalPath` 失败而误清用户设置。
+     * 对值做 canonical 确认（兼容 `/var` → `/private/var`、`/data/data` → `/data/user/0`
+     * 等前缀差异）；`canonicalPath` 失败（如未授予共享存储权限）时保留原值，避免误清。
      */
     internal fun sanitizeYurisFontPath(fontsDir: File, path: String?): String? {
         if (path == null) return null
@@ -1974,10 +1974,6 @@ object EngineSettingsStore {
         } catch (_: Exception) {
             return value
         }
-        val absolute = File(value).absolutePath
-        val underRoot = absolute == root || absolute.startsWith(root + File.separator)
-        // /data/data/<pkg> 这类旧前缀也做一次 canonical 确认；共享存储不做，避免权限误清。
-        if (!underRoot && !absolute.startsWith("/data/")) return value
         val candidate = try {
             File(value).canonicalPath
         } catch (_: Exception) {
