@@ -120,7 +120,7 @@
 | System35 / System4 | ALD、System39 特征 / `System40.ini`、`AliceStart.ini` 或带有效文件头的 AIN | 内置 xsystem35 / xsystem4，两类独立识别 |
 | SystemNNN | 游戏根目录下的 `spt/sys.spt`，不区分大小写 | 内置 SystemNNN-Emberfall。TYN 提供全局和单游戏显示设置 |
 | Ethornell / BGI | BGI 特征与资源组合 | 内置实验宿主，见第 10 节 |
-| SoftPAL | `data/archive.dat`；根 `archive.dat` 或 `Script.src`；`data.pac`/`csv.pac` 配合根 `koikake.exe`/`PAL.dll`；`File/Text/Mem/Point.dat` 四类中至少三类。`SYSTEM.INI` 不作为判据 | 内置 sena-rs 宿主（`libsena.so`），实验接入，见第 10 节 |
+| SoftPAL | `data/archive.dat`；根 `archive.dat` 或 `Script.src`；根 `data.pac`/`csv.pac` 配合根 `koikake.exe`、根 `PAL.dll` 或根下 `dll/Pal.dll`；`File/Text/Mem/Point.dat` 四类中至少三类。`SYSTEM.INI` 不作为判据 | 内置 sena-rs 宿主（`libsena.so`），实验接入，见第 10 节 |
 | Tyrano / VN / WebOther | `tyrano/`、`globalData.vndata`、HTML 等 | 内置 Web 壳 |
 | RPG Maker MV / MZ | `rpg_core.js` / `rmmz_core.js`、`www/` 等 | 内置 Web 运行环境，支持适用的 Asar 包；v1/v2 会话注入 NW.js 兼容层（外链脚本），受第 11 节条目约束 |
 | EasyRPG | 根目录的 `RPG_RT.ldb` + `RPG_RT.lmt`，或 `Easy_RT.edb` + `Easy_RT.emt`（文件名不区分大小写） | 外置宿主 APK（`SIRENA-Core/Tyranor-Next-EasyRPG`，包名 `com.tyranor.next.easyrpg`） |
@@ -461,7 +461,7 @@ Ethornell 宿主菜单的「游戏菜单」（右键）与「回看」（向上�
 
 SoftPAL 以 sena-rs 重实现承载，属实验接入，兼容性未验收。运行库身份以 `engine/src/main/jniLibs/arm64-v8a/libsena.provenance.json` 为准；`tools/sena/verify_provenance.py` 校验库字节与 SHA-256、本地补丁、API 26 note、16 KB LOAD 对齐、仅系统库的 `DT_NEEDED` 与 13 个 `sena_android_*` 及 `sena_host_set_audio_paused` / `sena_host_key` / `sena_host_mouse_button` 导出。静态校验与预编译来源不证明设备行为或商业游戏兼容性。
 
-SoftPAL 扫描在已有引擎规则均未命中时按以下顺序匹配：`data/archive.dat`（96）→ 根 `archive.dat` 或 `Script.src`（92）→ `data.pac`/`csv.pac` 配合根 `koikake.exe` 或 `PAL.dll`（90）→ `File/Text/Mem/Point.dat` 四类中至少三类（86）。`SYSTEM.INI` 不作为判据；`data/`、`dll/` 等子目录中的同名文件不满足 90 分支。Koikake 真实样本覆盖 90 分支，96/92/86 目前只有合成夹具覆盖。
+SoftPAL 扫描在已有引擎规则均未命中时按以下顺序匹配：`data/archive.dat`（96）→ 根 `archive.dat` 或 `Script.src`（92）→ 根 `data.pac`/`csv.pac` 配合根 `koikake.exe`、根 `PAL.dll` 或根下 `dll/Pal.dll`（90）→ `File/Text/Mem/Point.dat` 四类中至少三类（86）。`SYSTEM.INI` 不作为判据；`dll/` 只为 SoftPAL 探测 `Pal.dll` 一个文件名，不进入通用扫描白名单，其它子目录中的同名文件不满足 90 分支。真实样本方面，Koikake 覆盖根 `koikake.exe` 分支；2026-12 设备扫描中，カノジョの妹のあざと誘惑（根 `data.pac`/`csv.pac` 配合根下 `dll/Pal.dll`）以 SOFTPAL/90 入库，并在内置宿主渲染到标题画面，覆盖 `dll/Pal.dll` 分支；点击标题 START 后引擎报脚本栈溢出（`script stack overflow at pc=0x000E64E0`），桌面宿主同样复现，故未进入 ADV，存档往返与多机型未验收。96/92/86 目前只有合成夹具覆盖。
 
 宿主按入场朝向锁定横屏，再次打开同一游戏回到原会话，启动另一款 SoftPAL 游戏时显示提示并保留原会话。普通场景在 2 秒内连续按两次返回退出。消息框的返回键确认当前消息。触摸从画面拖至留黑区域后松手时，宿主取消该触点。宿主使用游戏 URI 识别输入重映射和前台游玩时长，在暂停时同步写入时长检查点。
 
