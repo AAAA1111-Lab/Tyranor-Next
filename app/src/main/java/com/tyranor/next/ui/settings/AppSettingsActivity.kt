@@ -87,6 +87,7 @@ import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.core.settings.BackgroundImageSelection
 import com.tyranor.next.core.settings.DefaultThemeParticleStyle
 import com.tyranor.next.core.settings.HomeWebUrls
+import com.tyranor.next.core.settings.PlayerLaunchOrientation
 import com.tyranor.next.theme.PageTextColor
 import com.tyranor.next.theme.AppThemeColors
 import com.tyranor.next.theme.BackgroundImageCache
@@ -142,6 +143,7 @@ internal fun AppSettingsScreen() {
     val engineTabs by AppSettingsStore.engineTabsState.collectSettingAsState()
     val engineCardIcon by AppSettingsStore.engineCardIconState.collectSettingAsState()
     val sideRailEnabled by AppSettingsStore.sideRailState.collectSettingAsState()
+    val playerLaunchOrientation by AppSettingsStore.playerLaunchOrientationState.collectSettingAsState()
     val hideCardTitleTag by AppSettingsStore.gameCardTitleTagState.collectSettingAsState()
     val gameCardBadge by AppSettingsStore.gameCardBadgeState.collectSettingAsState()
     val backgroundImages by AppSettingsStore.backgroundImageState.collectSettingAsState()
@@ -245,6 +247,7 @@ internal fun AppSettingsScreen() {
         withContext(Dispatchers.IO) {
             AppSettingsStore.initNavStyle(ctx)
             AppSettingsStore.initSideRail(ctx)
+            AppSettingsStore.initPlayerLaunchOrientation(ctx)
             AppSettingsStore.initEngineCardIcon(ctx)
             AppSettingsStore.initGameCardHideTitleTag(ctx)
             AppSettingsStore.initGameCardStyle(ctx)
@@ -259,7 +262,7 @@ internal fun AppSettingsScreen() {
     // 侧推进场时首帧放行第 1–5 组，之后每帧补一组；order 超出 last 时直接放行。
     // 同窗口推入的交接窗口里，首屏末尾两组（导航栏样式、显示首页）从首帧挪到窗口内的前两帧：
     // 这几帧新页还完全在视口外，首帧少组合两张重卡片；交接提前结束（返回 / 首次布局超时 / 无动画）时当帧补齐。
-    val staged = rememberStagedCompose(last = 9, foregroundThrough = 5, deferredForeground = 2)
+    val staged = rememberStagedCompose(last = 10, foregroundThrough = 5, deferredForeground = 2)
 
     MiuixSettingsTheme {
       ProvideEntrance {
@@ -707,6 +710,33 @@ internal fun AppSettingsScreen() {
                                 checked = gameCardBadge,
                                 onCheckedChange = { checked ->
                                     AppSettingsStore.setGameCardBadgeEnabled(ctx, checked)
+                                },
+                            )
+                        }
+                    }
+                }
+                stagedItem(10, staged) {
+                    MiuixCard(modifier = Modifier.pressSquishGroup().staggeredEntrance(10).fillMaxWidth().glassBorder(), cornerRadius = AppComponentCornerRadius) {
+                        Column(Modifier.padding(vertical = 4.dp)) {
+                            val orientationModes = PlayerLaunchOrientation.entries
+                            val orientationIndex = orientationModes.indexOf(playerLaunchOrientation).coerceAtLeast(0)
+                            OverlayDropdownPreference(
+                                title = stringResource(R.string.settings_player_launch_orientation),
+                                summary = stringResource(R.string.settings_player_launch_orientation_summary),
+                                items = orientationModes.map { mode ->
+                                    stringResource(
+                                        when (mode) {
+                                            PlayerLaunchOrientation.AUTO -> R.string.settings_player_launch_orientation_auto
+                                            PlayerLaunchOrientation.LANDSCAPE -> R.string.settings_player_launch_orientation_landscape
+                                            PlayerLaunchOrientation.REVERSE_LANDSCAPE -> R.string.settings_player_launch_orientation_reverse_landscape
+                                        },
+                                    )
+                                },
+                                selectedIndex = orientationIndex,
+                                onSelectedIndexChange = { index ->
+                                    orientationModes.getOrNull(index)?.let { mode ->
+                                        AppSettingsStore.setPlayerLaunchOrientation(ctx, mode)
+                                    }
                                 },
                             )
                         }

@@ -71,6 +71,11 @@ public final class SenaActivity extends AppCompatActivity implements Choreograph
     private float lastFrameY;
 
     @Override
+    public void setRequestedOrientation(int requestedOrientation) {
+        EnginePlayerOrientation.applyWithSuper(this, super::setRequestedOrientation);
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         EnginePlayerOrientation.lockOnCreate(this, savedInstanceState);
         super.onCreate(savedInstanceState);

@@ -13,6 +13,7 @@ import com.core.engine.EnginePlayerOrientation;
 import com.core.engine.EngineSurfaceStartupController;
 import com.core.engine.EnginePrefs;
 import com.core.engine.LaunchContract;
+import com.core.engine.PlayerOrientationTrampolineActivity;
 
 public abstract class ArtemisLauncherBaseActivity extends com.ies_net.artemis.ArtemisActivity {
     private static final long EARLY_EXIT_WINDOW_MS = 3_000L;
@@ -231,7 +232,8 @@ public abstract class ArtemisLauncherBaseActivity extends com.ies_net.artemis.Ar
         Log.w("YukiArtemis", "Artemis exited during startup; retrying with " + next.legacyId
                 + " " + position + " path=" + path);
         try {
-            startActivity(retry);
+            startActivity(PlayerOrientationTrampolineActivity.wrapIfNeeded(
+                    this, retry, EnginePlayerOrientation.resolveForActivity(this)));
         } catch (Throwable t) {
             Log.e("YukiArtemis", "Artemis compatibility retry failed", t);
             return false;

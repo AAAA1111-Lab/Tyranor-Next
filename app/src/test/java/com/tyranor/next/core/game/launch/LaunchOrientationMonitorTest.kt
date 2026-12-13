@@ -6,6 +6,9 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import com.core.engine.EnginePlayerOrientation
 import com.tyranor.next.core.engine.external.ExternalEngineContract
+import com.tyranor.next.core.settings.AppSettingsStore
+import com.tyranor.next.core.settings.PlayerLaunchOrientation
+import com.tyranor.next.testing.InMemoryPreferencesContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +26,7 @@ class LaunchOrientationMonitorTest {
     @After
     fun tearDown() {
         LaunchOrientationMonitor.resetForTest()
+        AppSettingsStore.initPlayerLaunchOrientation(InMemoryPreferencesContext())
     }
 
     @Test
@@ -311,6 +315,57 @@ class LaunchOrientationMonitorTest {
         assertEquals(
             OrientationEventListener.ORIENTATION_UNKNOWN,
             LaunchOrientationMonitor.degreesFromAccelerometer(0f, 0f, 5f),
+        )
+    }
+
+    @Test
+    fun manualPreferenceShortCircuitsAutoDetectionAndReadsStorageDirectly() {
+        var autoCalls = 0
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            LaunchOrientationMonitor.resolveForPreference(PlayerLaunchOrientation.LANDSCAPE) {
+                autoCalls += 1
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            },
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            LaunchOrientationMonitor.resolveForPreference(PlayerLaunchOrientation.REVERSE_LANDSCAPE) {
+                autoCalls += 1
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            },
+        )
+        assertEquals(0, autoCalls)
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            LaunchOrientationMonitor.resolveForPreference(PlayerLaunchOrientation.AUTO) {
+                autoCalls += 1
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            },
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            LaunchOrientationMonitor.resolveForPreference(PlayerLaunchOrientation.AUTO) {
+                autoCalls += 1
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            },
+        )
+        assertEquals(2, autoCalls)
+
+        val context = InMemoryPreferencesContext()
+        AppSettingsStore.setPlayerLaunchOrientation(context, PlayerLaunchOrientation.REVERSE_LANDSCAPE)
+        AppSettingsStore.initPlayerLaunchOrientation(InMemoryPreferencesContext())
+        assertEquals(PlayerLaunchOrientation.AUTO, AppSettingsStore.playerLaunchOrientationState.value)
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            LaunchOrientationMonitor.resolvePlayerOrientation(context),
+        )
+        AppSettingsStore.setPlayerLaunchOrientation(context, PlayerLaunchOrientation.LANDSCAPE)
+        AppSettingsStore.initPlayerLaunchOrientation(InMemoryPreferencesContext())
+        assertEquals(PlayerLaunchOrientation.AUTO, AppSettingsStore.playerLaunchOrientationState.value)
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            LaunchOrientationMonitor.resolvePlayerOrientation(context),
         )
     }
 }

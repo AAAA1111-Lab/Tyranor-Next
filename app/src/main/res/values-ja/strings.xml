@@ -55,6 +55,11 @@
     <string name="settings_engine_card_icon">エンジンカードのアイコンを表示</string>
     <string name="settings_side_rail">タブレットサイドレール</string>
     <string name="settings_side_rail_summary">タブレット・大画面ではナビを側面に移動。オフの場合は下部のまま</string>
+    <string name="settings_player_launch_orientation">プレーヤー起動時の向き</string>
+    <string name="settings_player_launch_orientation_summary">起動時に固定する横画面の向きを選択します。実行中のインスタンスは次回の新しいセッションから反映されます</string>
+    <string name="settings_player_launch_orientation_auto">自動（起動時の向き）</string>
+    <string name="settings_player_launch_orientation_landscape">通常横画面</string>
+    <string name="settings_player_launch_orientation_reverse_landscape">反転横画面</string>
     <string name="settings_nav_bar_title">ナビゲーションバーのスタイル</string>
     <string name="settings_nav_bar_classic_md">クラシック MD</string>
     <string name="settings_nav_bar_liquid_glass">リキッドグラス · クラシック</string>

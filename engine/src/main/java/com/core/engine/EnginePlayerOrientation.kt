@@ -2,6 +2,7 @@ package com.core.engine
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -265,13 +266,50 @@ object EnginePlayerOrientation {
     }
 
     /**
+     * 判断当前物理显示是否已与目标单向横屏方向（`0` 或 `8`）一致。
+     * 旋转角不可得时返回 `true`（如无显示上下文的测试环境），避免阻断直接启动。
+     */
+    @JvmStatic
+    fun isDisplayAligned(context: Context, targetOrientation: Int): Boolean {
+        val display = resolveDisplay(context)
+        val rotation = runCatching { display?.rotation }.getOrNull() ?: return true
+        val isDisplayLandscape = isPhysicalDisplayLandscape(context, display)
+            ?: (context.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        return isDisplayAlignedWithTarget(targetOrientation, isDisplayLandscape, rotation)
+    }
+
+    internal fun isDisplayAlignedWithTarget(
+        targetOrientation: Int,
+        isDisplayLandscape: Boolean,
+        displayRotation: Int,
+    ): Boolean {
+        if (!isDisplayLandscape) return false
+        val current = landscapeOrientationForDisplay(Configuration.ORIENTATION_LANDSCAPE, displayRotation)
+        return current == normalizeLandscapeOrientation(targetOrientation)
+    }
+
+    internal fun findActivity(context: Context?): Activity? {
+        var current = context
+        var depth = 0
+        while (current is ContextWrapper && depth < 16) {
+            if (current is Activity) return current
+            val base = current.baseContext
+            if (base === current) return null
+            current = base
+            depth += 1
+        }
+        return current as? Activity
+    }
+
+    /**
      * 解析用于方向判定的默认显示；`activity.display`（R+）优先，缺失或失败时回落
      * [DisplayManager] 的默认显示。app 侧方向监测与本类共用该实现（P3-2 收口）。
      */
     @JvmStatic
     fun resolveDisplay(context: Context): Display? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && context is Activity) {
-            runCatching { context.display }.getOrNull()?.let { return it }
+        val activity = findActivity(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && activity != null) {
+            runCatching { activity.display }.getOrNull()?.let { return it }
         }
         return runCatching {
             context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
@@ -286,7 +324,7 @@ object EnginePlayerOrientation {
     @JvmStatic
     fun isPhysicalDisplayLandscape(context: Context, display: Display?): Boolean? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wmContext = if (context is Activity) context else (context.applicationContext ?: context)
+            val wmContext = findActivity(context) ?: (context.applicationContext ?: context)
             val bounds = runCatching {
                 wmContext.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
             }.getOrNull()
@@ -310,8 +348,8 @@ object EnginePlayerOrientation {
     /**
      * 安全执行方向设置：只吞 [RuntimeException] 家族（受限窗口/非全屏/宿主覆写实现的失败
      * 均属该家族，方向锁定失败不阻断宿主启动）；若首次以反向横屏锁定失败，二次退回
-     * [ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE] 重试一次，防止在清单已放开 `sensorLandscape`
-     * 的受限 ROM 上退化为运行期随传感器自由旋转。[Error] 原样传播。
+     * [ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE] 重试一次，防止在清单声明 `locked`
+     * 的受限 ROM 上未能收敛到具体横屏方向。[Error] 原样传播。
      */
     @JvmStatic
     internal fun applyOrientationSafely(

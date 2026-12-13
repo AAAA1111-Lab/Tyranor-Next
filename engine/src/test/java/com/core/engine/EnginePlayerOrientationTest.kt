@@ -406,4 +406,102 @@ class EnginePlayerOrientationTest {
             assertSame(fallbackFatal, caught)
         }
     }
+
+    @Test
+    fun displayAlignmentAndTrampolineSelectionMatchPhoneAndTabletRotations() {
+        assertFalse(
+            EnginePlayerOrientation.isDisplayAlignedWithTarget(
+                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+                isDisplayLandscape = false,
+                displayRotation = Surface.ROTATION_0,
+            ),
+        )
+        assertFalse(
+            EnginePlayerOrientation.isDisplayAlignedWithTarget(
+                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+                isDisplayLandscape = true,
+                displayRotation = Surface.ROTATION_90,
+            ),
+        )
+        assertTrue(
+            EnginePlayerOrientation.isDisplayAlignedWithTarget(
+                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+                isDisplayLandscape = true,
+                displayRotation = Surface.ROTATION_270,
+            ),
+        )
+        assertTrue(
+            EnginePlayerOrientation.isDisplayAlignedWithTarget(
+                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                isDisplayLandscape = true,
+                displayRotation = Surface.ROTATION_90,
+            ),
+        )
+        assertTrue(
+            EnginePlayerOrientation.isDisplayAlignedWithTarget(
+                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+                isDisplayLandscape = true,
+                displayRotation = Surface.ROTATION_180,
+            ),
+        )
+        assertTrue(
+            EnginePlayerOrientation.isDisplayAlignedWithTarget(
+                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                isDisplayLandscape = true,
+                displayRotation = Surface.ROTATION_0,
+            ),
+        )
+        assertFalse(
+            EnginePlayerOrientation.isDisplayAlignedWithTarget(
+                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                isDisplayLandscape = false,
+                displayRotation = Surface.ROTATION_90,
+            ),
+        )
+        assertFalse(
+            EnginePlayerOrientation.isDisplayAlignedWithTarget(
+                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+                isDisplayLandscape = true,
+                displayRotation = Surface.ROTATION_0,
+            ),
+        )
+
+        assertEquals(
+            LandscapeLaunchActivity::class.java,
+            PlayerOrientationTrampolineActivity.trampolineClassForOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE),
+        )
+        assertEquals(
+            ReverseLandscapeLaunchActivity::class.java,
+            PlayerOrientationTrampolineActivity.trampolineClassForOrientation(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE),
+        )
+        assertEquals(
+            LandscapeLaunchActivity::class.java,
+            PlayerOrientationTrampolineActivity.trampolineClassForOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT),
+        )
+        assertFalse(PlayerOrientationTrampolineActivity.isLandscapeBounds(0, 0))
+        assertFalse(PlayerOrientationTrampolineActivity.isLandscapeBounds(1080, 2400))
+        assertTrue(PlayerOrientationTrampolineActivity.isLandscapeBounds(1080, 1080))
+        assertTrue(PlayerOrientationTrampolineActivity.isLandscapeBounds(2400, 1080))
+    }
+
+    @Test
+    fun pendingHandoffTracksInFlightTrampolineAndExpiresAfterGraceWindow() {
+        val token = "ethornell-handoff-test"
+        val startNanos = 10_000_000_000L
+        try {
+            assertFalse(PlayerOrientationTrampolineActivity.hasPendingHandoff(startNanos))
+            PlayerOrientationTrampolineActivity.markPendingHandoff(token, startNanos)
+            assertTrue(PlayerOrientationTrampolineActivity.hasPendingHandoff(startNanos + 500_000_000L))
+            assertFalse(
+                PlayerOrientationTrampolineActivity.hasPendingHandoff(
+                    startNanos + PlayerOrientationTrampolineActivity.PENDING_START_GRACE_NS,
+                ),
+            )
+            PlayerOrientationTrampolineActivity.markPendingHandoff(token, startNanos)
+            PlayerOrientationTrampolineActivity.clearPendingHandoff(token)
+            assertFalse(PlayerOrientationTrampolineActivity.hasPendingHandoff(startNanos + 1L))
+        } finally {
+            PlayerOrientationTrampolineActivity.clearPendingHandoff(token)
+        }
+    }
 }

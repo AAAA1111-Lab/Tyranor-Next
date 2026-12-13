@@ -2,6 +2,7 @@ package com.tyranor.next.core.game.launch
 
 import android.content.Context
 import com.core.engine.EngineSessionRegistry
+import com.core.engine.PlayerOrientationTrampolineActivity
 import com.core.ethornell.EthornellDispatchRegistry
 import com.tyranor.next.core.game.save.GameSaveException
 import com.tyranor.next.core.game.save.SaveErrorCode
@@ -44,6 +45,7 @@ internal object EthornellOperationGate {
     }
 
     fun isBusy(context: Context): Boolean {
+        if (PlayerOrientationTrampolineActivity.hasPendingHandoff()) return true
         if (EthornellDispatchRecovery(context.filesDir) {
                 EthornellDispatchRegistry.retireDeadClaim(context, it.token)
             }.busy()) return true

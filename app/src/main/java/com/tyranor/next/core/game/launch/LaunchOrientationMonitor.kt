@@ -19,6 +19,8 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.core.engine.EnginePlayerOrientation
+import com.tyranor.next.core.settings.AppSettingsStore
+import com.tyranor.next.core.settings.PlayerLaunchOrientation
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -159,11 +161,23 @@ object LaunchOrientationMonitor {
     /**
      * 判定本次拉起播放器应使用的具体单向横屏常量（`0` 或 `8`）。
      *
-     * 优先信任当前物理显示已处于横屏时的旋转角；若当前尚处于竖屏（如系统锁定自动旋转），
-     * 则结合主进程前台监听到的设备倾角（或瞬时加速度计采样）判断正/反横屏，
+     * 手动指定 [PlayerLaunchOrientation.LANDSCAPE] 或 [PlayerLaunchOrientation.REVERSE_LANDSCAPE]
+     * 时直接返回对应常量；[PlayerLaunchOrientation.AUTO] 时优先信任当前物理显示已处于横屏时的
+     * 旋转角，若当前尚处于竖屏则结合前台监听到的设备倾角（或瞬时加速度计采样）判断正/反横屏，
      * 无法区分时回落标准横屏。
      */
-    fun resolvePlayerOrientation(context: Context): Int {
+    fun resolvePlayerOrientation(context: Context): Int =
+        resolveForPreference(AppSettingsStore.getPlayerLaunchOrientation(context)) {
+            resolveAutoPlayerOrientation(context)
+        }
+
+    internal fun resolveForPreference(
+        preference: PlayerLaunchOrientation,
+        autoResolver: () -> Int,
+    ): Int = preference.fixedActivityOrientation
+        ?: EnginePlayerOrientation.normalizeLandscapeOrientation(autoResolver())
+
+    private fun resolveAutoPlayerOrientation(context: Context): Int {
         val displayState = readDisplayState(context)
         if (displayState.orientation == Configuration.ORIENTATION_LANDSCAPE) {
             return resolveOrientationFromSignals(

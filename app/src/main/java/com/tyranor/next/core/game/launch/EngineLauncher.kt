@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -23,6 +24,7 @@ import com.core.engine.EnginePrefs
 import com.core.engine.EngineSessionRegistry
 import com.core.engine.KrkrStartupDialogPolicy
 import com.core.engine.LaunchContract
+import com.core.engine.PlayerOrientationTrampolineActivity
 import com.tyranor.next.core.i18n.AppLocaleController
 import com.tyranor.next.core.engine.external.EmulatorLaunchStyle
 import com.tyranor.next.core.engine.external.EmulatorTarget as ExternalEmulatorTarget
@@ -332,19 +334,18 @@ object EngineLauncher {
         val playerOrientation = LaunchOrientationMonitor.resolvePlayerOrientation(context)
         currentCoroutineContext().ensureActive()
         return@withContext try {
-            app.startActivity(
-                Intent(app, Kirikiroid139::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    putExtra(LaunchContract.ORIGIN_MODE, true)
-                    putExtra(LaunchContract.UI_LANGUAGE_TAG, AppLocaleController.engineUiLanguageTag(app))
-                    putGraphicsSettings(
-                        EngineSettingsStore.getGraphicsSettings(app, GraphicsFamily.KR),
-                        GraphicsCapabilities.forRuntime(GraphicsFamily.KR, EngineSettingsStore.KERNEL_KIRIKIRI2),
-                    )
-                    putExtra(LaunchContract.ORIENTATION, playerOrientation)
-                    putExtra(LaunchContract.FOCUS, "true")
-                },
-            )
+            val targetIntent = Intent(app, Kirikiroid139::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(LaunchContract.ORIGIN_MODE, true)
+                putExtra(LaunchContract.UI_LANGUAGE_TAG, AppLocaleController.engineUiLanguageTag(app))
+                putGraphicsSettings(
+                    EngineSettingsStore.getGraphicsSettings(app, GraphicsFamily.KR),
+                    GraphicsCapabilities.forRuntime(GraphicsFamily.KR, EngineSettingsStore.KERNEL_KIRIKIRI2),
+                )
+                putExtra(LaunchContract.ORIENTATION, playerOrientation)
+                putExtra(LaunchContract.FOCUS, "true")
+            }
+            app.startActivity(PlayerOrientationTrampolineActivity.wrapIfNeeded(context, targetIntent, playerOrientation))
             LaunchResult.Success
         } catch (t: Throwable) {
             LaunchResult.Failure.StartFailed(t.message)
@@ -681,15 +682,36 @@ object EngineLauncher {
             // Intent 组装后、真正拉起引擎前最后一次确认，取消后不 startActivity
             currentCoroutineContext().ensureActive()
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (game.engine == EngineType.ETHORNELL) {
-                intent.putExtra(LaunchContract.ETHORNELL_DISPATCH_TOKEN, EthornellOperationGate.issue(context, game.uri))
+            val dispatchToken = if (game.engine == EngineType.ETHORNELL) {
+                EthornellOperationGate.issue(context, game.uri).also {
+                    intent.putExtra(LaunchContract.ETHORNELL_DISPATCH_TOKEN, it)
+                }
+            } else {
+                null
             }
             File(context.filesDir, "launch-error.txt").delete()
-            context.startActivity(intent)
+            val targetOrientation = intent.getIntExtra(
+                LaunchContract.ORIENTATION,
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            )
+            val launchIntent = PlayerOrientationTrampolineActivity.wrapIfNeeded(context, intent, targetOrientation)
+            val trampolineHandoff = launchIntent !== intent && dispatchToken != null
+            if (trampolineHandoff) {
+                PlayerOrientationTrampolineActivity.markPendingHandoff(dispatchToken)
+            }
+            try {
+                context.startActivity(launchIntent)
+            } catch (failure: Throwable) {
+                if (trampolineHandoff) {
+                    PlayerOrientationTrampolineActivity.clearPendingHandoff(dispatchToken)
+                }
+                throw failure
+            }
             if (game.engine == EngineType.CMVS) {
                 // 宿主进程与 App 解耦；即使用户离开本页/启动协程被取消，也要把失败送到常驻 UI。
+                val cmvsPollDelayMs = if (launchIntent !== intent) 2250L else 1800L
                 val code = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                    kotlinx.coroutines.delay(1800)
+                    kotlinx.coroutines.delay(cmvsPollDelayMs)
                     runCatching {
                         File(context.filesDir, "launch-error.txt").takeIf { it.isFile }
                             ?.readLines()
@@ -1898,7 +1920,11 @@ object EngineLauncher {
         applyPlayerPresentation(context, game, intent)
         currentCoroutineContext().ensureActive()
         try {
-            context.startActivity(intent)
+            val targetOrientation = intent.getIntExtra(
+                LaunchContract.ORIENTATION,
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            )
+            context.startActivity(PlayerOrientationTrampolineActivity.wrapIfNeeded(context, intent, targetOrientation))
             LaunchResult.Success
         } catch (failure: RuntimeException) {
             Log.w(TAG, "Could not start System4 AIN audit", failure)
