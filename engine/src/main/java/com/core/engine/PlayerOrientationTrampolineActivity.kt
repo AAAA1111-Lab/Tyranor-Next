@@ -14,7 +14,6 @@ import android.os.Looper
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
-import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -30,6 +29,7 @@ open class PlayerOrientationTrampolineActivity : Activity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var targetIntent: Intent? = null
+    private var handoffToken: String? = null
     private var resumed = false
     private var forwarded = false
     private var forwardScheduled = false
@@ -47,6 +47,12 @@ open class PlayerOrientationTrampolineActivity : Activity() {
     private val fallbackForward = Runnable {
         if (resumed && !forwarded && !isFinishing && !isDestroyed) {
             forwardNow()
+        }
+    }
+
+    private val postForwardFinish = Runnable {
+        if (forwarded && !isFinishing && !isDestroyed) {
+            finish()
         }
     }
 
@@ -70,29 +76,50 @@ open class PlayerOrientationTrampolineActivity : Activity() {
             finish()
             return
         }
+        val token = intent.handoffToken()
         val target = extractTargetIntent(intent)
         if (target == null) {
+            clearPendingHandoff(token)
             finish()
             return
         }
         targetIntent = target
-        target.handoffToken()?.let { activeHandoffTokens.add(it) }
+        handoffToken = token
+        markActiveHandoff(token)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        val next = extractTargetIntent(intent) ?: return
-        val oldToken = targetIntent.handoffToken()
-        val newToken = next.handoffToken()
-        if (oldToken != null && oldToken != newToken) {
-            clearPendingHandoff(oldToken)
+        if (isFinishing || isDestroyed) {
+            clearPendingHandoff(intent.handoffToken())
+            return
         }
+        val oldToken = handoffToken
+        val next = extractTargetIntent(intent)
+        if (next == null) {
+            if (!forwarded) {
+                clearPendingHandoff(oldToken)
+            } else {
+                clearActiveHandoff(oldToken)
+            }
+            clearPendingHandoff(intent.handoffToken())
+            finish()
+            return
+        }
+        setIntent(intent)
+        val newToken = intent.handoffToken()
+        if (oldToken != null && oldToken != newToken) {
+            if (!forwarded) {
+                clearPendingHandoff(oldToken)
+            } else {
+                clearActiveHandoff(oldToken)
+            }
+        }
+        mainHandler.removeCallbacks(postForwardFinish)
         forwarded = false
         targetIntent = next
-        if (newToken != null) {
-            activeHandoffTokens.add(newToken)
-        }
+        handoffToken = newToken
+        markActiveHandoff(newToken)
         cleanupWaiters()
         if (resumed) {
             registerWaiters()
@@ -117,6 +144,13 @@ open class PlayerOrientationTrampolineActivity : Activity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (forwarded && !isFinishing && !isDestroyed) {
+            finish()
+        }
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_FORWARDED, forwarded)
@@ -127,11 +161,30 @@ open class PlayerOrientationTrampolineActivity : Activity() {
         tryScheduleForward()
     }
 
+    override fun finish() {
+        super.finish()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
     override fun onDestroy() {
-        clearPendingHandoff(targetIntent.handoffToken())
+        val token = handoffToken
+        if (!forwarded && isChangingConfigurations) {
+            if (!token.isNullOrEmpty()) {
+                markPendingHandoff(token)
+            }
+            clearActiveHandoff(token)
+        } else if (!forwarded) {
+            clearPendingHandoff(token)
+        } else {
+            clearActiveHandoff(token)
+        }
         resumed = false
         forwarded = true
         cleanupWaiters()
+        mainHandler.removeCallbacks(postForwardFinish)
         super.onDestroy()
     }
 
@@ -145,11 +198,15 @@ open class PlayerOrientationTrampolineActivity : Activity() {
                 source.getParcelableExtra<Intent>(EXTRA_TARGET_INTENT)
             }
         }.getOrNull() ?: return null
-        return target.takeIf { it.component?.packageName == packageName }
+        return target.takeIf {
+            it.selector == null &&
+                it.component?.packageName == packageName &&
+                !isTrampolineClassName(it.component?.className)
+        }
     }
 
     private fun Intent?.handoffToken(): String? =
-        runCatching { this?.getStringExtra(LaunchContract.ETHORNELL_DISPATCH_TOKEN) }
+        runCatching { this?.getStringExtra(EXTRA_HANDOFF_TOKEN) }
             .getOrNull()
             ?.takeIf { it.isNotEmpty() }
 
@@ -174,6 +231,7 @@ open class PlayerOrientationTrampolineActivity : Activity() {
     }
 
     private fun isReadyToForward(): Boolean {
+        if (isInMultiWindowMode) return true
         if (!EnginePlayerOrientation.isDisplayAligned(this, expectedOrientation)) return false
         val decor = window?.decorView ?: return false
         return isLandscapeBounds(decor.width, decor.height)
@@ -195,19 +253,24 @@ open class PlayerOrientationTrampolineActivity : Activity() {
         if (forwarded) return
         forwarded = true
         cleanupWaiters()
+        val token = handoffToken
         val target = targetIntent ?: run {
+            clearPendingHandoff(token)
             finish()
             return
         }
-        val token = target.handoffToken()
         try {
             val noAnim = ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()
             startActivity(target, noAnim)
+            if (!token.isNullOrEmpty()) {
+                markPendingHandoff(token)
+            }
+            clearActiveHandoff(token)
+            mainHandler.postDelayed(postForwardFinish, POST_FORWARD_FINISH_DELAY_MS)
         } catch (failure: RuntimeException) {
             Log.w(TAG, "Forwarding player launch intent failed", failure)
-            finish()
-        } finally {
             clearPendingHandoff(token)
+            finish()
         }
     }
 
@@ -231,16 +294,27 @@ open class PlayerOrientationTrampolineActivity : Activity() {
     companion object {
         private const val TAG = "OrientationTrampoline"
         internal const val EXTRA_TARGET_INTENT = "com.core.engine.EXTRA_TARGET_INTENT"
+        internal const val EXTRA_HANDOFF_TOKEN = "com.core.engine.EXTRA_HANDOFF_TOKEN"
         private const val STATE_FORWARDED = "com.core.engine.TRAMPOLINE_FORWARDED"
-        internal const val FALLBACK_TIMEOUT_MS = 450L
+        const val FALLBACK_TIMEOUT_MS = 450L
+        private const val POST_FORWARD_FINISH_DELAY_MS = 1_500L
         internal const val PENDING_START_GRACE_NS = 1_500_000_000L
+        internal const val ACTIVE_HANDOFF_MAX_NS = 5_000_000_000L
+
+        private val TRAMPOLINE_CLASS_NAMES = setOf(
+            PlayerOrientationTrampolineActivity::class.java.name,
+            LandscapeLaunchActivity::class.java.name,
+            ReverseLandscapeLaunchActivity::class.java.name,
+        )
 
         private val pendingHandoffs = ConcurrentHashMap<String, Long>()
-        private val activeHandoffTokens: MutableSet<String> =
-            Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+        private val activeHandoffTokens = ConcurrentHashMap<String, Long>()
 
         internal fun isLandscapeBounds(width: Int, height: Int): Boolean =
             width > 0 && height > 0 && width >= height
+
+        internal fun isTrampolineClassName(className: String?): Boolean =
+            className != null && className in TRAMPOLINE_CLASS_NAMES
 
         internal fun trampolineClassForOrientation(orientation: Int): Class<out PlayerOrientationTrampolineActivity> =
             if (EnginePlayerOrientation.normalizeLandscapeOrientation(orientation) ==
@@ -252,9 +326,20 @@ open class PlayerOrientationTrampolineActivity : Activity() {
             }
 
         @JvmStatic
+        @JvmOverloads
         fun markPendingHandoff(token: String, nowNanos: Long = System.nanoTime()) {
             if (token.isEmpty()) return
             pendingHandoffs[token] = nowNanos
+        }
+
+        internal fun markActiveHandoff(token: String?, nowNanos: Long = System.nanoTime()) {
+            if (token.isNullOrEmpty()) return
+            activeHandoffTokens[token] = nowNanos
+        }
+
+        internal fun clearActiveHandoff(token: String?) {
+            if (token.isNullOrEmpty()) return
+            activeHandoffTokens.remove(token)
         }
 
         @JvmStatic
@@ -267,7 +352,19 @@ open class PlayerOrientationTrampolineActivity : Activity() {
         @JvmStatic
         @JvmOverloads
         fun hasPendingHandoff(nowNanos: Long = System.nanoTime()): Boolean {
-            if (activeHandoffTokens.isNotEmpty()) return true
+            var active = false
+            if (activeHandoffTokens.isNotEmpty()) {
+                val activeIterator = activeHandoffTokens.entries.iterator()
+                while (activeIterator.hasNext()) {
+                    val entry = activeIterator.next()
+                    if (nowNanos - entry.value < ACTIVE_HANDOFF_MAX_NS) {
+                        active = true
+                    } else {
+                        activeHandoffTokens.remove(entry.key, entry.value)
+                    }
+                }
+            }
+            if (active) return true
             if (pendingHandoffs.isEmpty()) return false
             var pending = false
             val iterator = pendingHandoffs.entries.iterator()
@@ -276,24 +373,75 @@ open class PlayerOrientationTrampolineActivity : Activity() {
                 if (nowNanos - entry.value < PENDING_START_GRACE_NS) {
                     pending = true
                 } else {
-                    iterator.remove()
+                    pendingHandoffs.remove(entry.key, entry.value)
                 }
             }
             return pending
         }
 
+        internal fun shouldSkipWrapping(
+            targetClassName: String?,
+            targetPackageName: String?,
+            expectedPackageName: String?,
+            hasSelector: Boolean,
+            inMultiWindowMode: Boolean,
+        ): Boolean =
+            inMultiWindowMode ||
+                hasSelector ||
+                expectedPackageName.isNullOrEmpty() ||
+                targetPackageName.isNullOrEmpty() ||
+                targetPackageName != expectedPackageName ||
+                targetClassName.isNullOrEmpty() ||
+                isTrampolineClassName(targetClassName)
+
         /**
-         * 当前物理显示已与目标横屏方向一致时直接返回原 Intent；
+         * 当前物理显示已与目标横屏方向一致（或处于多窗口/自递归/跨包/带 selector 目标）时直接返回原 Intent；
          * 否则包装为对应静态横屏方向的独立无亲和力纯黑无历史蹦床 Intent。
          */
         @JvmStatic
-        fun wrapIfNeeded(context: Context, targetIntent: Intent, targetOrientation: Int): Intent {
+        @JvmOverloads
+        fun wrapIfNeeded(
+            context: Context,
+            targetIntent: Intent,
+            targetOrientation: Int,
+            handoffToken: String? = null,
+        ): Intent {
+            val component = targetIntent.component
+            val expectedPackageName = runCatching { context.packageName }.getOrNull()
+            val hasSelector = targetIntent.selector != null
+            val inMultiWindowMode = runCatching {
+                EnginePlayerOrientation.findActivity(context)?.isInMultiWindowMode == true
+            }.getOrDefault(false)
             val normalized = EnginePlayerOrientation.normalizeLandscapeOrientation(targetOrientation)
+            if (shouldSkipWrapping(
+                    targetClassName = component?.className,
+                    targetPackageName = component?.packageName,
+                    expectedPackageName = expectedPackageName,
+                    hasSelector = hasSelector,
+                    inMultiWindowMode = inMultiWindowMode,
+                )
+            ) {
+                if (inMultiWindowMode && !shouldSkipWrapping(
+                        targetClassName = component?.className,
+                        targetPackageName = component?.packageName,
+                        expectedPackageName = expectedPackageName,
+                        hasSelector = hasSelector,
+                        inMultiWindowMode = false,
+                    )
+                ) {
+                    targetIntent.putExtra(LaunchContract.ORIENTATION, normalized)
+                }
+                return targetIntent
+            }
+            targetIntent.putExtra(LaunchContract.ORIENTATION, normalized)
             if (EnginePlayerOrientation.isDisplayAligned(context, normalized)) {
                 return targetIntent
             }
             return Intent(context, trampolineClassForOrientation(normalized)).apply {
                 putExtra(EXTRA_TARGET_INTENT, targetIntent)
+                if (!handoffToken.isNullOrEmpty()) {
+                    putExtra(EXTRA_HANDOFF_TOKEN, handoffToken)
+                }
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             }
         }

@@ -1,16 +1,30 @@
 package com.core.engine
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.Surface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
 class EnginePlayerOrientationTest {
+    private class StubActivity : Activity()
+
+    private class StubContextWrapper(private val wrapped: Context?) : ContextWrapper(null) {
+        override fun getBaseContext(): Context? = wrapped
+    }
+
+    private class SelfLoopContextWrapper : ContextWrapper(null) {
+        override fun getBaseContext(): Context = this
+    }
+
     @Test
     fun normalizeLandscapeOrientationAcceptsOnlyConcreteLandscapeValues() {
         assertEquals(
@@ -503,5 +517,209 @@ class EnginePlayerOrientationTest {
         } finally {
             PlayerOrientationTrampolineActivity.clearPendingHandoff(token)
         }
+    }
+
+    @Test
+    fun activeHandoffTokensTrackExpiryCleanupAndRefreshPendingGraceWindow() {
+        val token = "ethornell-active-handoff-test"
+        val startNanos = 20_000_000_000L
+        try {
+            assertFalse(PlayerOrientationTrampolineActivity.hasPendingHandoff(startNanos))
+            PlayerOrientationTrampolineActivity.markActiveHandoff(token, startNanos)
+            assertTrue(
+                PlayerOrientationTrampolineActivity.hasPendingHandoff(
+                    startNanos + PlayerOrientationTrampolineActivity.ACTIVE_HANDOFF_MAX_NS - 1L,
+                ),
+            )
+            // 超过 ACTIVE_HANDOFF_MAX_NS 后自动过期并清理，避免非终止 onPause 永久锁死门禁。
+            assertFalse(
+                PlayerOrientationTrampolineActivity.hasPendingHandoff(
+                    startNanos + PlayerOrientationTrampolineActivity.ACTIVE_HANDOFF_MAX_NS,
+                ),
+            )
+            assertFalse(PlayerOrientationTrampolineActivity.hasPendingHandoff(startNanos + 1L))
+
+            // 主动清理立即生效。
+            PlayerOrientationTrampolineActivity.markActiveHandoff(token, startNanos)
+            PlayerOrientationTrampolineActivity.clearActiveHandoff(token)
+            assertFalse(PlayerOrientationTrampolineActivity.hasPendingHandoff(startNanos + 1L))
+
+            // 模拟 forwardNow() 成功：先刷新 pendingHandoffs 再移除 active，消除双表空窗并维持完整宽限窗口。
+            val forwardNanos = startNanos + 300_000_000L
+            PlayerOrientationTrampolineActivity.markActiveHandoff(token, startNanos)
+            PlayerOrientationTrampolineActivity.markPendingHandoff(token, forwardNanos)
+            PlayerOrientationTrampolineActivity.clearActiveHandoff(token)
+            assertTrue(
+                PlayerOrientationTrampolineActivity.hasPendingHandoff(
+                    forwardNanos + PlayerOrientationTrampolineActivity.PENDING_START_GRACE_NS - 1L,
+                ),
+            )
+            assertFalse(
+                PlayerOrientationTrampolineActivity.hasPendingHandoff(
+                    forwardNanos + PlayerOrientationTrampolineActivity.PENDING_START_GRACE_NS,
+                ),
+            )
+        } finally {
+            PlayerOrientationTrampolineActivity.clearPendingHandoff(token)
+        }
+    }
+
+    @Test
+    fun findActivityUnwrapsContextWrappersStopsAtCyclesDepthLimitAndNonActivities() {
+        val activity = StubActivity()
+        assertSame(activity, EnginePlayerOrientation.findActivity(activity))
+
+        // 多层 ContextWrapper 解包。
+        val wrappedThree = StubContextWrapper(StubContextWrapper(StubContextWrapper(activity)))
+        assertSame(activity, EnginePlayerOrientation.findActivity(wrappedThree))
+
+        // 自环 base === current 必须立即终止并返回 null。
+        assertNull(EnginePlayerOrientation.findActivity(SelfLoopContextWrapper()))
+
+        // 恰好 16 层包装仍可解出 Activity；超过 16 层（17 层）截断返回 null。
+        var exactlySixteen: Context = activity
+        repeat(16) { exactlySixteen = StubContextWrapper(exactlySixteen) }
+        assertSame(activity, EnginePlayerOrientation.findActivity(exactlySixteen))
+
+        val seventeen = StubContextWrapper(exactlySixteen)
+        assertNull(EnginePlayerOrientation.findActivity(seventeen))
+
+        // 非 Activity 与 null 返回 null。
+        assertNull(EnginePlayerOrientation.findActivity(StubContextWrapper(null)))
+        assertNull(EnginePlayerOrientation.findActivity(null))
+    }
+
+    @Test
+    fun squareDisplayDimensionsAlignConsistentlyAcrossEngineAndTrampoline() {
+        assertNull(EnginePlayerOrientation.isLandscapeDimensions(0, 0))
+        assertNull(EnginePlayerOrientation.isLandscapeDimensions(1080, 0))
+        assertEquals(false, EnginePlayerOrientation.isLandscapeDimensions(1080, 2400))
+        assertEquals(true, EnginePlayerOrientation.isLandscapeDimensions(2400, 1080))
+        assertEquals(true, EnginePlayerOrientation.isLandscapeDimensions(1080, 1080))
+        assertEquals(
+            PlayerOrientationTrampolineActivity.isLandscapeBounds(1080, 1080),
+            EnginePlayerOrientation.isLandscapeDimensions(1080, 1080),
+        )
+        assertTrue(
+            EnginePlayerOrientation.isDisplayAlignedWithTarget(
+                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                isDisplayLandscape = EnginePlayerOrientation.isLandscapeDimensions(1080, 1080) == true,
+                displayRotation = Surface.ROTATION_0,
+            ),
+        )
+        assertTrue(
+            EnginePlayerOrientation.isDisplayAlignedWithTarget(
+                targetOrientation = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+                isDisplayLandscape = EnginePlayerOrientation.isLandscapeDimensions(1080, 1080) == true,
+                displayRotation = Surface.ROTATION_180,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldSkipWrappingGuardsSelfRecursionPackageSelectorAndMultiWindow() {
+        val appPackage = "com.tyranor.next"
+        val normalHost = "com.core.tyrano.TyranoActivity"
+
+        // 自递归：三个蹦床类名均命中跳过。
+        val trampolineTargets = listOf(
+            PlayerOrientationTrampolineActivity::class.java.name,
+            LandscapeLaunchActivity::class.java.name,
+            ReverseLandscapeLaunchActivity::class.java.name,
+        )
+        trampolineTargets.forEach { className ->
+            assertTrue(PlayerOrientationTrampolineActivity.isTrampolineClassName(className))
+            assertTrue(
+                PlayerOrientationTrampolineActivity.shouldSkipWrapping(
+                    targetClassName = className,
+                    targetPackageName = appPackage,
+                    expectedPackageName = appPackage,
+                    hasSelector = false,
+                    inMultiWindowMode = false,
+                ),
+            )
+        }
+        assertFalse(PlayerOrientationTrampolineActivity.isTrampolineClassName(normalHost))
+        assertFalse(PlayerOrientationTrampolineActivity.isTrampolineClassName(null))
+
+        // 正常同包宿主、无 selector、非多窗口：允许包装。
+        assertFalse(
+            PlayerOrientationTrampolineActivity.shouldSkipWrapping(
+                targetClassName = normalHost,
+                targetPackageName = appPackage,
+                expectedPackageName = appPackage,
+                hasSelector = false,
+                inMultiWindowMode = false,
+            ),
+        )
+
+        // 跨包与空包名均跳过包装（与 extractTargetIntent 对称）。
+        assertTrue(
+            PlayerOrientationTrampolineActivity.shouldSkipWrapping(
+                targetClassName = normalHost,
+                targetPackageName = "com.other.app",
+                expectedPackageName = appPackage,
+                hasSelector = false,
+                inMultiWindowMode = false,
+            ),
+        )
+        assertTrue(
+            PlayerOrientationTrampolineActivity.shouldSkipWrapping(
+                targetClassName = normalHost,
+                targetPackageName = null,
+                expectedPackageName = appPackage,
+                hasSelector = false,
+                inMultiWindowMode = false,
+            ),
+        )
+        assertTrue(
+            PlayerOrientationTrampolineActivity.shouldSkipWrapping(
+                targetClassName = normalHost,
+                targetPackageName = "",
+                expectedPackageName = appPackage,
+                hasSelector = false,
+                inMultiWindowMode = false,
+            ),
+        )
+        assertTrue(
+            PlayerOrientationTrampolineActivity.shouldSkipWrapping(
+                targetClassName = normalHost,
+                targetPackageName = null,
+                expectedPackageName = null,
+                hasSelector = false,
+                inMultiWindowMode = false,
+            ),
+        )
+        assertTrue(
+            PlayerOrientationTrampolineActivity.shouldSkipWrapping(
+                targetClassName = null,
+                targetPackageName = appPackage,
+                expectedPackageName = appPackage,
+                hasSelector = false,
+                inMultiWindowMode = false,
+            ),
+        )
+
+        // 携带 selector 跳过包装。
+        assertTrue(
+            PlayerOrientationTrampolineActivity.shouldSkipWrapping(
+                targetClassName = normalHost,
+                targetPackageName = appPackage,
+                expectedPackageName = appPackage,
+                hasSelector = true,
+                inMultiWindowMode = false,
+            ),
+        )
+
+        // 多窗口模式跳过包装。
+        assertTrue(
+            PlayerOrientationTrampolineActivity.shouldSkipWrapping(
+                targetClassName = normalHost,
+                targetPackageName = appPackage,
+                expectedPackageName = appPackage,
+                hasSelector = false,
+                inMultiWindowMode = true,
+            ),
+        )
     }
 }

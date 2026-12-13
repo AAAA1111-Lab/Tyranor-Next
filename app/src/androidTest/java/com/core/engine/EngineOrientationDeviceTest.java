@@ -84,6 +84,15 @@ public final class EngineOrientationDeviceTest {
             int expectedOrientation) throws Exception {
         ActivityInfo info = manager.getActivityInfo(component, 0);
         assertEquals(expectedOrientation, info.screenOrientation);
+        assertEquals(component.getClassName() + " must run in the main process",
+                component.getPackageName(), info.processName);
+        assertTrue(component.getClassName() + " must clear taskAffinity",
+                info.taskAffinity == null || info.taskAffinity.isEmpty());
+        assertEquals(component.getClassName() + " must use singleTop launchMode",
+                ActivityInfo.LAUNCH_SINGLE_TOP, info.launchMode);
+        int requiredConfigChanges = ActivityInfo.CONFIG_ORIENTATION | ActivityInfo.CONFIG_SCREEN_SIZE;
+        assertEquals(component.getClassName() + " must handle orientation and screenSize config changes",
+                requiredConfigChanges, info.configChanges & requiredConfigChanges);
         assertFalse(component.getClassName() + " must not be exported", info.exported);
         assertTrue(component.getClassName() + " must set noHistory",
                 (info.flags & ActivityInfo.FLAG_NO_HISTORY) != 0);

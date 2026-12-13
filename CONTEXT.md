@@ -385,6 +385,10 @@ _Avoid_: 多语言、国际化（本项目专指三语言硬一致）
 引擎设置中的版本下拉项，以 `id → 显示名` 列表（auto + 具体版本）提供；跳转页/弹窗共用同一数据源保证同序。
 _Avoid_: 版本列表（与弹窗条目混淆时）
 
+**播放器启动方向（Player Launch Orientation）**:
+应用设置中控制播放器入场横屏朝向的三档选项（「自动（随启动握持）」、「标准横屏」、「反向横屏」），切换仅对新启动的游戏会话生效，不热改运行中的宿主实例。内置引擎宿主入场即按解析结果锁定会话方向，外置模块仅向 Ren'Py（8.5 及以下）/ RPG Maker RGSS / Ruffle 透传 `orientation` extra 且最终方向由第三方宿主自行决定，其余外置模块与模拟器不携带该参数。
+_Avoid_: 屏幕旋转设置、历史 Artemis 旋转设置、平板界面旋转适配
+
 ## 封面
 
 **封面来源（Cover Source）**:
@@ -582,3 +586,7 @@ _Avoid_: 单 Activity 架构、Fragment 栈、导航图、路由表
 **FIFO 持久化命令队列**:
 两道串行队列：MainLibraryViewModel 的 Channel 队列串行化 UI 发起的游戏库命令（扫描/删除/搜索等），避免组合期磁盘读写与后发覆盖先发；GameLibraryRepository.writeScope 单线程写队列是所有持久化写（含 GameLibraryFacade 的同步门面写）的唯一落库串行化保证点。
 _Avoid_: 线程池、异步竞态
+
+**方向蹦床（Player Orientation Trampoline）**:
+运行在主进程独立无亲和力任务中的纯黑无历史 Activity（标准横屏与反向横屏各一），当物理显示尚未对齐目标横屏时在内置播放器宿主拉起前先行完成旋转并无动画交棒。仅用于内置引擎启动与 Artemis 回退链路的预对齐，不承载游戏画面、不留存最近任务记录。
+_Avoid_: 中转页、旋转壳、透明壳 Activity

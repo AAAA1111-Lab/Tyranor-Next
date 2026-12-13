@@ -288,6 +288,9 @@ object EnginePlayerOrientation {
         return current == normalizeLandscapeOrientation(targetOrientation)
     }
 
+    internal fun isLandscapeDimensions(width: Int, height: Int): Boolean? =
+        if (width > 0 && height > 0) width >= height else null
+
     internal fun findActivity(context: Context?): Activity? {
         var current = context
         var depth = 0
@@ -317,19 +320,23 @@ object EnginePlayerOrientation {
     }
 
     /**
-     * 判定默认显示的物理横竖（真实显示宽 > 高）；先取 `maximumWindowMetrics`（R+），
-     * 失败再退 `getRealMetrics`，两者都不可信时返回 null（调用方回落 configuration 判定）。
+     * 判定默认显示的物理横竖（真实显示宽 >= 高，与蹦床窗口尺寸判定一致，避免折叠屏正方形
+     * 展开态恒判未对齐）；API 30+ 仅对 Activity 上下文查询 `maximumWindowMetrics`（避免非
+     * Activity Context 触发 StrictMode `IncorrectContextUseViolation`），其余路径回落
+     * `getRealMetrics`，两者都不可信时返回 null（调用方回落 configuration 判定）。
      * app 侧方向监测与本类共用该实现（P3-2 收口）。
      */
     @JvmStatic
     fun isPhysicalDisplayLandscape(context: Context, display: Display?): Boolean? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wmContext = findActivity(context) ?: (context.applicationContext ?: context)
-            val bounds = runCatching {
-                wmContext.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
-            }.getOrNull()
-            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
-                return bounds.width() > bounds.height()
+            val activity = findActivity(context)
+            if (activity != null) {
+                val bounds = runCatching {
+                    activity.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
+                }.getOrNull()
+                if (bounds != null) {
+                    isLandscapeDimensions(bounds.width(), bounds.height())?.let { return it }
+                }
             }
         }
         if (display == null) return null
@@ -337,11 +344,7 @@ object EnginePlayerOrientation {
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             display.getRealMetrics(metrics)
-            if (metrics.widthPixels > 0 && metrics.heightPixels > 0) {
-                metrics.widthPixels > metrics.heightPixels
-            } else {
-                null
-            }
+            isLandscapeDimensions(metrics.widthPixels, metrics.heightPixels)
         }.getOrNull()
     }
 
@@ -373,7 +376,12 @@ object EnginePlayerOrientation {
 
     private fun applySafely(activity: Activity, orientation: Int, setter: (Int) -> Unit) {
         applyOrientationSafely(orientation, setter) { target, failure ->
-            Log.w(TAG, "apply orientation ($target) failed for ${activity.javaClass.simpleName}", failure)
+            val configOrientation = runCatching { activity.resources?.configuration?.orientation }.getOrNull()
+            Log.w(
+                TAG,
+                "apply orientation ($target) failed for ${activity.javaClass.simpleName} (configOrientation=$configOrientation)",
+                failure,
+            )
         }
     }
 

@@ -360,6 +360,12 @@ class LaunchOrientationMonitorTest {
             ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
             LaunchOrientationMonitor.resolvePlayerOrientation(context),
         )
+        // 先注入反向横屏样本，确保下方 LANDSCAPE 断言真正验证了手动短路，而非自动检测默认回落。
+        LaunchOrientationMonitor.recordSensorSample(
+            degrees = 90,
+            nowMs = 1_000L,
+            naturalIsLandscape = false,
+        )
         AppSettingsStore.setPlayerLaunchOrientation(context, PlayerLaunchOrientation.LANDSCAPE)
         AppSettingsStore.initPlayerLaunchOrientation(InMemoryPreferencesContext())
         assertEquals(PlayerLaunchOrientation.AUTO, AppSettingsStore.playerLaunchOrientationState.value)

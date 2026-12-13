@@ -34,6 +34,7 @@ import com.core.krkrsdl3.Krkrsdl3Activity
 import com.core.nativeplugin.NativePluginConstants
 import com.core.nativeplugin.NativeRuntimePack
 import com.core.rpgmaker.RpgMakerActivity
+import com.core.sena.SenaActivity
 import com.core.siglus.SiglusActivity
 import com.core.tyrano.TyranoActivity
 import com.core.xsys35.Xs35Activity
@@ -690,11 +691,17 @@ object EngineLauncher {
                 null
             }
             File(context.filesDir, "launch-error.txt").delete()
-            val targetOrientation = intent.getIntExtra(
-                LaunchContract.ORIENTATION,
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
-            )
-            val launchIntent = PlayerOrientationTrampolineActivity.wrapIfNeeded(context, intent, targetOrientation)
+            val targetOrientation = targetOrientationOf(intent)
+            val launchIntent = if (isLiveSameGameSingleInstanceHost(context, intent, path)) {
+                intent
+            } else {
+                PlayerOrientationTrampolineActivity.wrapIfNeeded(
+                    context = context,
+                    targetIntent = intent,
+                    targetOrientation = targetOrientation,
+                    handoffToken = dispatchToken,
+                )
+            }
             val trampolineHandoff = launchIntent !== intent && dispatchToken != null
             if (trampolineHandoff) {
                 PlayerOrientationTrampolineActivity.markPendingHandoff(dispatchToken)
@@ -709,7 +716,11 @@ object EngineLauncher {
             }
             if (game.engine == EngineType.CMVS) {
                 // 宿主进程与 App 解耦；即使用户离开本页/启动协程被取消，也要把失败送到常驻 UI。
-                val cmvsPollDelayMs = if (launchIntent !== intent) 2250L else 1800L
+                val cmvsPollDelayMs = if (launchIntent !== intent) {
+                    1800L + PlayerOrientationTrampolineActivity.FALLBACK_TIMEOUT_MS
+                } else {
+                    1800L
+                }
                 val code = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     kotlinx.coroutines.delay(cmvsPollDelayMs)
                     runCatching {
@@ -1163,6 +1174,42 @@ object EngineLauncher {
         File(a).canonicalPath == File(b).canonicalPath
     } catch (_: Throwable) {
         a == b
+    }
+
+    private fun targetOrientationOf(intent: Intent): Int =
+        intent.getIntExtra(LaunchContract.ORIENTATION, ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+
+    /**
+     * 仅对具备跨进程会话登记且已在后台存活运行「同一游戏」的 singleInstance 宿主跳过蹦床：
+     * - 同时要求 `appTasks` 中存在对应 `baseActivity` 且 `numActivities > 0`，以及
+     *   [EngineSessionRegistry.currentLiveGame] 与当前 `gameDirPath` 指向同一目录；
+     * - 切换不同游戏时 `samePath` 为 false，绝不跳过，避免破坏 [TyranoActivity] /
+     *   [RpgMakerActivity] 在 `onNewIntent` 中 `changed == true` 触发 `recreate()` 时的方向预对齐；
+     * - 其他无跨进程会话登记的宿主无法可靠区分「同会话恢复」与「已死占位任务/换游戏冷启」，
+     *   保守走蹦床，不因误判漏掉入场前方向对齐。
+     */
+    private fun isLiveSameGameSingleInstanceHost(
+        context: Context,
+        targetIntent: Intent,
+        gameDirPath: String,
+    ): Boolean {
+        val targetClassName = targetIntent.component?.className ?: return false
+        val sessionHost = when (targetClassName) {
+            TyranoActivity::class.java.name -> EngineSessionRegistry.HOST_TYRANO
+            RpgMakerActivity::class.java.name -> EngineSessionRegistry.HOST_RPGMAKER
+            SenaActivity::class.java.name -> EngineSessionRegistry.HOST_SENA
+            else -> return false
+        }
+        val liveGame = EngineSessionRegistry.currentLiveGame(context, sessionHost) ?: return false
+        if (!samePath(liveGame, gameDirPath)) return false
+        return runCatching {
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                ?: return@runCatching false
+            manager.appTasks.orEmpty().any { candidate ->
+                val info = runCatching { candidate.taskInfo }.getOrNull() ?: return@any false
+                info.numActivities > 0 && info.baseActivity?.className == targetClassName
+            }
+        }.getOrDefault(false)
     }
 
     /**
@@ -1795,7 +1842,7 @@ object EngineLauncher {
         path: String,
         game: ScanGame,
         settings: ResolvedEngineSettings,
-    ): Intent = Intent().setClassName(context, "com.core.sena.SenaActivity").apply {
+    ): Intent = Intent(context, SenaActivity::class.java).apply {
         val gameRoot = File(path).canonicalPath
         putExtra(LaunchContract.PATH, gameRoot)
         putExtra(LaunchContract.GAME_PATH, gameRoot)
@@ -1920,10 +1967,7 @@ object EngineLauncher {
         applyPlayerPresentation(context, game, intent)
         currentCoroutineContext().ensureActive()
         try {
-            val targetOrientation = intent.getIntExtra(
-                LaunchContract.ORIENTATION,
-                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
-            )
+            val targetOrientation = targetOrientationOf(intent)
             context.startActivity(PlayerOrientationTrampolineActivity.wrapIfNeeded(context, intent, targetOrientation))
             LaunchResult.Success
         } catch (failure: RuntimeException) {
