@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tyranor.next.R
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.save.GameSaveManager
@@ -239,6 +240,11 @@ private fun SaveManagementContent(
     }
     var externalSessionPending by remember(game.uri) { mutableStateOf(false) }
     var externalSessionSummary by remember(game.uri) { mutableStateOf<SaveSyncRuntime.ExternalExitConfirmationSummary?>(null) }
+    var otherBlockingSessions by remember(game.uri) { mutableStateOf<List<SaveSyncRuntime.ExternalExitConfirmationSummary>>(emptyList()) }
+    var otherBlockingConfirmation by remember(game.uri) {
+        mutableStateOf<Pair<SaveSyncRuntime.ExternalExitConfirmationSummary, SaveSyncRuntime.ExternalExitConfirmation>?>(null)
+    }
+    val externalExitRevision by SaveSyncRuntime.externalExitRevision.collectAsStateWithLifecycle()
     var runtimeIdentityChange by remember(game.uri) { mutableStateOf<RuntimeSaveIdentityChange?>(null) }
     var showRuntimeIdentityConfirmation by remember(game.uri) { mutableStateOf(false) }
     val canManageFiles = location?.available == true
@@ -246,13 +252,16 @@ private fun SaveManagementContent(
     // 目录解析与文件递归遍历均为磁盘 IO：统一切到 IO 线程，避免组合期/主线程卡顿
     suspend fun refreshLocked() {
         try {
-            externalSessionSummary = withContext(Dispatchers.IO) {
-                SaveSyncRuntime.pendingExternalExitConfirmations(context).firstOrNull { it.uri == game.uri }
+            val blocking = withContext(Dispatchers.IO) {
+                SaveSyncRuntime.blockingExternalExitConfirmations(context, game)
             }
+            externalSessionSummary = blocking.firstOrNull { it.uri == game.uri }
+            otherBlockingSessions = blocking.filterNot { it.uri == game.uri }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             externalSessionSummary = null
+            otherBlockingSessions = emptyList()
         }
         externalSessionPending = externalSessionSummary != null
         runtimeIdentityChange = try {
@@ -286,9 +295,12 @@ private fun SaveManagementContent(
     }
 
     LaunchedEffect(game.uri) {
-        refresh()
         // 互通开关读取命中 DB：挂起在 IO 线程取生效值
         saveInteropEnabled = EngineLauncher.isRpgSaveInteropEnabled(context, game)
+    }
+
+    LaunchedEffect(game.uri, externalExitRevision) {
+        refresh()
     }
 
     /** 把同步结果格式化成用户可读文案：无变化提示、有变化给明细、失败与无法识别的追加说明。 */
@@ -488,7 +500,10 @@ private fun SaveManagementContent(
                                     onClick = if (taskRunning) null else ({ showRuntimeIdentityConfirmation = true }),
                                 )
                             }
-                            if (requiresExternalSaveExitConfirmation(game.engine) || externalSessionPending) {
+                            val showExternalExit = externalSessionPending ||
+                                (requiresExternalSaveExitConfirmation(game.engine) &&
+                                    (game.engine != EngineType.QLIE || canManageFiles))
+                            if (showExternalExit) {
                                 AppNavItem(
                                     title = stringResource(R.string.save_external_exit_title),
                                     summary = stringResource(R.string.save_external_exit_summary),
@@ -500,6 +515,37 @@ private fun SaveManagementContent(
                                         runSaveTask {
                                             externalExitConfirmation = SaveSyncRuntime.externalExitConfirmation(context, game)
                                             if (externalExitConfirmation == null) externalExitDoneMessage else null
+                                        }
+                                    }),
+                                )
+                            }
+                            otherBlockingSessions.forEach { session ->
+                                AppNavItem(
+                                    title = session.title.ifBlank { session.uri },
+                                    summary = "${stringResource(R.string.save_external_exit_title)} · ${
+                                        stringResource(
+                                            R.string.save_external_exit_identity,
+                                            session.modulePackageName?.takeIf { it.isNotBlank() }
+                                                ?: stringResource(R.string.save_external_exit_identity_unrecorded),
+                                            session.directoryIdentity?.takeIf { it.isNotBlank() }
+                                                ?: stringResource(R.string.save_external_exit_identity_unrecorded),
+                                        )
+                                    }",
+                                    titleMaxLines = 2,
+                                    summaryMaxLines = 3,
+                                    showLeadingIcon = false,
+                                    showArrow = false,
+                                    drawSurface = false,
+                                    indication = null,
+                                    onClick = if (taskRunning) null else ({
+                                        runSaveTask {
+                                            val snapshot = SaveSyncRuntime.externalExitConfirmation(context, session)
+                                            if (snapshot != null) {
+                                                otherBlockingConfirmation = session to snapshot
+                                                null
+                                            } else {
+                                                externalExitDoneMessage
+                                            }
                                         }
                                     }),
                                 )
@@ -646,6 +692,39 @@ private fun SaveManagementContent(
                     text = stringResource(R.string.common_cancel),
                     role = DialogActionRole.Cancel,
                     onClick = { externalExitConfirmation = null },
+                ),
+            ),
+        )
+    }
+
+    otherBlockingConfirmation?.let { (session, confirmation) ->
+        AppAlertDialog(
+            onDismissRequest = { otherBlockingConfirmation = null },
+            dismissEnabled = !taskRunning,
+            title = { Text(stringResource(R.string.save_external_exit_title), style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Text(
+                    stringResource(R.string.save_external_exit_message, session.title.ifBlank { session.uri }),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            actions = listOf(
+                DialogActionButton(
+                    text = stringResource(R.string.common_confirm),
+                    role = DialogActionRole.Primary,
+                    enabled = !taskRunning,
+                    onClick = {
+                        otherBlockingConfirmation = null
+                        runSaveTask {
+                            SaveSyncRuntime.confirmExternalExit(context, session, confirmation)
+                            externalExitDoneMessage
+                        }
+                    },
+                ),
+                DialogActionButton(
+                    text = stringResource(R.string.common_cancel),
+                    role = DialogActionRole.Cancel,
+                    onClick = { otherBlockingConfirmation = null },
                 ),
             ),
         )

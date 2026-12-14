@@ -405,6 +405,11 @@ object EngineSettingsResolver {
             } else {
                 MinoriSettings.Defaults
             },
+            qlie = if (game.engine == EngineType.QLIE) {
+                PerGameSettingsStore.toQlieOverride(override).withFallback(EngineSettingsStore.loadQlie(app))
+            } else {
+                QlieSettings.Defaults
+            },
             easyRpg = EffectiveEngineSettings.mergeEasyRpg(
                 EngineSettingsStore.loadEasyRpg(app),
                 PerGameSettingsStore.toEasyRpgOverride(override),
@@ -572,6 +577,7 @@ data class ResolvedEngineSettings(
     val shiinaRio: ShiinaRioSettings = ShiinaRioSettings.Defaults,
     val age: AgeSettings = AgeSettings.Defaults,
     val minori: MinoriSettings = MinoriSettings.Defaults,
+    val qlie: QlieSettings = QlieSettings.Defaults,
     val godot: GodotSettings = GodotSettings.Defaults,
 )
 

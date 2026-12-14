@@ -107,6 +107,36 @@ internal class ExternalSaveLaunchStore(
         }
     }
 
+    /**
+     * Enumerates readable durable confirmations while skipping individual corrupt/non-regular
+     * markers so one damaged entry does not hide healthy games in UI summaries.
+     */
+    fun pendingReadable(): List<ExternalSaveLaunch> = withDiskLock { disk ->
+        if (!disk.directory.exists()) return@withDiskLock emptyList()
+        val files = disk.directory.listFiles() ?: throw localIo()
+        buildList {
+            for (file in files.filter { it.name.endsWith(".json") }) {
+                val key = file.name.removeSuffix(".json")
+                if (!key.matches(KEY_PATTERN)) continue
+                if (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) continue
+                val decoded = try {
+                    decode(key, disk.states.load(key))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    continue
+                }
+                addAll(decoded)
+            }
+        }
+    }
+
+    /** Reads durable entries for a single URI without touching unrelated markers. */
+    fun pendingForUri(uri: String): List<ExternalSaveLaunch> = withDiskLock { disk ->
+        require(uri.isNotBlank())
+        load(disk, uri)
+    }
+
     /** Captured before showing the dialog. Never interprets unreadable bytes as missing evidence. */
     fun confirmation(uri: String): Confirmation = withDiskLock { disk ->
         require(uri.isNotBlank())

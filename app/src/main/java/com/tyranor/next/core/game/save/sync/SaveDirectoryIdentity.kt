@@ -34,7 +34,22 @@ internal fun requiresExternalSaveExitConfirmation(
     sdkInt: Int = Build.VERSION.SDK_INT,
 ): Boolean = engine == EngineType.YURIS ||
     engine == EngineType.EASYRPG ||
+    engine == EngineType.QLIE ||
     (engine == EngineType.RENPY && sdkInt >= Build.VERSION_CODES.R)
+
+/**
+ * Engines whose launches must resolve their save-directory admission key even while WebDAV is
+ * disabled: XSYS4 enforces legacy save import & directory locks, and external players with durable
+ * exit markers must scope each launch to its own save directory rather than recording a wildcard
+ * null activeKey that blocks unrelated games.
+ */
+internal fun requiresSaveDirectoryLaunchAdmission(
+    engine: EngineType,
+    webDavEnabled: Boolean,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): Boolean = engine == EngineType.XSYS4 ||
+    requiresExternalSaveExitConfirmation(engine, sdkInt) ||
+    webDavEnabled
 
 /** Launch admission and whole-library sync only manage engines with a usable save interface. */
 internal fun supportsManagedSave(engine: EngineType, sdkInt: Int = Build.VERSION.SDK_INT): Boolean =

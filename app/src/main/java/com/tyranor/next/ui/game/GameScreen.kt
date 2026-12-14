@@ -1177,6 +1177,7 @@ internal fun GameActions(
         }
     }
     var hasPendingExternalExit by remember(game.uri) { mutableStateOf(false) }
+    val externalExitRevision by SaveSyncRuntime.externalExitRevision.collectAsStateWithLifecycle()
     val sheetLifecycleOwner = LocalLifecycleOwner.current
     val externalModule = ExternalEngineModuleRegistry.moduleForEngine(game.engine)
     var moduleUpdate by remember(game.uri, externalModule) {
@@ -1190,7 +1191,7 @@ internal fun GameActions(
             }
         }
     }
-    LaunchedEffect(game.uri, sheetLifecycleOwner) {
+    LaunchedEffect(game.uri, sheetLifecycleOwner, externalExitRevision) {
         sheetLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
                 awaitGameActionsFirstFrame()
@@ -1557,20 +1558,22 @@ internal fun GameActions(
         )
         val hasRuntimeSaves = game.engine == EngineType.RUNTIME_MODULE &&
             runtimeModule?.enabled == true && runtimeModule.saves != null
-        if (hasRuntimeSaves || shouldShowSaveManagement(game)) {
-            add(
+        val showSaveManagement = hasRuntimeSaves || shouldShowSaveManagement(game)
+        when (resolveSaveManagementActionMode(showSaveManagement, hasPendingExternalExit)) {
+            SaveManagementActionMode.NONE -> Unit
+            SaveManagementActionMode.SAVE_MANAGEMENT,
+            SaveManagementActionMode.SAVE_MANAGEMENT_PENDING_EXIT -> add(
                 GameActionItem(
                     key = "save_management",
                     title = drawerSaveManagementTitle,
+                    trailingText = if (hasPendingExternalExit) drawerExternalExitTitle else null,
                     icon = R.drawable.ic_sheet_saves,
                     kind = GameActionKind.Detail,
                     iconTint = drawerPrimaryColor,
                     onClick = { navigation.openDetail(GameDetailDestination.SaveManagement) },
                 ),
             )
-        }
-        if (hasPendingExternalExit) {
-            add(
+            SaveManagementActionMode.CONFIRM_EXTERNAL_EXIT_ONLY -> add(
                 GameActionItem(
                     key = "confirm_external_exit",
                     title = drawerExternalExitTitle,
@@ -3379,6 +3382,7 @@ internal fun EngineType.coverColor(): Color = when (this) {
     EngineType.SHIINARIO -> Color(0xFF5E477E)
     EngineType.AGE -> Color(0xFF4B5B9A)
     EngineType.MINORI -> Color(0xFF396B8C)
+    EngineType.QLIE -> Color(0xFF2D6A7B)
     EngineType.RUNTIME_MODULE -> Color(0xFF5C6BC0)
     EngineType.PSP -> Color(0xFF6D4C9F)
     EngineType.NINTENDO_SWITCH -> Color(0xFFD32F2F)
@@ -3386,10 +3390,11 @@ internal fun EngineType.coverColor(): Color = when (this) {
 }
 
 internal fun shouldShowSaveManagement(engine: EngineType, sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
-    // YU-RIS / EasyRPG 虽经外置应用启动，但存档落在游戏目录（save/ 或 saves/），纳入统一存档管理；
+    // YU-RIS / EasyRPG / QLIE 虽经外置应用启动，但存档落在游戏目录（save/、saves/ 或 SaveData/），纳入统一存档管理；
     // 手动添加的类型（PC / 安卓游戏）无统一存档接口，显式排除。
     engine == EngineType.YURIS ||
         engine == EngineType.EASYRPG ||
+        engine == EngineType.QLIE ||
         (engine == EngineType.RENPY &&
             com.tyranor.next.core.game.save.GameSaveManager.supportsFileSaves(engine, sdkInt)) ||
         (!engine.isManual &&
@@ -3403,3 +3408,25 @@ internal fun shouldShowSaveManagement(engine: EngineType, sdkInt: Int = Build.VE
 /** 记录级判定：engine 字段损坏的安卓条目（uri 仍为 androidapp://）同样不显示存档管理。 */
 internal fun shouldShowSaveManagement(game: ScanGame): Boolean =
     !AndroidAppGames.isAndroidApp(game) && shouldShowSaveManagement(game.engine)
+
+internal enum class SaveManagementActionMode {
+    NONE,
+    SAVE_MANAGEMENT,
+    SAVE_MANAGEMENT_PENDING_EXIT,
+    CONFIRM_EXTERNAL_EXIT_ONLY,
+}
+
+/**
+ * 合并「存档管理」与「确认已退出外部游戏」两个同目的地入口：
+ * 已有存档管理入口时仅展示单条「存档管理」（待确认时以尾注提示），不再并排出现两个入口；
+ * 仅在模块卸载/禁用等隐藏存档管理的场景下保留独立「确认已退出外部游戏」兜底入口。
+ */
+internal fun resolveSaveManagementActionMode(
+    showSaveManagement: Boolean,
+    hasPendingExternalExit: Boolean,
+): SaveManagementActionMode = when {
+    showSaveManagement && hasPendingExternalExit -> SaveManagementActionMode.SAVE_MANAGEMENT_PENDING_EXIT
+    showSaveManagement -> SaveManagementActionMode.SAVE_MANAGEMENT
+    hasPendingExternalExit -> SaveManagementActionMode.CONFIRM_EXTERNAL_EXIT_ONLY
+    else -> SaveManagementActionMode.NONE
+}

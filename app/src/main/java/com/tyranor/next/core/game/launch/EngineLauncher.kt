@@ -180,6 +180,7 @@ object EngineLauncher {
         EngineType.SHIINARIO,
         EngineType.AGE,
         EngineType.MINORI,
+        EngineType.QLIE,
         // YURIS 走外置宿主；CatSystem2 / PC 仍经外置 Winlator（GAL 分组），引擎页条目点击进入引擎专属弹窗
         EngineType.YURIS,
         EngineType.CATSYSTEM2,
@@ -300,7 +301,15 @@ object EngineLauncher {
                 runtimeModulePackageName = runtimeModule?.takeIf { it.saves != null }?.packageName,
                 runtimeSaveFingerprint = runtimeModule?.saves?.fingerprint,
             )
-            return launchInternal(context, game, patchChoice, runtimeModule, directoryKey, allowXs4LegacyImport) {
+            return launchInternal(
+                context,
+                game,
+                patchChoice,
+                runtimeModule,
+                directoryKey,
+                allowXs4LegacyImport,
+                externalExitToken = grace,
+            ) {
                 dispatched = true
                 SaveSyncRuntime.optionalLaunchDispatched(context, game, grace, directoryKey)
             }
@@ -379,12 +388,22 @@ object EngineLauncher {
         runtimeModule: RuntimeModuleDescriptor? = null,
         expectedSaveDirectoryKey: String? = null,
         allowXs4LegacyImport: Boolean = false,
+        externalExitToken: String? = null,
         onDispatched: () -> Unit = {},
     ): LaunchResult {
         if (game.engine == EngineType.ETHORNELL) {
             return EthornellOperationGate.exclusive {
                 try {
-                    launchTracked(context, game, patchChoice, runtimeModule, expectedSaveDirectoryKey, allowXs4LegacyImport, onDispatched)
+                    launchTracked(
+                        context,
+                        game,
+                        patchChoice,
+                        runtimeModule,
+                        expectedSaveDirectoryKey,
+                        allowXs4LegacyImport,
+                        externalExitToken,
+                        onDispatched,
+                    )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: java.io.IOException) {
@@ -394,7 +413,16 @@ object EngineLauncher {
                 }
             }
         }
-        return launchTracked(context, game, patchChoice, runtimeModule, expectedSaveDirectoryKey, allowXs4LegacyImport, onDispatched)
+        return launchTracked(
+            context,
+            game,
+            patchChoice,
+            runtimeModule,
+            expectedSaveDirectoryKey,
+            allowXs4LegacyImport,
+            externalExitToken,
+            onDispatched,
+        )
     }
 
     private suspend fun launchTracked(
@@ -404,11 +432,21 @@ object EngineLauncher {
         runtimeModule: RuntimeModuleDescriptor?,
         expectedSaveDirectoryKey: String?,
         allowXs4LegacyImport: Boolean,
+        externalExitToken: String?,
         onDispatched: () -> Unit,
     ): LaunchResult {
         launchingUris.add(game.uri)
         try {
-            return launchInternalChecked(context, game, patchChoice, runtimeModule, expectedSaveDirectoryKey, allowXs4LegacyImport, onDispatched)
+            return launchInternalChecked(
+                context,
+                game,
+                patchChoice,
+                runtimeModule,
+                expectedSaveDirectoryKey,
+                allowXs4LegacyImport,
+                externalExitToken,
+                onDispatched,
+            )
         } finally {
             launchingUris.remove(game.uri)
         }
@@ -421,6 +459,7 @@ object EngineLauncher {
         runtimeModule: RuntimeModuleDescriptor?,
         expectedSaveDirectoryKey: String?,
         allowXs4LegacyImport: Boolean,
+        externalExitToken: String?,
         onDispatched: () -> Unit,
     ): LaunchResult {
         // 未知引擎（含第三方运行时模块卸载/禁用后的降级条目）不再落入 Tyrano 宿主兜底；请用户重新扫描。
@@ -520,6 +559,7 @@ object EngineLauncher {
                     gameDirectoryPath = path.orEmpty(),
                     launchTarget = game.launchTarget,
                     resolvedSettings = settings,
+                    exitToken = externalExitToken,
                 ),
                 orientationResolver = { LaunchOrientationMonitor.resolvePlayerOrientation(context) },
                 cancellationCheck = { launchContext.ensureActive() },
@@ -1463,6 +1503,7 @@ object EngineLauncher {
             EngineType.SHIINARIO,
             EngineType.AGE,
             EngineType.MINORI,
+            EngineType.QLIE,
             EngineType.YURIS -> error("${engine.displayName} is handled by external engine launcher")
 
             EngineType.RUNTIME_MODULE -> error("${engine.displayName} is handled by RuntimeModuleLauncher")

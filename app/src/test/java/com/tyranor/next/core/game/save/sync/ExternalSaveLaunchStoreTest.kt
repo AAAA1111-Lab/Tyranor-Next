@@ -397,6 +397,41 @@ class ExternalSaveLaunchStoreTest {
         assertTrue(ExternalSaveLaunchStore(root, "restarted").hasActive(setOf(uri), "directory"))
     }
 
+    @Test
+    fun pendingForUriIgnoresUnrelatedCorruptMarkerAndScopedActiveKeysDoNotBlockOtherGames() {
+        val root = temp.newFolder("scoped-and-isolated")
+        val uriA = "content://games/qlie-a"
+        val uriB = "content://games/qlie-b"
+        val corruptUri = "content://games/unrelated-corrupt"
+        val dirA = "$SAVE_DIRECTORY_KEY_PREFIX/storage/emulated/0/Games/A/SaveData"
+        val dirB = "$SAVE_DIRECTORY_KEY_PREFIX/storage/emulated/0/Games/B/SaveData"
+        val store = ExternalSaveLaunchStore(root, "owner")
+
+        store.prepare(uriA, "token-a1", dirA)
+        store.dispatched(uriA, "token-a1", dirA, sequence = 1L)
+        store.prepare(uriB, "token-b1", dirB)
+        store.dispatched(uriB, "token-b1", dirB, sequence = 2L)
+
+        // Corrupt an unrelated game's marker; URI-scoped lookup for uriA must stay healthy.
+        val corruptFile = markerFile(root, corruptUri)
+        corruptFile.writeText("{invalid-json")
+
+        val forA = store.pendingForUri(uriA)
+        assertEquals(listOf("token-a1"), forA.map { it.token })
+        assertEquals(dirA, forA.single().activeKey)
+        assertEquals(setOf("token-a1", "token-b1"), store.pendingReadable().map { it.token }.toSet())
+
+        // Scoped directory keys keep Game B completely unblocked by Game A and vice versa.
+        assertTrue(store.hasActive(setOf(uriA), dirA))
+        assertTrue(store.hasActive(setOf(uriB), dirB))
+
+        // Retiring token-a1 via single-token ACK clears Game A while keeping Game B active.
+        store.confirmExit(store.confirmation(uriA), emptySet(), tokensToRetire = setOf("token-a1")) {}
+        assertFalse(store.hasActive(setOf(uriA), dirA))
+        assertTrue(store.hasActive(setOf(uriB), dirB))
+        assertTrue(store.pendingForUri(uriA).isEmpty())
+    }
+
     private fun writeRecord(file: File, uri: String) {
         file.parentFile.mkdirs()
         file.writeText(

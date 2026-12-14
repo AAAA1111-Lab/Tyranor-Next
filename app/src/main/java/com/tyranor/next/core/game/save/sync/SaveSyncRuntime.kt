@@ -21,6 +21,7 @@ import com.tyranor.next.core.game.storage.SystemNnnGameDirectory
 import com.tyranor.next.core.game.save.GameSaveException
 import com.tyranor.next.core.game.save.GameSaveManager
 import com.tyranor.next.core.game.save.SaveErrorCode
+import com.tyranor.next.core.settings.EngineSettingsResolver
 import com.tyranor.runtime.systemnnn.SystemNnnHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -49,6 +54,8 @@ object SaveSyncRuntime {
     private val externalDispatchSequence = java.util.concurrent.atomic.AtomicLong()
     private val externalLaunchLock = Any()
     private val externalLaunches = HashMap<String, ExternalSaveLaunch>()
+    private val _externalExitRevision = MutableStateFlow(0L)
+    internal val externalExitRevision: StateFlow<Long> = _externalExitRevision.asStateFlow()
     private val secondaryActivityProcessNamesLock = Any()
     @Volatile private var cachedSecondaryActivityProcessNames: Set<String>? = null
 
@@ -742,13 +749,44 @@ object SaveSyncRuntime {
         return hasRunningSaveHost(probe, game.uri, needsHostEvidence, inGrace, SystemClock.elapsedRealtime(), related)
     }
 
+    private fun pendingForUriBestEffort(context: Context, uri: String): List<ExternalSaveLaunch> = try {
+        externalLaunchStore(context).pendingForUri(uri)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    private fun preparingLiveTokensLocked(): Set<String> =
+        externalLaunches.values.filter { it.dispatchSequence == 0L }.mapTo(HashSet()) { it.token }
+
+    private fun scheduleExitFlushIfEnabled(context: Context) {
+        if (processName(context) != context.packageName) return
+        val app = context.applicationContext
+        scope.launch {
+            try {
+                if (!WebDavSettingsStore.isEnabled(app)) return@launch
+                val config = WebDavSettingsStore.load(app)
+                if (config.active && config.mode.uploads) {
+                    SaveSyncWorker.enqueue(app, pull = false)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Best-effort exit scheduling; the next foreground event retains the persisted fallback.
+            }
+        }
+    }
+
     /** Read on IO before showing the external-player exit dialog, even with WebDAV disabled. */
     internal fun externalExitConfirmation(context: Context, game: ScanGame): ExternalExitConfirmation? {
         return synchronized(externalLaunchLock) {
             val marker = externalLaunchStore(context).confirmation(game.uri)
             val launches = externalLaunches.values.filter { it.uri == game.uri }.sortedBy { it.token }
-            val durable = externalLaunchStore(context).pending().filter { it.uri == game.uri }.sortedBy { it.token }
-            val directoryKey = (launches + durable).firstOrNull()?.activeKey ?: activeKey(context, game)
+            val durable = pendingForUriBestEffort(context, game.uri).sortedBy { it.token }
+            val directoryKey = (launches + durable).firstNotNullOfOrNull { it.activeKey?.takeIf(String::isNotBlank) }
+                ?: activeKey(context, game).takeIf(String::isNotBlank)
+                ?: game.uri
             val session = sessions(context, recoverCorrupt = false).load(SaveContentHash.text(game.uri))
             if (!marker.hasEvidence && launches.isEmpty() && !externalSessionNeedsExitConfirmation(session)) null
             else ExternalExitConfirmation(game.uri, directoryKey, marker, launches,
@@ -761,24 +799,165 @@ object SaveSyncRuntime {
         context: Context,
         summary: ExternalExitConfirmationSummary,
     ): ExternalExitConfirmation? = synchronized(externalLaunchLock) {
-        val durable = externalLaunchStore(context).pending()
-        val record = durable.firstOrNull { it.uri == summary.uri && it.token == summary.token } ?: return null
+        val durable = externalLaunchStore(context).pendingForUri(summary.uri)
+        val record = durable.firstOrNull { it.token == summary.token } ?: return null
         if (record.modulePackageName != summary.modulePackageName ||
             record.declarationFingerprint != summary.declarationFingerprint ||
             record.activeKey != summary.directoryIdentity) return null
         val marker = externalLaunchStore(context).confirmation(summary.uri)
         val launches = externalLaunches.values.filter { it.uri == summary.uri }.sortedBy { it.token }
         val session = sessions(context, recoverCorrupt = false).load(SaveContentHash.text(summary.uri))
-        ExternalExitConfirmation(summary.uri, record.activeKey ?: summary.uri, marker, launches,
+        val directoryKey = record.activeKey?.takeIf(String::isNotBlank) ?: summary.uri
+        ExternalExitConfirmation(summary.uri, directoryKey, marker, launches,
             session.optString("token"), session.optString("activeKey"))
     }
 
     internal fun pendingExternalExitConfirmations(context: Context): List<ExternalExitConfirmationSummary> {
         val library = GameLibraryFacade.loadGames(context).associateBy { it.uri }
-        return externalLaunchStore(context).pending().distinctBy { it.uri to it.token }.map { record ->
+        return externalLaunchStore(context).pendingReadable().distinctBy { it.uri to it.token }.map { record ->
             ExternalExitConfirmationSummary(record.uri, library[record.uri]?.title.orEmpty(),
                 record.modulePackageName, record.declarationFingerprint, record.activeKey, record.token)
         }
+    }
+
+    /**
+     * Returns all durable pending external exit sessions that currently block [game]:
+     * this game's own sessions, sessions sharing/overlapping its save directory, and legacy
+     * wildcard sessions without a recorded directory identity.
+     */
+    internal fun blockingExternalExitConfirmations(
+        context: Context,
+        game: ScanGame,
+    ): List<ExternalExitConfirmationSummary> {
+        val pending = pendingExternalExitConfirmations(context)
+        if (pending.isEmpty()) return emptyList()
+        val needsDirectoryCheck = pending.any { it.uri != game.uri && !it.directoryIdentity.isNullOrBlank() }
+        if (!needsDirectoryCheck) {
+            return pending.filter { it.uri == game.uri || it.directoryIdentity.isNullOrBlank() }
+        }
+        val manager = GameSaveManager(context)
+        val directoryKey = try {
+            saveDirectoryIdentity(game) { manager.resolveSaveLocation(it).directory }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        val pendingUris = pending.mapTo(HashSet()) { it.uri }
+        val related = if (directoryKey != null) {
+            val candidates = try {
+                RuntimeModuleBindings.loadLibraryWithBuiltInSystemNnn(context).filter { it.uri in pendingUris }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
+            candidates.filter { other ->
+                val otherKey = try {
+                    saveDirectoryIdentity(other) { manager.resolveSaveLocation(it).directory }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                otherKey != null && saveDirectoryScopesOverlap(otherKey, directoryKey)
+            }.mapTo(mutableSetOf(game.uri)) { it.uri }
+        } else {
+            setOf(game.uri)
+        }
+        return pending.filter { summary ->
+            summary.uri in related ||
+                summary.directoryIdentity.isNullOrBlank() ||
+                (directoryKey != null && saveDirectoryScopesOverlap(summary.directoryIdentity, directoryKey))
+        }
+    }
+
+    /**
+     * Retires one exact external launch token after the external host reports that its engine
+     * session has completely stopped. Unknown, replayed, or still-dispatching tokens are ignored.
+     */
+    internal suspend fun acknowledgeExternalExit(
+        context: Context,
+        uri: String,
+        token: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (uri.isBlank() || token.isBlank() || token.length > 128 || uri.length > 4096) return@withContext false
+        if (processName(context) != context.packageName) return@withContext false
+        val inMemoryCandidate = synchronized(externalLaunchLock) {
+            externalLaunches[token]?.takeIf { it.uri == uri }
+        }
+        val observed = inMemoryCandidate ?: try {
+            externalLaunchStore(context).pendingForUri(uri).firstOrNull { it.token == token }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return@withContext false
+
+        val uriKey = SaveContentHash.text(uri)
+        val lockedActiveKey = observed.activeKey?.takeIf(String::isNotBlank)
+        suspend fun <T> withAckLocks(block: () -> T): T = if (lockedActiveKey != null) {
+            SaveSyncLocks.active(lockedActiveKey) {
+                SaveSyncLocks.mutation(lockedActiveKey) {
+                    SaveSyncLocks.session(uriKey) {
+                        synchronized(externalLaunchLock) { block() }
+                    }
+                }
+            }
+        } else {
+            SaveSyncLocks.mutation {
+                SaveSyncLocks.session(uriKey) {
+                    synchronized(externalLaunchLock) { block() }
+                }
+            }
+        }
+
+        val retired = withAckLocks {
+            val inMemory = externalLaunches[token]
+            if (inMemory != null && inMemory.uri != uri) return@withAckLocks false
+            if (inMemory != null && inMemory.dispatchSequence == 0L) return@withAckLocks false
+            val store = externalLaunchStore(context)
+            val durableForUri = store.pendingForUri(uri)
+            val durableMatch = durableForUri.firstOrNull { it.token == token }
+            if (inMemory == null && durableMatch == null) return@withAckLocks false
+            val currentActiveKey = (inMemory ?: durableMatch)?.activeKey?.takeIf(String::isNotBlank)
+            if (currentActiveKey != lockedActiveKey) return@withAckLocks false
+
+            val otherActiveForUri = durableForUri.any { it.token != token } ||
+                externalLaunches.values.any { it.uri == uri && it.token != token }
+            val sessionStore = sessions(context, recoverCorrupt = false)
+            val session = sessionStore.load(uriKey)
+            val confirmSession = {
+                if (!otherActiveForUri && externalSessionNeedsExitConfirmation(session)) {
+                    val sessionToken = session.optString("token")
+                    if (sessionToken.isNotBlank()) {
+                        sessionStore.save(
+                            uriKey,
+                            session.put("returned", true).put("externalExitConfirmedToken", sessionToken),
+                        )
+                    }
+                }
+            }
+            if (durableMatch != null) {
+                val marker = store.confirmation(uri)
+                store.confirmExit(
+                    marker,
+                    preparingLiveTokensLocked(),
+                    tokensToRetire = setOf(token),
+                ) {
+                    confirmSession()
+                }
+            } else {
+                confirmSession()
+            }
+            externalLaunches.remove(token)
+            true
+        }
+        if (retired) {
+            bumpExternalExitRevision()
+            scheduleExitFlushIfEnabled(context)
+        }
+        retired
     }
 
     /** Never confirms a different URI, newer dispatch, changed marker, or replacement session. */
@@ -796,12 +975,16 @@ object SaveSyncRuntime {
                     synchronized(externalLaunchLock) {
                         val launches = externalLaunches.values.filter { it.uri == game.uri }.sortedBy { it.token }
                         if (launches != confirmation.launches) throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
-                        val durable = externalLaunchStore(context).pending().filter { it.uri == game.uri }
+                        val durable = pendingForUriBestEffort(context, game.uri)
                         val runtimeExternal = durable.any { it.modulePackageName != null } ||
                             launches.any { it.modulePackageName != null }
                         if (!runtimeExternal) {
                             if (!requiresExternalSaveExitConfirmation(game.engine)) throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
-                            requireSameSaveDirectory(confirmation.activeKey, activeKey(context, game))
+                            val qlieRedirectDisabled = game.engine == EngineType.QLIE &&
+                                EngineSettingsResolver.resolve(context, game, null).qlie.externalSaveRedirect == false
+                            if (!qlieRedirectDisabled) {
+                                requireSameSaveDirectory(confirmation.activeKey, activeKey(context, game))
+                            }
                         }
                         if (launches.any { it.dispatchSequence == 0L } ||
                             isGameRunning(context, game, includeExternal = false)) {
@@ -813,7 +996,7 @@ object SaveSyncRuntime {
                         requireExternalConfirmationSession(session, confirmation.sessionToken, confirmation.sessionActiveKey)
                         externalLaunchStore(context).confirmExit(
                             confirmation.marker,
-                            externalLaunches.keys.toSet(),
+                            preparingLiveTokensLocked(),
                         ) {
                             if (confirmation.sessionToken.isNotBlank()) {
                                 store.save(key, session.put("returned", true)
@@ -825,6 +1008,7 @@ object SaveSyncRuntime {
                 }
             }
         }
+        bumpExternalExitRevision()
         // Reuse normal foreground scheduling after durable confirmation; no network work under locks.
         onForeground(context)
     }
@@ -836,40 +1020,55 @@ object SaveSyncRuntime {
         confirmation: ExternalExitConfirmation,
     ) = withContext(Dispatchers.IO) {
         if (summary.uri != confirmation.uri) throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
-        val activeKey = confirmation.activeKey
-        SaveSyncLocks.active(activeKey) {
-            SaveSyncLocks.mutation(activeKey) {
-                SaveSyncLocks.session(SaveContentHash.text(summary.uri)) {
-                    synchronized(externalLaunchLock) {
-                        val durable = externalLaunchStore(context).pending().filter { it.uri == summary.uri }
-                        val record = durable.firstOrNull { it.token == summary.token }
-                            ?: throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
-                        if (record.modulePackageName != summary.modulePackageName ||
-                            record.declarationFingerprint != summary.declarationFingerprint ||
-                            record.activeKey != summary.directoryIdentity) {
-                            throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
-                        }
-                        val launches = externalLaunches.values.filter { it.uri == summary.uri }.sortedBy { it.token }
-                        if (launches != confirmation.launches) throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
-                        val store = sessions(context, recoverCorrupt = false)
-                        val key = SaveContentHash.text(summary.uri)
-                        val session = store.load(key)
-                        requireExternalConfirmationSession(session, confirmation.sessionToken, confirmation.sessionActiveKey)
-                        externalLaunchStore(context).confirmExit(
-                            confirmation.marker,
-                            externalLaunches.keys.toSet(),
-                            tokensToRetire = setOf(summary.token),
-                        ) {
-                            if (confirmation.sessionToken.isNotBlank()) {
-                                store.save(key, session.put("returned", true)
-                                    .put("externalExitConfirmedToken", confirmation.sessionToken))
-                            }
-                        }
-                        externalLaunches.remove(summary.token)
+        val uriKey = SaveContentHash.text(summary.uri)
+        val scopedKey = summary.directoryIdentity?.takeIf(String::isNotBlank)
+        suspend fun <T> withSummaryLocks(block: () -> T): T = if (scopedKey != null) {
+            SaveSyncLocks.active(scopedKey) {
+                SaveSyncLocks.mutation(scopedKey) {
+                    SaveSyncLocks.session(uriKey) {
+                        synchronized(externalLaunchLock) { block() }
                     }
                 }
             }
+        } else {
+            SaveSyncLocks.mutation {
+                SaveSyncLocks.session(uriKey) {
+                    synchronized(externalLaunchLock) { block() }
+                }
+            }
         }
+        withSummaryLocks {
+            val durable = externalLaunchStore(context).pendingForUri(summary.uri)
+            val record = durable.firstOrNull { it.token == summary.token }
+                ?: throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
+            if (record.modulePackageName != summary.modulePackageName ||
+                record.declarationFingerprint != summary.declarationFingerprint ||
+                record.activeKey != summary.directoryIdentity) {
+                throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
+            }
+            val launches = externalLaunches.values.filter { it.uri == summary.uri }.sortedBy { it.token }
+            if (launches != confirmation.launches) throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
+            if (launches.any { it.token == summary.token && it.dispatchSequence == 0L }) {
+                throw SaveSyncException(SaveSyncError.GAME_RUNNING)
+            }
+            val otherActiveForUri = durable.any { it.token != summary.token } ||
+                launches.any { it.token != summary.token }
+            val store = sessions(context, recoverCorrupt = false)
+            val session = store.load(uriKey)
+            requireExternalConfirmationSession(session, confirmation.sessionToken, confirmation.sessionActiveKey)
+            externalLaunchStore(context).confirmExit(
+                confirmation.marker,
+                preparingLiveTokensLocked(),
+                tokensToRetire = setOf(summary.token),
+            ) {
+                if (!otherActiveForUri && confirmation.sessionToken.isNotBlank()) {
+                    store.save(uriKey, session.put("returned", true)
+                        .put("externalExitConfirmedToken", confirmation.sessionToken))
+                }
+            }
+            externalLaunches.remove(summary.token)
+        }
+        bumpExternalExitRevision()
         onForeground(context)
     }
 
@@ -894,7 +1093,13 @@ object SaveSyncRuntime {
             )
         }
         if (!supportsManagedSave(game.engine)) return SaveSyncLaunchAdmission.Unmanaged
-        val admission = optionalSaveSyncLaunchAdmission({ game.engine == EngineType.XSYS4 || WebDavSettingsStore.isEnabled(context) }) {
+        if (game.engine == EngineType.QLIE &&
+            EngineSettingsResolver.resolve(context, game, null).qlie.externalSaveRedirect == false
+        ) return SaveSyncLaunchAdmission.Unmanaged
+        val admission = optionalSaveSyncLaunchAdmission({
+            requiresSaveDirectoryLaunchAdmission(game.engine, webDavEnabled = false) ||
+                WebDavSettingsStore.isEnabled(context)
+        }) {
             GameSaveManager(context).resolveSaveLocation(game).directory?.canonicalPath?.let { SAVE_DIRECTORY_KEY_PREFIX + it }
         }
         return if (admission is SaveSyncLaunchAdmission.Directory && needsSystemNnnSaveRebind(context, game, admission.key)) {
@@ -939,6 +1144,7 @@ object SaveSyncRuntime {
                     throw SaveSyncException(SaveSyncError.LOCAL_IO, cause = failure)
                 }
             }
+            bumpExternalExitRevision()
             return token
         }
         val generation = try {
@@ -969,6 +1175,7 @@ object SaveSyncRuntime {
                         modulePackage, fingerprint)
                 }
             }
+            bumpExternalExitRevision()
         } else {
             val generation = try {
                 WebDavSettingsStore.sessionGeneration(context)
@@ -988,7 +1195,12 @@ object SaveSyncRuntime {
                 updateExternalLaunch(game) { externalLaunchStore(context).failed(game.uri, token) }
                 externalLaunches.remove(token)
             }
+            bumpExternalExitRevision()
         }
+    }
+
+    private fun bumpExternalExitRevision() {
+        _externalExitRevision.update { it + 1L }
     }
 
     private fun updateExternalLaunch(game: ScanGame?, action: () -> Unit) {

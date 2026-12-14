@@ -431,6 +431,8 @@ class GameSaveManager(private val context: Context) {
             )
             // EasyRPG：外置宿主 APK 启动前创建 <GAME_DIR>/saves 并以 --save-path 写入，直接纳入统一存档管理
             EngineType.EASYRPG -> easyRpgSaveLocation(File(root))
+            // QLIE：开启外置存档重定向（默认）时写 <GAME_DIR>/SaveData/ 并纳入统一存档管理；关闭时写宿主私有目录
+            EngineType.QLIE -> qlieSaveLocation(File(root), settings.qlie.externalSaveRedirect != false)
             EngineType.SYSTEMNNN -> {
                 val directory = try {
                     SystemNnnHost.saveDirectory(appContext, File(root))
@@ -561,6 +563,7 @@ class GameSaveManager(private val context: Context) {
             AppDiagnosticOperation.GAME_SAVE, operation.name, reason = ::manualSaveFailureCode,
         ) {
             if (game.engine != EngineType.RENPY && game.engine != EngineType.EASYRPG &&
+                game.engine != EngineType.QLIE &&
                 game.engine != EngineType.RUNTIME_MODULE && game.engine != EngineType.XSYS4) return@observeFailure action()
             val runtimeBefore = if (game.engine == EngineType.RUNTIME_MODULE) {
                 runtimeSaveCapability(game).takeIf { it.status == RuntimeSaveCapability.AVAILABLE }
@@ -1418,13 +1421,33 @@ class GameSaveManager(private val context: Context) {
             EngineType.KIRIKIRI, EngineType.ONS, EngineType.TYRANO, EngineType.RPG_MV, EngineType.RPG_MZ,
             EngineType.ARTEMIS, EngineType.SIGLUS, EngineType.REALLIVE, EngineType.AVG32, EngineType.UK2,
             EngineType.FVP, EngineType.XSYS35, EngineType.XSYS4, EngineType.YURIS, EngineType.ETHORNELL,
-            EngineType.CMVS, EngineType.SYSTEMNNN, EngineType.EASYRPG, EngineType.SOFTPAL -> true
+            EngineType.CMVS, EngineType.SYSTEMNNN, EngineType.EASYRPG, EngineType.SOFTPAL,
+            EngineType.QLIE -> true
             else -> false
         }
 
         internal fun easyRpgSaveLocation(gameRoot: File?): SaveLocation = when (gameRoot) {
             null -> SaveLocation(null, R.string.save_error_resolve_game_dir, false)
             else -> SaveLocation(File(gameRoot, "saves"), R.string.save_location_engine_game_dir, true)
+        }
+
+        internal fun qlieSaveLocation(gameRoot: File?, externalSaveRedirect: Boolean): SaveLocation {
+            if (!externalSaveRedirect) {
+                return SaveLocation(null, R.string.save_location_engine_no_file_interface, false)
+            }
+            if (gameRoot == null) {
+                return SaveLocation(null, R.string.save_error_resolve_game_dir, false)
+            }
+            val children = gameRoot.listFiles()?.sortedBy { it.name }.orEmpty()
+            val existing = children.firstOrNull { it.name == "SaveData" }
+                ?: children.firstOrNull { it.name.equals("SaveData", ignoreCase = true) }
+            if (existing != null && !existing.isDirectory) {
+                return SaveLocation(null, R.string.save_location_engine_no_file_interface, false)
+            }
+            val saveDir = existing ?: File(gameRoot, "SaveData")
+            val writable = gameRoot.isDirectory && gameRoot.canWrite() &&
+                (!saveDir.exists() || (saveDir.isDirectory && saveDir.canWrite()))
+            return SaveLocation(saveDir, R.string.save_location_engine_game_dir, writable)
         }
 
         /**
@@ -1890,12 +1913,12 @@ class GameSaveManager(private val context: Context) {
          * 或 `deleted/`（删除归置），停止下钻——否则会进入该目录内部，绕过 excludeFor 对
          * 目录名的过滤，把历史留底/已归置文件当成活动存档复制，用旧备份覆盖当前存档。
          *
-         * 对 RPG Maker MV/MZ 与 EasyRPG 生效：其它引擎的顶层目录（如 `system/`、插件数据目录）
+         * 对 RPG Maker MV/MZ、EasyRPG 与 QLIE 生效：其它引擎的顶层目录（如 `system/`、插件数据目录）
          * 可能带语义，剥离会改变文件结构；其余引擎原样返回 [extracted]。
          */
         internal fun unwrapOuterDirs(extracted: File, engine: EngineType): File {
             val isRpgWeb = RpgSaveFormat.isRpgWebEngine(engine)
-            if (!isRpgWeb && engine != EngineType.EASYRPG) return extracted
+            if (!isRpgWeb && engine != EngineType.EASYRPG && engine != EngineType.QLIE) return extracted
             var current = extracted
             var depth = 0
             while (depth < MAX_UNWRAP_DEPTH) {
