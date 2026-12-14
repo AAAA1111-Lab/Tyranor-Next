@@ -451,6 +451,24 @@ class ExternalSaveLaunchStoreTest {
         )
     }
 
+    @Test
+    fun hasEvidenceForUriDetectsCorruptMarkersSkippedByPendingReadableUntilQuarantined() {
+        val root = temp.newFolder("corrupt-evidence")
+        val uri = "content://games/qlie-corrupt"
+        val store = ExternalSaveLaunchStore(root, "owner")
+        assertFalse(store.hasEvidenceForUri(uri))
+
+        val marker = markerFile(root, uri)
+        check(marker.parentFile.mkdirs())
+        marker.writeText("{not valid json")
+
+        assertTrue(store.pendingReadable().isEmpty())
+        assertTrue(store.hasEvidenceForUri(uri))
+
+        store.confirmExit(store.confirmation(uri), liveTokens = emptySet()) {}
+        assertFalse(store.hasEvidenceForUri(uri))
+    }
+
     private fun assertLocalIo(block: () -> Unit) {
         val failure = assertThrows(SaveSyncException::class.java, block)
         assertEquals(SaveSyncError.LOCAL_IO, failure.code)

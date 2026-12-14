@@ -35,6 +35,15 @@ class SaveSyncRuntimePolicyTest {
     }
 
     @Test
+    fun strictExternalLaunchPrepareCoversQlieAndDeclaredRuntimeModulesOnly() {
+        assertTrue(requiresStrictExternalLaunchPrepare(EngineType.QLIE, runtimeModulePackageName = null))
+        assertTrue(requiresStrictExternalLaunchPrepare(EngineType.RUNTIME_MODULE, runtimeModulePackageName = "com.tyranor.runtime.demo"))
+        assertFalse(requiresStrictExternalLaunchPrepare(EngineType.YURIS, runtimeModulePackageName = null))
+        assertFalse(requiresStrictExternalLaunchPrepare(EngineType.EASYRPG, runtimeModulePackageName = null))
+        assertFalse(requiresStrictExternalLaunchPrepare(EngineType.KIRIKIRI, runtimeModulePackageName = null))
+    }
+
+    @Test
     fun explicitRestoreBookkeepingDoesNotRequireAHostThatWasNeverLaunched() {
         assertFalse(sessionRequiresHostEvidence(true, 0L, true))
         assertTrue(sessionRequiresHostEvidence(true, 1_700_000_000_000L, true))

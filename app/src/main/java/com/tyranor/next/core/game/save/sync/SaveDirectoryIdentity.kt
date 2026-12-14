@@ -51,6 +51,16 @@ internal fun requiresSaveDirectoryLaunchAdmission(
     requiresExternalSaveExitConfirmation(engine, sdkInt) ||
     webDavEnabled
 
+/**
+ * External launches whose durable exit marker MUST succeed on disk before dispatching the Intent.
+ * Third-party runtime modules with declared saves and QLIE redirected launches have no fallback
+ * session evidence when WebDAV is off, so a failed prepare write must abort launch before dispatch.
+ */
+internal fun requiresStrictExternalLaunchPrepare(
+    engine: EngineType,
+    runtimeModulePackageName: String?,
+): Boolean = runtimeModulePackageName != null || engine == EngineType.QLIE
+
 /** Launch admission and whole-library sync only manage engines with a usable save interface. */
 internal fun supportsManagedSave(engine: EngineType, sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
     GameSaveManager.supportsFileSaves(engine, sdkInt) &&

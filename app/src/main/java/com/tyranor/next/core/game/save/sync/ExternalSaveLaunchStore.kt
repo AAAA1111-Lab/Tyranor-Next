@@ -137,6 +137,21 @@ internal class ExternalSaveLaunchStore(
         load(disk, uri)
     }
 
+    /**
+     * Returns true when this URI has any on-disk marker entry (readable, corrupt, directory, or
+     * symlink) without creating confirmation receipts or failing on unreadable contents.
+     */
+    fun hasEvidenceForUri(uri: String): Boolean = withDiskLock { disk ->
+        require(uri.isNotBlank())
+        val marker = markerFile(disk.directory, SaveContentHash.text(uri))
+        try {
+            Files.readAttributes(marker.toPath(), BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+            true
+        } catch (_: NoSuchFileException) {
+            false
+        }
+    }
+
     /** Captured before showing the dialog. Never interprets unreadable bytes as missing evidence. */
     fun confirmation(uri: String): Confirmation = withDiskLock { disk ->
         require(uri.isNotBlank())

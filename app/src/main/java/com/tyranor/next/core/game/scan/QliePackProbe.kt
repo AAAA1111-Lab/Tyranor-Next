@@ -8,7 +8,7 @@ import java.util.Locale
  * 探测依据为 FilePack 封包末尾固定 28 字节尾标（无需解压或解密目录）：
  * - `[0..16)`：`FilePackVer1.0\0\0` / `FilePackVer2.0\0\0` / `FilePackVer3.0\0\0` / `FilePackVer3.1\0\0`
  * - `[16..20)`：小端无符号 32 位条目数（`1..1_000_000`）
- * - `[20..28)`：小端无符号 64 位索引偏移（非负，且已知文件大小时须小于 `fileSize - 28`）
+ * - `[20..28)`：小端无符号 64 位索引偏移（非负，且须小于 `fileSize - 28`）
  *
  * 本工具只负责通用格式识别，不维护作品清单、密钥或可执行文件名白名单；能否运行由外置宿主判定。
  */
@@ -30,6 +30,16 @@ internal object QliePackProbe {
         val indexOffset: Long,
     )
 
+    /**
+     * 同一次尾读取得的实际文件长度与末尾字节。
+     * 当 `fileSize < TRAILER_LEN` 时 `tail` 为 `null`，便于在 SAF 缺失 `COLUMN_SIZE` 时
+     * 仍跳过短文件而不消耗探测额度，并在校验时始终使用真实文件长度约束索引上界。
+     */
+    internal class TailSample(
+        val tail: ByteArray?,
+        val fileSize: Long,
+    )
+
     fun parseTrailer(tail: ByteArray?, fileSize: Long? = null): Trailer? {
         if (tail == null || tail.size < TRAILER_LEN) return null
         val start = tail.size - TRAILER_LEN
@@ -49,7 +59,7 @@ internal object QliePackProbe {
 
     fun <T> isValidQlieDirectory(
         packCandidates: List<Pair<String, T>>,
-        tailOf: (T) -> ByteArray?,
+        tailOf: (T) -> TailSample?,
         sizeOf: (T) -> Long?,
     ): Boolean {
         if (packCandidates.isEmpty()) return false
@@ -63,10 +73,12 @@ internal object QliePackProbe {
         var probed = 0
         for ((_, node) in ordered) {
             if (probed >= MAX_PROBED_PACKS) break
-            val size = sizeOf(node)
-            if (size != null && size < TRAILER_LEN.toLong()) continue
+            val knownSize = sizeOf(node)
+            if (knownSize != null && knownSize < TRAILER_LEN.toLong()) continue
+            val sample = tailOf(node)
+            if (sample != null && sample.fileSize < TRAILER_LEN.toLong()) continue
             probed++
-            if (parseTrailer(tailOf(node), size) != null) return true
+            if (sample != null && parseTrailer(sample.tail, sample.fileSize) != null) return true
         }
         return false
     }

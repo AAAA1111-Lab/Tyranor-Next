@@ -156,4 +156,49 @@ class GameSaveImportUnwrapTest {
         val root = GameSaveManager.unwrapOuterDirs(extracted, EngineType.EASYRPG)
         assertEquals(extracted.absolutePath, root.absolutePath)
     }
+
+    @Test
+    fun qliePreservesSingleSubdirectoryWithoutSaveDataWrapperForExportRoundTrip() {
+        val extracted = temporaryFolder.newFolder("extracted_qlie_roundtrip")
+        val profile = extracted.resolve("profile").apply { mkdirs() }
+        profile.resolve("slot.dat").writeText("qlie-save")
+
+        val root = GameSaveManager.unwrapOuterDirs(extracted, EngineType.QLIE)
+        assertEquals(extracted.absolutePath, root.absolutePath)
+    }
+
+    @Test
+    fun qlieUnwrapsUpToThreeLevelsEndingAtSaveDataAndPreservesInnerSubdirs() {
+        val extractedDirect = temporaryFolder.newFolder("extracted_qlie_direct")
+        val directSaveData = extractedDirect.resolve("SaveData").apply { mkdirs() }
+        directSaveData.resolve("save01.dat").writeText("a")
+        assertEquals(
+            directSaveData.absolutePath,
+            GameSaveManager.unwrapOuterDirs(extractedDirect, EngineType.QLIE).absolutePath,
+        )
+
+        val extractedNested = temporaryFolder.newFolder("extracted_qlie_nested")
+        val nestedSaveData = extractedNested.resolve("MyGame/savedata").apply { mkdirs() }
+        nestedSaveData.resolve("profile").apply { mkdirs() }.resolve("slot.dat").writeText("b")
+        // Stops right after SaveData so profile/slot.dat stays intact.
+        assertEquals(
+            nestedSaveData.absolutePath,
+            GameSaveManager.unwrapOuterDirs(extractedNested, EngineType.QLIE).absolutePath,
+        )
+
+        val extractedDouble = temporaryFolder.newFolder("extracted_qlie_double")
+        val outerSaveData = extractedDouble.resolve("SaveData").apply { mkdirs() }
+        outerSaveData.resolve("SaveData").apply { mkdirs() }.resolve("slot.dat").writeText("c")
+        assertEquals(
+            outerSaveData.absolutePath,
+            GameSaveManager.unwrapOuterDirs(extractedDouble, EngineType.QLIE).absolutePath,
+        )
+
+        val extractedTooDeep = temporaryFolder.newFolder("extracted_qlie_deep")
+        extractedTooDeep.resolve("a/b/c/SaveData").apply { mkdirs() }.resolve("slot.dat").writeText("d")
+        assertEquals(
+            extractedTooDeep.absolutePath,
+            GameSaveManager.unwrapOuterDirs(extractedTooDeep, EngineType.QLIE).absolutePath,
+        )
+    }
 }

@@ -254,6 +254,31 @@ class QlieExternalEngineModuleTest {
         assertTrue(File(unwrapped, "SaveData001.dat").isFile)
     }
 
+    @Test
+    fun validateQliePermissionHintPathAcceptsSafeSharedStorageAndRejectsInvalidPaths() {
+        assertEquals(
+            "/storage/emulated/0/Games/QlieSample",
+            com.tyranor.next.core.game.launch.EngineLauncher
+                .validateQliePermissionHintPath("/storage/emulated/0/Games/QlieSample/"),
+        )
+        assertNull(
+            com.tyranor.next.core.game.launch.EngineLauncher
+                .validateQliePermissionHintPath(null),
+        )
+        assertNull(
+            com.tyranor.next.core.game.launch.EngineLauncher
+                .validateQliePermissionHintPath("relative/path"),
+        )
+        assertNull(
+            com.tyranor.next.core.game.launch.EngineLauncher
+                .validateQliePermissionHintPath("/storage/emulated/0/Android/data/com.example/game"),
+        )
+        assertNull(
+            com.tyranor.next.core.game.launch.EngineLauncher
+                .validateQliePermissionHintPath("/storage/emulated/0/Games/../Secret"),
+        )
+    }
+
     private fun request(path: String, title: String = "", exitToken: String? = null) = ExternalEngineLaunchRequest(
         game = ScanGame(
             title = title,

@@ -1196,7 +1196,7 @@ internal fun GameActions(
             try {
                 awaitGameActionsFirstFrame()
                 hasPendingExternalExit = withContext(Dispatchers.IO) {
-                    SaveSyncRuntime.pendingExternalExitConfirmations(context).any { it.uri == game.uri }
+                    SaveSyncRuntime.hasPendingExternalExitEvidence(context, game)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

@@ -1913,12 +1913,16 @@ class GameSaveManager(private val context: Context) {
          * 或 `deleted/`（删除归置），停止下钻——否则会进入该目录内部，绕过 excludeFor 对
          * 目录名的过滤，把历史留底/已归置文件当成活动存档复制，用旧备份覆盖当前存档。
          *
-         * 对 RPG Maker MV/MZ、EasyRPG 与 QLIE 生效：其它引擎的顶层目录（如 `system/`、插件数据目录）
-         * 可能带语义，剥离会改变文件结构；其余引擎原样返回 [extracted]。
+         * 对 RPG Maker MV/MZ、EasyRPG 生效无条件单目录剥壳；对 QLIE 仅在最多 [MAX_UNWRAP_DEPTH] 层
+         * 单目录链中命中不区分大小写的 `SaveData` 包装目录时剥除到首个 `SaveData` 目录为止，
+         * 不含 `SaveData` 包装的单子目录（如应用自身导出的 `profile/slot.dat`）保留原相对路径。
+         * 其它引擎的顶层目录（如 `system/`、插件数据目录）可能带语义，剥离会改变文件结构；
+         * 其余引擎原样返回 [extracted]。
          */
         internal fun unwrapOuterDirs(extracted: File, engine: EngineType): File {
+            if (engine == EngineType.QLIE) return unwrapNamedOuterDir(extracted, "SaveData")
             val isRpgWeb = RpgSaveFormat.isRpgWebEngine(engine)
-            if (!isRpgWeb && engine != EngineType.EASYRPG && engine != EngineType.QLIE) return extracted
+            if (!isRpgWeb && engine != EngineType.EASYRPG) return extracted
             var current = extracted
             var depth = 0
             while (depth < MAX_UNWRAP_DEPTH) {
@@ -1929,6 +1933,19 @@ class GameSaveManager(private val context: Context) {
                 depth++
             }
             return current
+        }
+
+        private fun unwrapNamedOuterDir(extracted: File, wrapperName: String): File {
+            var current = extracted
+            var depth = 0
+            while (depth < MAX_UNWRAP_DEPTH) {
+                val only = current.listFiles().orEmpty().singleOrNull() ?: return extracted
+                if (!only.isDirectory) return extracted
+                current = only
+                depth++
+                if (only.name.equals(wrapperName, ignoreCase = true)) return current
+            }
+            return extracted
         }
 
         /** 存档目录内的语义子目录名（互通留底/删除归置），导入剥壳时不得穿越。 */

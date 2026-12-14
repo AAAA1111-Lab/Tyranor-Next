@@ -2,8 +2,10 @@ package com.tyranor.next.core.game.scan
 
 import com.tyranor.next.core.engine.EngineType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -98,6 +100,57 @@ class EngineScannerQlieTest {
         krkr.resolve("data.xp3").writeBytes("XP3\r\n \n\u001a\u008b\u0067\u0001".toByteArray(Charsets.ISO_8859_1) + ByteArray(64))
         krkr.resolve("data0.pack").writeBytes(syntheticPack("FilePackVer3.1", 2L, 8L, 64))
         assertEquals(EngineType.KIRIKIRI, EngineScanner.detectEngine(krkr).engine)
+    }
+
+    @Test
+    fun rejectsUnknownSizeCorruptOffsetAndSkipsUnknownSizeShortStubsWithoutConsumingQuota() {
+        // 1. Unknown SAF COLUMN_SIZE (sizeOf == null) must still enforce indexOffset < actualFileSize - 28.
+        val corrupt = syntheticPack("FilePackVer3.1", fileCount = 1L, indexOffset = 1000L, bodyBytes = 64)
+        val corruptResult = QliePackProbe.isValidQlieDirectory(
+            packCandidates = listOf("data0.pack" to corrupt),
+            tailOf = { bytes ->
+                QliePackProbe.TailSample(
+                    bytes.takeLast(QliePackProbe.TRAILER_LEN).toByteArray(),
+                    bytes.size.toLong(),
+                )
+            },
+            sizeOf = { null },
+        )
+        assertFalse(corruptResult)
+
+        // 2. 16+ unknown-size 4-byte stubs must NOT exhaust the 16-probe quota before valid data99.pack.
+        val valid = syntheticPack("FilePackVer3.1", fileCount = 3L, indexOffset = 8L, bodyBytes = 64)
+        val candidates = (0 until 18).map { i -> "data$i.pack" to ByteArray(4) } + ("data99.pack" to valid)
+        val stubFloodResult = QliePackProbe.isValidQlieDirectory(
+            packCandidates = candidates,
+            tailOf = { bytes ->
+                val tail = if (bytes.size >= QliePackProbe.TRAILER_LEN) {
+                    bytes.takeLast(QliePackProbe.TRAILER_LEN).toByteArray()
+                } else {
+                    null
+                }
+                QliePackProbe.TailSample(tail, bytes.size.toLong())
+            },
+            sizeOf = { null },
+        )
+        assertTrue(stubFloodResult)
+
+        // 3. 16 normal-sized (>= 28 bytes) invalid .pack files DO exhaust the 16-probe cap.
+        val invalidNormal = ByteArray(64) { 0x55 }
+        val cappedCandidates = (0 until QliePackProbe.MAX_PROBED_PACKS).map { i ->
+            "data$i.pack" to invalidNormal
+        } + ("script.pack" to valid)
+        val cappedResult = QliePackProbe.isValidQlieDirectory(
+            packCandidates = cappedCandidates,
+            tailOf = { bytes ->
+                QliePackProbe.TailSample(
+                    bytes.takeLast(QliePackProbe.TRAILER_LEN).toByteArray(),
+                    bytes.size.toLong(),
+                )
+            },
+            sizeOf = { it.size.toLong() },
+        )
+        assertFalse(cappedResult)
     }
 
     private fun syntheticPack(version: String, fileCount: Long, indexOffset: Long, bodyBytes: Int): ByteArray {

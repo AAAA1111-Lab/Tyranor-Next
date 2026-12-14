@@ -263,7 +263,16 @@ private fun SaveManagementContent(
             externalSessionSummary = null
             otherBlockingSessions = emptyList()
         }
-        externalSessionPending = externalSessionSummary != null
+        val hasOwnPendingEvidence = try {
+            withContext(Dispatchers.IO) {
+                SaveSyncRuntime.hasPendingExternalExitEvidence(context, game)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            true
+        }
+        externalSessionPending = externalSessionSummary != null || hasOwnPendingEvidence
         runtimeIdentityChange = try {
             if (game.engine == EngineType.RUNTIME_MODULE) {
                 withContext(Dispatchers.IO) { saveSyncService.runtimeSaveIdentityChange(game) }

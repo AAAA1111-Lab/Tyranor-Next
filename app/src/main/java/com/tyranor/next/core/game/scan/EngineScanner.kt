@@ -614,7 +614,7 @@ object EngineScanner {
         }
 
         /** Bounded tail evidence for archive formats with EOF trailers (e.g. QLIE FilePack). */
-        fun readTail(node: SafNode, bytes: Int = QliePackProbe.TRAILER_LEN): ByteArray? =
+        fun readTail(node: SafNode, bytes: Int = QliePackProbe.TRAILER_LEN): QliePackProbe.TailSample? =
             readContentUriTail(resolver, node.uri, bytes)
     }
 
@@ -916,7 +916,7 @@ object EngineScanner {
     ) {
         private val childrenCache = HashMap<String, Array<File>>()
         private val headCache = HashMap<String, ByteArray?>()
-        private val tailCache = HashMap<String, ByteArray?>()
+        private val tailCache = HashMap<String, QliePackProbe.TailSample?>()
 
         var queryFailed: Boolean = false
             private set
@@ -945,16 +945,16 @@ object EngineScanner {
             }
 
         /** Bounded tail evidence for archive formats with EOF trailers (e.g. QLIE FilePack). */
-        fun readTail(file: File, bytes: Int = QliePackProbe.TRAILER_LEN): ByteArray? =
+        fun readTail(file: File, bytes: Int = QliePackProbe.TRAILER_LEN): QliePackProbe.TailSample? =
             tailCache.getOrPut(file.absolutePath) {
                 try {
                     java.io.RandomAccessFile(file, "r").use { raf ->
                         val length = raf.length()
-                        if (length < bytes.toLong()) return@use null
+                        if (length < bytes.toLong()) return@use QliePackProbe.TailSample(null, length)
                         raf.seek(length - bytes.toLong())
                         val buf = ByteArray(bytes)
                         raf.readFully(buf)
-                        buf
+                        QliePackProbe.TailSample(buf, length)
                     }
                 } catch (cancelled: java.util.concurrent.CancellationException) {
                     throw cancelled
@@ -1249,7 +1249,7 @@ object EngineScanner {
         isDirectory: (T) -> Boolean,
         childrenOf: (T) -> Iterable<T>,
         headOf: (T) -> ByteArray? = { null },
-        tailOf: (T) -> ByteArray? = { null },
+        tailOf: (T) -> QliePackProbe.TailSample? = { null },
         sizeOf: (T) -> Long? = { null },
         lengthUpTo: (T, Long) -> Long? = { _, _ -> null },
         seenArchiveKind: (T) -> EngineType? = { null },
@@ -1899,22 +1899,22 @@ object EngineScanner {
         return UNKNOWN_DETECTION
     }
 
-    /** 通过只读文件描述符定位末尾并读取至多 [bytes] 字节；不支持随机定位时返回 null。 */
+    /** 通过只读文件描述符获取真实长度并读取末尾 [bytes] 字节；不支持随机定位时返回 null。 */
     private fun readContentUriTail(
         resolver: android.content.ContentResolver,
         uri: Uri,
         bytes: Int,
-    ): ByteArray? = try {
+    ): QliePackProbe.TailSample? = try {
         resolver.openFileDescriptor(uri, "r")?.use { pfd ->
             java.io.FileInputStream(pfd.fileDescriptor).channel.use { channel ->
                 val size = channel.size()
-                if (size < bytes.toLong()) return@use null
+                if (size < bytes.toLong()) return@use QliePackProbe.TailSample(null, size)
                 channel.position(size - bytes.toLong())
                 val buf = java.nio.ByteBuffer.allocate(bytes)
                 while (buf.hasRemaining()) {
                     if (channel.read(buf) <= 0) return@use null
                 }
-                buf.array()
+                QliePackProbe.TailSample(buf.array(), size)
             }
         }
     } catch (interrupted: java.nio.channels.ClosedByInterruptException) {

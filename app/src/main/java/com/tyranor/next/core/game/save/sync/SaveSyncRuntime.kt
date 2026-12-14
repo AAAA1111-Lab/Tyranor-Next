@@ -812,6 +812,36 @@ object SaveSyncRuntime {
             session.optString("token"), session.optString("activeKey"))
     }
 
+    /**
+     * Returns true when [game] has any pending external exit evidence for its own URI:
+     * in-memory launches, any on-disk marker (including corrupt/non-regular entries skipped by
+     * [pendingExternalExitConfirmations]), or an unconfirmed external WebDAV session.
+     */
+    internal fun hasPendingExternalExitEvidence(context: Context, game: ScanGame): Boolean {
+        val inMemory = synchronized(externalLaunchLock) {
+            externalLaunches.values.any { it.uri == game.uri }
+        }
+        if (inMemory) return true
+        val hasMarker = try {
+            externalLaunchStore(context).hasEvidenceForUri(game.uri)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Unreadable marker state fails closed so the user keeps the confirmation/quarantine entry.
+            return true
+        }
+        if (hasMarker) return true
+        if (!requiresExternalSaveExitConfirmation(game.engine)) return false
+        return try {
+            val session = sessions(context, recoverCorrupt = false).load(SaveContentHash.text(game.uri))
+            externalSessionNeedsExitConfirmation(session)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     internal fun pendingExternalExitConfirmations(context: Context): List<ExternalExitConfirmationSummary> {
         val library = GameLibraryFacade.loadGames(context).associateBy { it.uri }
         return externalLaunchStore(context).pendingReadable().distinctBy { it.uri to it.token }.map { record ->
@@ -976,7 +1006,8 @@ object SaveSyncRuntime {
                         val launches = externalLaunches.values.filter { it.uri == game.uri }.sortedBy { it.token }
                         if (launches != confirmation.launches) throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
                         val durable = pendingForUriBestEffort(context, game.uri)
-                        val runtimeExternal = durable.any { it.modulePackageName != null } ||
+                        val runtimeExternal = game.engine == EngineType.RUNTIME_MODULE ||
+                            durable.any { it.modulePackageName != null } ||
                             launches.any { it.modulePackageName != null }
                         if (!runtimeExternal) {
                             if (!requiresExternalSaveExitConfirmation(game.engine)) throw SaveSyncException(SaveSyncError.LOCAL_STATE_CHANGED)
@@ -1072,7 +1103,11 @@ object SaveSyncRuntime {
         onForeground(context)
     }
 
-    internal fun launchAdmission(context: Context, game: ScanGame): SaveSyncLaunchAdmission {
+    internal fun launchAdmission(
+        context: Context,
+        game: ScanGame,
+        qlieRedirectEnabled: Boolean? = null,
+    ): SaveSyncLaunchAdmission {
         if (game.engine == EngineType.RUNTIME_MODULE) {
             val packageName = game.runtimeModulePackage ?: return SaveSyncLaunchAdmission.Unmanaged
             val snapshot = RuntimeModuleRegistry.state.value
@@ -1093,9 +1128,19 @@ object SaveSyncRuntime {
             )
         }
         if (!supportsManagedSave(game.engine)) return SaveSyncLaunchAdmission.Unmanaged
-        if (game.engine == EngineType.QLIE &&
-            EngineSettingsResolver.resolve(context, game, null).qlie.externalSaveRedirect == false
-        ) return SaveSyncLaunchAdmission.Unmanaged
+        if (game.engine == EngineType.QLIE) {
+            val redirectEnabled = qlieRedirectEnabled
+                ?: (EngineSettingsResolver.resolve(context, game, null).qlie.externalSaveRedirect != false)
+            if (!redirectEnabled) return SaveSyncLaunchAdmission.Unmanaged
+            val canonicalPath = try {
+                GameSaveManager(context).resolveSaveLocation(game).directory?.canonicalPath
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return SaveSyncLaunchAdmission.Unresolved
+            } ?: return SaveSyncLaunchAdmission.Unresolved
+            return SaveSyncLaunchAdmission.Directory(SAVE_DIRECTORY_KEY_PREFIX + canonicalPath)
+        }
         val admission = optionalSaveSyncLaunchAdmission({
             requiresSaveDirectoryLaunchAdmission(game.engine, webDavEnabled = false) ||
                 WebDavSettingsStore.isEnabled(context)
@@ -1130,8 +1175,13 @@ object SaveSyncRuntime {
                             game.uri, token, directoryKey, runtimeModulePackageName, runtimeSaveFingerprint,
                         )
                     }
-                    // Declared third-party saves require evidence that survives this process.
-                    if (runtimeModulePackageName != null) prepare() else updateExternalLaunch(game, prepare)
+                    // Declared third-party saves and QLIE redirected launches require durable evidence
+                    // on disk before dispatching the external Intent.
+                    if (requiresStrictExternalLaunchPrepare(game.engine, runtimeModulePackageName)) {
+                        prepare()
+                    } else {
+                        updateExternalLaunch(game, prepare)
+                    }
                 } catch (cancelled: CancellationException) {
                     externalLaunches.remove(token)
                     try { externalLaunchStore(context).failed(game.uri, token) }
