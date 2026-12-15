@@ -223,17 +223,25 @@ object EngineLauncher {
                 }
                 module
             } else null
-            // Snapshot QLIE settings once per launch so save admission and host Intent payload
-            // always observe the exact same externalSaveRedirect decision.
-            val qlieSettingsSnapshot = if (entry.engine == EngineType.QLIE) {
-                EngineSettingsResolver.resolve(context, entry, null).qlie
-            } else {
-                null
-            }
-            val qlieRedirectEnabled = qlieSettingsSnapshot?.let { it.externalSaveRedirect != false }
+            // Re-sample QLIE settings on each admission attempt so a concurrent redirect toggle
+            // while waiting on the save lock re-admits cleanly, while save admission and host
+            // Intent payload always consume the exact same externalSaveRedirect snapshot.
+            var qlieSettingsSnapshot: com.tyranor.next.core.settings.QlieSettings? = null
             suspend fun launchAdmitted(): LaunchResult? = try {
                 withSaveSyncLaunchAdmission(
-                    resolve = { SaveSyncRuntime.launchAdmission(context, entry, qlieRedirectEnabled) },
+                    resolve = {
+                        val snapshot = if (entry.engine == EngineType.QLIE) {
+                            EngineSettingsResolver.resolve(context, entry, null).qlie
+                        } else {
+                            null
+                        }
+                        qlieSettingsSnapshot = snapshot
+                        SaveSyncRuntime.launchAdmission(
+                            context,
+                            entry,
+                            snapshot?.let { it.externalSaveRedirect != false },
+                        )
+                    },
                     managed = { admission ->
                         launchManaged(
                             context,

@@ -194,7 +194,13 @@ class GameSaveManager(private val context: Context) {
         }
     }
 
-    fun resolveSaveLocation(game: ScanGame): SaveLocation {
+    fun resolveSaveLocation(game: ScanGame): SaveLocation =
+        resolveSaveLocation(game, qlieRedirectOverride = null)
+
+    internal fun resolveSaveLocation(
+        game: ScanGame,
+        qlieRedirectOverride: Boolean?,
+    ): SaveLocation {
         if (game.engine == EngineType.RUNTIME_MODULE) {
             runtimeSaveAccess.get()?.takeIf { it.gameUri == game.uri }?.snapshot?.let { pinned ->
                 return resolveRuntimeSaveLocation(game, pinned.modulePackageName, pinned.declarationFingerprint)
@@ -432,7 +438,10 @@ class GameSaveManager(private val context: Context) {
             // EasyRPG：外置宿主 APK 启动前创建 <GAME_DIR>/saves 并以 --save-path 写入，直接纳入统一存档管理
             EngineType.EASYRPG -> easyRpgSaveLocation(File(root))
             // QLIE：开启外置存档重定向（默认）时写 <GAME_DIR>/SaveData/ 并纳入统一存档管理；关闭时写宿主私有目录
-            EngineType.QLIE -> qlieSaveLocation(File(root), settings.qlie.externalSaveRedirect != false)
+            EngineType.QLIE -> qlieSaveLocation(
+                File(root),
+                qlieRedirectOverride ?: (settings.qlie.externalSaveRedirect != false),
+            )
             EngineType.SYSTEMNNN -> {
                 val directory = try {
                     SystemNnnHost.saveDirectory(appContext, File(root))

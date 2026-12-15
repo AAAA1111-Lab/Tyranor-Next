@@ -1133,7 +1133,10 @@ object SaveSyncRuntime {
                 ?: (EngineSettingsResolver.resolve(context, game, null).qlie.externalSaveRedirect != false)
             if (!redirectEnabled) return SaveSyncLaunchAdmission.Unmanaged
             val canonicalPath = try {
-                GameSaveManager(context).resolveSaveLocation(game).directory?.canonicalPath
+                GameSaveManager(context)
+                    .resolveSaveLocation(game, qlieRedirectOverride = redirectEnabled)
+                    .directory
+                    ?.canonicalPath
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
