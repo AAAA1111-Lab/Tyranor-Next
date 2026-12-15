@@ -2005,6 +2005,7 @@
     <string name="save_external_exit_summary">在外置运行环境中退出游戏后，确认结束本次存档保护</string>
     <string name="save_external_exit_message">请先在外置运行环境中完全退出“%1$s”，并确认共用存档目录的其他游戏也已退出。仅切回 Tyranor 不代表游戏退出。确认后将解除本次运行标记，允许上传、切换存档和删除；若游戏仍在写入，可能造成存档丢失。</string>
     <string name="save_external_exit_done">已确认外部游戏退出，可继续管理存档</string>
+    <string name="save_external_exit_session_done">已确认该会话退出，仍有其他待确认会话阻止存档管理</string>
     <string name="save_external_exit_identity">待确认会话：模块 %1$s · 原存档目录 %2$s</string>
     <string name="save_external_exit_identity_unrecorded">未记录</string>
     <string name="save_runtime_identity_changed_title">存档目录声明已变化</string>

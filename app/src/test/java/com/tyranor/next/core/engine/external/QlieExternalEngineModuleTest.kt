@@ -177,6 +177,31 @@ class QlieExternalEngineModuleTest {
         assertFalse(QlieHostContract.isValidExitToken(""))
         assertFalse(QlieHostContract.isValidExitToken("token with space"))
         assertFalse(QlieHostContract.isValidExitToken("a".repeat(QlieHostContract.MAX_EXIT_TOKEN_LENGTH + 1)))
+
+        // Long percent-encoded SAF URI (> 4096 chars) stays valid and preserves full GAME_ID + exit callback extras.
+        val longSafUri = "content://com.android.externalstorage.documents/tree/primary%3AGames/document/" + "a".repeat(5_000)
+        assertTrue(QlieHostContract.isValidGameId(longSafUri))
+        val longUriSpec = QlieExternalEngineModule.buildLaunchIntentSpec(
+            request = request(dir.path, title = "Sample", uri = longSafUri, exitToken = "550e8400-e29b-41d4-a716-446655440000"),
+            locale = "zh-CN",
+            resolved = QlieSettings(),
+            callbackPackage = "com.tyranor.next",
+        )
+        assertEquals(longSafUri, longUriSpec.extras[QlieHostContract.EXTRA_GAME_ID])
+        assertEquals("550e8400-e29b-41d4-a716-446655440000", longUriSpec.extras[QlieHostContract.EXTRA_EXIT_TOKEN])
+
+        // Over-limit GAME_ID is never truncated, and omits callback extras so sender/receiver contracts stay aligned.
+        val overLimitUri = "content://example/" + "a".repeat(QlieHostContract.MAX_GAME_ID_LENGTH)
+        assertFalse(QlieHostContract.isValidGameId(overLimitUri))
+        val overLimitSpec = QlieExternalEngineModule.buildLaunchIntentSpec(
+            request = request(dir.path, title = "Sample", uri = overLimitUri, exitToken = "550e8400-e29b-41d4-a716-446655440000"),
+            locale = "zh-CN",
+            resolved = QlieSettings(),
+            callbackPackage = "com.tyranor.next",
+        )
+        assertEquals(overLimitUri, overLimitSpec.extras[QlieHostContract.EXTRA_GAME_ID])
+        assertFalse(overLimitSpec.extras.containsKey(QlieHostContract.EXTRA_EXIT_TOKEN))
+        assertFalse(overLimitSpec.extras.containsKey(QlieHostContract.EXTRA_EXIT_CALLBACK_PACKAGE))
     }
 
     @Test
@@ -279,10 +304,15 @@ class QlieExternalEngineModuleTest {
         )
     }
 
-    private fun request(path: String, title: String = "", exitToken: String? = null) = ExternalEngineLaunchRequest(
+    private fun request(
+        path: String,
+        title: String = "",
+        uri: String = path,
+        exitToken: String? = null,
+    ) = ExternalEngineLaunchRequest(
         game = ScanGame(
             title = title,
-            uri = path,
+            uri = uri,
             engine = EngineType.QLIE,
             launchTarget = EngineScanner.LAUNCH_TARGET_GAME_DIR,
             externalModuleAlias = QlieExternalEngineModule.defaultAlias,

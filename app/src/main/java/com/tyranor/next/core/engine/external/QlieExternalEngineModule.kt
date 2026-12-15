@@ -87,11 +87,12 @@ object QlieExternalEngineModule : ExternalEngineModule {
         callbackPackage: String = "",
     ): LaunchIntentSpec {
         val canonicalDir = canonicalGameDirectory(normalizeGameDirectory(request.gameDirectoryPath))
+        val gameId = request.game.uri.ifBlank { canonicalDir }
         val settings = resolved.withFallback(QlieSettings.Defaults)
         val extras = linkedMapOf<String, Any>(
             QlieHostContract.EXTRA_PROTOCOL_VERSION to QlieHostContract.PROTOCOL_VERSION,
             QlieHostContract.EXTRA_ENGINE to id,
-            QlieHostContract.EXTRA_GAME_ID to request.game.uri.ifBlank { canonicalDir },
+            QlieHostContract.EXTRA_GAME_ID to gameId,
             QlieHostContract.EXTRA_GAME_NAME to
                 request.game.title.trim().take(QlieHostContract.MAX_TITLE_LENGTH),
             QlieHostContract.EXTRA_GAME_DIR to canonicalDir,
@@ -100,7 +101,7 @@ object QlieExternalEngineModule : ExternalEngineModule {
         )
         val token = request.exitToken?.trim().orEmpty()
         val pkg = callbackPackage.trim()
-        if (token.isNotEmpty() && pkg.isNotEmpty()) {
+        if (token.isNotEmpty() && pkg.isNotEmpty() && QlieHostContract.isValidGameId(gameId)) {
             extras[QlieHostContract.EXTRA_EXIT_TOKEN] = token
             extras[QlieHostContract.EXTRA_EXIT_CALLBACK_PACKAGE] = pkg
         }
@@ -175,7 +176,14 @@ internal object QlieHostContract {
     const val EXTRA_EXIT_TOKEN = "com.tyranor.next.extra.EXIT_TOKEN"
     const val EXTRA_EXIT_CALLBACK_PACKAGE = "com.tyranor.next.extra.EXIT_CALLBACK_PACKAGE"
     const val MAX_EXIT_TOKEN_LENGTH = 128
-    const val MAX_GAME_ID_LENGTH = 4096
+    /**
+     * SAF 树文档 URI 会对多层 UTF-8 路径进行百分号编码并在 `/tree/` 与 `/document/` 中重复携带，
+     * 合法目录路径对应的完整 URI 可超过 4096 字符；上限取 32768 以覆盖完整 `PATH_MAX` 编码且保持有界。
+     */
+    const val MAX_GAME_ID_LENGTH = 32_768
+
+    fun isValidGameId(gameId: String?): Boolean =
+        !gameId.isNullOrBlank() && gameId.length <= MAX_GAME_ID_LENGTH
 
     fun isValidExitToken(token: String?): Boolean {
         if (token.isNullOrEmpty() || token.length > MAX_EXIT_TOKEN_LENGTH) return false

@@ -42,6 +42,7 @@ import com.tyranor.next.core.engine.external.ExternalEngineUpdateChecker
 import com.tyranor.next.core.engine.external.QlieExternalEngineModule
 import com.tyranor.next.core.settings.EngineSettingsStore
 import com.tyranor.next.core.settings.QlieSettings
+import com.tyranor.next.theme.DialogItemSurface
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.theme.PageTextColor
 import com.tyranor.next.ui.common.AppAlertDialog
@@ -352,6 +353,7 @@ private fun QlieSystemDataPreference(
                         AppNavItem(
                             title = stringResource(R.string.engine_settings_follow_global_with_value, globalLabel),
                             showLeadingIcon = false,
+                            containerColor = DialogItemSurface,
                             showArrow = false,
                             indication = null,
                         ) {
@@ -362,6 +364,7 @@ private fun QlieSystemDataPreference(
                     AppNavItem(
                         title = noneLabel,
                         showLeadingIcon = false,
+                        containerColor = DialogItemSurface,
                         showArrow = false,
                         indication = null,
                     ) {
@@ -371,6 +374,7 @@ private fun QlieSystemDataPreference(
                     AppNavItem(
                         title = pickLabel,
                         showLeadingIcon = false,
+                        containerColor = DialogItemSurface,
                         showArrow = false,
                         indication = null,
                     ) {

@@ -40,7 +40,7 @@ class ExternalLaunchExitReceiver : BroadcastReceiver() {
             return
         }
         if (engine != QlieHostContract.ENGINE_ID) return
-        if (uri.isBlank() || uri.length > QlieHostContract.MAX_GAME_ID_LENGTH) return
+        if (!QlieHostContract.isValidGameId(uri)) return
         if (!QlieHostContract.isValidExitToken(token)) return
         val appContext = context.applicationContext
         val pendingResult = goAsync()

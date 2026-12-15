@@ -13,6 +13,7 @@ import android.os.Process
 import android.os.SystemClock
 import com.core.engine.LaunchContract
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.engine.external.QlieHostContract
 import com.tyranor.next.core.engine.runtime.RuntimeModuleBindings
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.engine.runtime.RuntimeModuleRegistry
@@ -911,7 +912,7 @@ object SaveSyncRuntime {
         uri: String,
         token: String,
     ): Boolean = withContext(Dispatchers.IO) {
-        if (uri.isBlank() || token.isBlank() || token.length > 128 || uri.length > 4096) return@withContext false
+        if (!QlieHostContract.isValidGameId(uri) || !QlieHostContract.isValidExitToken(token)) return@withContext false
         if (processName(context) != context.packageName) return@withContext false
         val inMemoryCandidate = synchronized(externalLaunchLock) {
             externalLaunches[token]?.takeIf { it.uri == uri }

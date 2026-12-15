@@ -1992,6 +1992,7 @@
     <string name="save_external_exit_summary">外部実行環境でゲームを終了してから、セーブ保護の解除を確認します</string>
     <string name="save_external_exit_message">先に外部実行環境で「%1$s」と同じセーブフォルダーを共有するすべてのゲームを完全に終了してください。Tyranor に戻るだけでは終了を確認できません。確認すると今回の実行マーカーを解除し、アップロード・セーブの切り替え・削除を許可します。書き込み中の場合、セーブを失うおそれがあります。</string>
     <string name="save_external_exit_done">外部ゲームの終了を確認しました。セーブを管理できます</string>
+    <string name="save_external_exit_session_done">このセッションの終了を確認しました。他の確認待ちセッションがセーブ管理をブロックしています</string>
     <string name="save_external_exit_identity">確認待ちセッション：モジュール %1$s · 以前のセーブ先 %2$s</string>
     <string name="save_external_exit_identity_unrecorded">記録なし</string>
     <string name="save_runtime_identity_changed_title">セーブ先の宣言が変更されました</string>

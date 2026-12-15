@@ -214,6 +214,7 @@ private fun SaveManagementContent(
     // 会话运行中/启动中：手动同步被拒绝的提示
     val saveBusyEngineRunningMessage = stringResource(R.string.save_busy_engine_running)
     val externalExitDoneMessage = stringResource(R.string.save_external_exit_done)
+    val externalExitSessionDoneMessage = stringResource(R.string.save_external_exit_session_done)
     val runtimeIdentityConfirmedMessage = stringResource(R.string.save_runtime_identity_confirmed)
     val runtimeIdentityStaleMessage = stringResource(R.string.save_runtime_identity_stale)
     val clearImportedResourcesDone = stringResource(R.string.save_systemnnn_clear_resources_done)
@@ -301,6 +302,20 @@ private fun SaveManagementContent(
 
     suspend fun refresh() {
         opMutex.withLock { refreshLocked() }
+    }
+
+    suspend fun externalExitResultMessage(): String {
+        val hasRemainingBlocking = withContext(Dispatchers.IO) {
+            try {
+                SaveSyncRuntime.blockingExternalExitConfirmations(context, game).isNotEmpty() ||
+                    SaveSyncRuntime.hasPendingExternalExitEvidence(context, game)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                true
+            }
+        }
+        return if (hasRemainingBlocking) externalExitSessionDoneMessage else externalExitDoneMessage
     }
 
     LaunchedEffect(game.uri) {
@@ -523,7 +538,7 @@ private fun SaveManagementContent(
                                     onClick = if (taskRunning) null else ({
                                         runSaveTask {
                                             externalExitConfirmation = SaveSyncRuntime.externalExitConfirmation(context, game)
-                                            if (externalExitConfirmation == null) externalExitDoneMessage else null
+                                            if (externalExitConfirmation == null) externalExitResultMessage() else null
                                         }
                                     }),
                                 )
@@ -553,7 +568,7 @@ private fun SaveManagementContent(
                                                 otherBlockingConfirmation = session to snapshot
                                                 null
                                             } else {
-                                                externalExitDoneMessage
+                                                externalExitResultMessage()
                                             }
                                         }
                                     }),
@@ -693,7 +708,7 @@ private fun SaveManagementContent(
                         externalExitConfirmation = null
                         runSaveTask {
                             SaveSyncRuntime.confirmExternalExit(context, game, confirmation)
-                            externalExitDoneMessage
+                            externalExitResultMessage()
                         }
                     },
                 ),
@@ -726,7 +741,7 @@ private fun SaveManagementContent(
                         otherBlockingConfirmation = null
                         runSaveTask {
                             SaveSyncRuntime.confirmExternalExit(context, session, confirmation)
-                            externalExitDoneMessage
+                            externalExitResultMessage()
                         }
                     },
                 ),

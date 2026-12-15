@@ -103,6 +103,15 @@ class EngineScannerQlieTest {
     }
 
     @Test
+    fun qlieBeatsRuffleWithoutChildDirectory() {
+        val rootOnly = temporaryFolder.newFolder("qlie_root_with_html_and_swf")
+        rootOnly.resolve("index.html").writeText("<html><body>Manual</body></html>")
+        rootOnly.resolve("intro.swf").writeBytes("FWS\u0009".toByteArray(Charsets.US_ASCII) + ByteArray(32))
+        rootOnly.resolve("data0.pack").writeBytes(syntheticPack("FilePackVer3.1", 8L, 16L, 128))
+        assertEquals(EngineType.QLIE, EngineScanner.detectEngine(rootOnly).engine)
+    }
+
+    @Test
     fun rejectsUnknownSizeCorruptOffsetAndSkipsUnknownSizeShortStubsWithoutConsumingQuota() {
         // 1. Unknown SAF COLUMN_SIZE (sizeOf == null) must still enforce indexOffset < actualFileSize - 28.
         val corrupt = syntheticPack("FilePackVer3.1", fileCount = 1L, indexOffset = 1000L, bodyBytes = 64)
