@@ -1892,7 +1892,7 @@ class GameSaveManager(private val context: Context) {
                     zip.putNextEntry(
                         ZipEntry(safeName).apply {
                             time = child.lastModified()
-                            if (markTyranorSaveRoot) extra = TYRANOR_SAVE_ROOT_EXTRA.copyOf()
+                            if (markTyranorSaveRoot) extra = appendTyranorSaveRootExtra(extra)
                         },
                     )
                     // 载荷转码只改内容、不改条目名；无转码时保持原来的流式复制（大文件不整读进内存）。
@@ -2005,6 +2005,10 @@ class GameSaveManager(private val context: Context) {
             this[3] = ((TYRANOR_SAVE_ROOT_EXTRA_PAYLOAD.size ushr 8) and 0xFF).toByte()
             System.arraycopy(TYRANOR_SAVE_ROOT_EXTRA_PAYLOAD, 0, this, 4, TYRANOR_SAVE_ROOT_EXTRA_PAYLOAD.size)
         }
+
+        internal fun appendTyranorSaveRootExtra(existing: ByteArray?): ByteArray =
+            if (existing == null || existing.isEmpty()) TYRANOR_SAVE_ROOT_EXTRA.copyOf()
+            else existing + TYRANOR_SAVE_ROOT_EXTRA
 
         internal fun hasTyranorSaveRootExtra(extra: ByteArray?): Boolean {
             if (extra == null || extra.size < 4 + TYRANOR_SAVE_ROOT_EXTRA_PAYLOAD.size) return false
