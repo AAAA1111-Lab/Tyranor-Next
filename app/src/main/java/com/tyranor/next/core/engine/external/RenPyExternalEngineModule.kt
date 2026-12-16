@@ -51,10 +51,6 @@ abstract class RenPyRuntimeModule(
                 ExternalEngineContract.SETTINGS,
                 buildSettingsJson(request.resolvedSettings?.renpy),
             )
-            putExtra(
-                ExternalEngineContract.ORIENTATION,
-                ExternalEngineContract.normalizeOrientation(request.orientation),
-            )
             putExtra(ExternalEngineContract.ROOT_URI, request.game.uri)
             putExtra(ExternalEngineContract.LAUNCH_TARGET, request.launchTarget)
         }

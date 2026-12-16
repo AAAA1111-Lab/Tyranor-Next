@@ -388,7 +388,7 @@ class PadProfileTest {
         // beta ≤ 1.20 的旧 JS 存过「视口像素」坐标（x>1），旧实现自带一次性迁移
         // （x/vw、y/vh，见 base 200b0750 的 __touch_pad.js）。该迁移随旧 JS 删除而丢失，
         // 直接 clamp(-0.1,1.1) 会把按钮全钉到右下角并固化。
-        // 游戏宿主固定 sensorLandscape，故按「长边 = 宽、短边 = 高」换算。
+        // 游戏宿主固定横屏（见 engine AndroidManifest 与 EnginePlayerOrientation），故按「长边 = 宽、短边 = 高」换算。
         val legacy = JSONObject().apply {
             put(
                 "buttons",

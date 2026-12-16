@@ -11,11 +11,16 @@ internal data class Notice(
     val text: String,
     val kind: AppNotice.Kind,
     val dwellMillis: Long,
+    val onDiscarded: (() -> Unit)? = null,
     val fallback: () -> Unit,
 ) {
     val strong: Boolean get() = kind == AppNotice.Kind.Failure || kind == AppNotice.Kind.Limit
 
     fun sameMessage(other: Notice) = text == other.text && kind == other.kind
+
+    fun notifyDiscarded() {
+        onDiscarded?.invoke()
+    }
 }
 
 internal interface NoticeClock {
@@ -84,7 +89,7 @@ internal open class NoticeState(private val clock: NoticeClock, private val onPr
                 exiting -> clear()
                 drawing == null -> {
                     val pending = listOfNotNull(displayed) + queue
-                    clear()
+                    resetState()
                     pending.forEach { it.fallback() }
                 }
                 else -> advance()
@@ -167,7 +172,7 @@ internal open class NoticeState(private val clock: NoticeClock, private val onPr
 
     private fun leaveIfAlreadyShown(now: Long) {
         if (!exiting && visibleMillis + (now - visibleSince) >= CARRY_MILLIS) {
-            queue.clear()
+            discardQueue()
             startExit()
         }
     }
@@ -186,14 +191,15 @@ internal open class NoticeState(private val clock: NoticeClock, private val onPr
             if (current.strong && !notice.strong && current.dwellMillis - remainingAt(clock.now()) < STRONG_MIN_MILLIS) {
                 // 同一待发消息保留最近一次（含时长），按最后发送的先后出队。
                 queue.removeAll { it.sameMessage(notice) }
-                if (queue.size == QUEUE_LIMIT) queue.removeFirst()
+                val evicted = if (queue.size == QUEUE_LIMIT) queue.removeFirst() else null
                 queue.addLast(notice)
+                evicted?.notifyDiscarded()
                 return
             }
         }
         // 新到的提示直接接管时，先前受保护期积压的消息已经过时，不能在它之后倒序重放。
         // 正常从队首接续走 advance()，其余尚未展示的后继仍按 FIFO 保留。
-        queue.clear()
+        discardQueue()
         present(notice)
     }
 
@@ -259,6 +265,19 @@ internal open class NoticeState(private val clock: NoticeClock, private val onPr
     }
 
     fun clear() {
+        val dropped = listOfNotNull(displayed?.takeIf { !exiting }) + queue
+        resetState()
+        dropped.forEach { it.notifyDiscarded() }
+    }
+
+    private fun discardQueue() {
+        if (queue.isEmpty()) return
+        val dropped = queue.toList()
+        queue.clear()
+        dropped.forEach { it.notifyDiscarded() }
+    }
+
+    private fun resetState() {
         arm(null)
         held = null
         queue.clear()

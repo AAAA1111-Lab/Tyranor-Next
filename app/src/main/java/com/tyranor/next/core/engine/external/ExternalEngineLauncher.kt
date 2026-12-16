@@ -7,15 +7,11 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.util.Log
 import com.tyranor.next.core.engine.graphics.GraphicsLaunchPolicy
 import com.tyranor.next.core.engine.graphics.putGraphicsExtras
-import kotlinx.coroutines.CancellationException
 
 /** 外置 APK 引擎启动与安装状态检查。 */
 object ExternalEngineLauncher {
-    private const val TAG = "ExternalEngineLaunch"
-
     internal fun dispatchIntent(
         context: Context,
         module: ExternalEngineModule,
@@ -38,7 +34,7 @@ object ExternalEngineLauncher {
         /** prepareStep 判定不可启动；启动链应立即返回该类型化失败，不再组装 Intent。 */
         internal class Failed(val failure: ExternalEngineLaunchResult) : PreparedLaunchRequest()
 
-        /** 准备与取消检查完成，[request] 已按判定结果携带具体单向横屏方向。 */
+        /** 准备与取消检查完成，可继续组装并派发启动 Intent。 */
         internal class Ready(val request: ExternalEngineLaunchRequest) : PreparedLaunchRequest()
     }
 
@@ -118,16 +114,13 @@ object ExternalEngineLauncher {
     /**
      * 拉起外置 APK 引擎宿主。
      *
-     * @param orientationResolver 可选启动朝向解析回调；在 [ExternalEngineModule.prepareForLaunch]
-     *   成功完成后、`startActivity` 之前执行，异常（除 [CancellationException]）回落 [request] 原方向。
-     * @param cancellationCheck 可重入取消检查点（生产为 `launchContext.ensureActive()`），在准备、方向解析、
+     * @param cancellationCheck 可重入取消检查点（生产为 `launchContext.ensureActive()`），在准备与
      *   Intent 构造后检查。部分模块构造 Intent 时需要读取游戏目录或宿主资源。
      */
     fun launch(
         context: Context,
         module: ExternalEngineModule,
         request: ExternalEngineLaunchRequest,
-        orientationResolver: (() -> Int)? = null,
         cancellationCheck: (() -> Unit)? = null,
     ): ExternalEngineLaunchResult {
         if (module.requiresGameDirectoryPath && request.gameDirectoryPath.isBlank()) {
@@ -140,7 +133,6 @@ object ExternalEngineLauncher {
         val prepared = prepareRequest(
             prepareStep = { module.prepareForLaunch(context, request) },
             request = request,
-            orientationResolver = orientationResolver,
             cancellationCheck = cancellationCheck,
         )
         val resolvedRequest = when (prepared) {
@@ -177,62 +169,21 @@ object ExternalEngineLauncher {
     }
 
     /**
-     * 执行 [prepareStep] 并在启动前完成方向解析的编排（internal 以便测试直接驱动，生产走 [launch]）。
+     * 执行 [prepareStep] 与准备后取消检查的编排（internal 以便测试直接驱动，生产走 [launch]）。
      *
-     * 执行顺序：[prepareStep]（失败即 [PreparedLaunchRequest.Failed]，不触发取消检查与方向解析）
-     * → [cancellationCheck]（取消检查点 ①，准备完成后快速失败）→ 方向解析（[orientationResolver]
-     * 非 null 时执行并归一化，解析异常回落 request 原方向并经 [onOrientationResolveFailed] 上报）
-     * → [cancellationCheck]（取消检查点 ②，闭合解析窗口）→ [PreparedLaunchRequest.Ready]。
-     *
-     * [cancellationCheck] 是**取消检查点**而非「startActivity 前钩子」：它会被调用两次，
-     * 传入的实现必须可重入（生产为 `launchContext.ensureActive()`）。
+     * 执行顺序：[prepareStep]（失败即 [PreparedLaunchRequest.Failed]，不触发取消检查）
+     * → [cancellationCheck]（准备完成后快速失败）→ [PreparedLaunchRequest.Ready]。
      */
     internal fun prepareRequest(
         prepareStep: () -> ExternalEngineLaunchResult?,
         request: ExternalEngineLaunchRequest,
-        orientationResolver: (() -> Int)? = null,
         cancellationCheck: (() -> Unit)? = null,
-        onOrientationResolveFailed: (Throwable) -> Unit = {
-            Log.w(TAG, "orientation resolver failed, fall back to request orientation", it)
-        },
     ): PreparedLaunchRequest {
         prepareStep()?.let { return PreparedLaunchRequest.Failed(it) }
-        // 外置模块准备（如 RPG Maker 创建 RTP 环境、写 configuration.json）完成后再检查取消
-        // 并解析此刻握持方向，避免准备耗时期间设备旋转导致沿用过期方向。
+        // 外置模块准备（如 RPG Maker 创建 RTP 环境、写 configuration.json）完成后检查取消。
         cancellationCheck?.invoke()
-        val resolvedRequest = if (orientationResolver != null) {
-            request.copy(
-                orientation = resolveOrientationSafely(
-                    orientationResolver,
-                    request,
-                    onOrientationResolveFailed,
-                ),
-            )
-        } else {
-            request
-        }
-        cancellationCheck?.invoke()
-        return PreparedLaunchRequest.Ready(resolvedRequest)
+        return PreparedLaunchRequest.Ready(request)
     }
-
-    /**
-     * 方向解析容错（ROB-08）：解析器抛出的取消异常原样传播（取消不是失败，类型化失败路径
-     * 不吞取消）；其余 [RuntimeException] 记日志后回落请求原方向——解析失败不应让整个启动
-     * 失败，模块宿主拿到请求原方向仍可正常运行。
-     */
-    private fun resolveOrientationSafely(
-        orientationResolver: () -> Int,
-        request: ExternalEngineLaunchRequest,
-        onFailed: (Throwable) -> Unit,
-    ): Int =
-        try {
-            ExternalEngineContract.normalizeOrientation(orientationResolver())
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (failure: RuntimeException) {
-            onFailed(failure)
-            request.orientation
-        }
 
     fun openInstallPage(context: Context, module: ExternalEngineModule): Boolean =
         module.unsupportedSystemMessage() == null && module.installUrl?.let { openInstallPage(context, it) } == true

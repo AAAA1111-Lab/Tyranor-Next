@@ -5,9 +5,11 @@ import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Log
@@ -18,15 +20,12 @@ import com.core.diagnostics.DiagnosticDetails
 import com.core.diagnostics.DiagnosticSeverity
 import com.core.engine.EngineSessionRegistry
 import com.core.engine.LaunchContract
-import com.tyranor.next.core.i18n.AppLocaleController
-import com.tyranor.next.core.engine.external.EmulatorLaunchStyle
-import com.tyranor.next.core.engine.external.EmulatorTarget as ExternalEmulatorTarget
+import com.core.engine.PlayerOrientationTrampolineActivity
 import com.core.nativeplugin.NativeRuntimePack
+import com.core.rpgmaker.RpgMakerActivity
 import com.core.tyrano.TyranoActivity
 import com.core.xsys4.Xs4AuditActivity
 import com.core.xsys4.Xs4Entry
-import com.tyranor.next.core.engine.graphics.putDisabledGraphicsRequest
-import com.tyranor.next.core.engine.graphics.putGraphicsPolicyExtras
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.engine.builtin.BuiltinEngineRegistry
 import com.tyranor.next.core.engine.builtin.BuiltinPrepareRequest
@@ -34,77 +33,86 @@ import com.tyranor.next.core.engine.builtin.BuiltinPrepareResult
 import com.tyranor.next.core.engine.builtin.dispatchBuiltinLaunch
 import com.tyranor.next.core.engine.builtin.ethornellStorageRoot
 import com.tyranor.next.core.engine.builtin.putXs4LaunchOptions
+import com.tyranor.next.core.engine.external.EmulatorLaunchStyle
+import com.tyranor.next.core.engine.external.EmulatorTarget as ExternalEmulatorTarget
 import com.tyranor.next.core.engine.external.ExternalEmulatorLauncher
 import com.tyranor.next.core.engine.external.ExternalEmulatorRegistry
 import com.tyranor.next.core.engine.external.ExternalEngineLaunchRequest
 import com.tyranor.next.core.engine.external.ExternalEngineLauncher
-import com.tyranor.next.core.engine.external.WinlatorContract
 import com.tyranor.next.core.engine.external.ExternalEngineModuleRegistry
+import com.tyranor.next.core.engine.external.WinlatorContract
+import com.tyranor.next.core.engine.graphics.GraphicsLaunchPolicy
+import com.tyranor.next.core.engine.graphics.putDisabledGraphicsRequest
+import com.tyranor.next.core.engine.graphics.putGraphicsExtras
+import com.tyranor.next.core.engine.graphics.putGraphicsPolicyExtras
 import com.tyranor.next.core.engine.plugin.EnginePluginBootstrap
 import com.tyranor.next.core.engine.runtime.RuntimeModuleBindings
 import com.tyranor.next.core.engine.runtime.RuntimeModuleDescriptor
 import com.tyranor.next.core.engine.runtime.RuntimeModuleDiscoveryResult
-import com.tyranor.next.core.engine.runtime.RuntimeModuleLauncher
 import com.tyranor.next.core.engine.runtime.RuntimeModuleLaunchResult
+import com.tyranor.next.core.engine.runtime.RuntimeModuleLauncher
 import com.tyranor.next.core.engine.runtime.RuntimeModuleRegistry
 import com.tyranor.next.core.game.manual.AndroidAppGames
 import com.tyranor.next.core.game.model.GamePathUtils
 import com.tyranor.next.core.game.dossier.GameDossiers
 import com.tyranor.next.core.game.model.ScanGame
-import com.tyranor.next.core.game.storage.SystemNnnCopyStore
-import com.tyranor.next.core.game.storage.SystemNnnGameDirectory
-import com.tyranor.runtime.systemnnn.SystemNnnHost
 import com.tyranor.next.core.game.save.GameSaveException
 import com.tyranor.next.core.game.save.GameSaveManager
 import com.tyranor.next.core.game.save.RpgSaveFormat
 import com.tyranor.next.core.game.save.RpgSaveFormatConverter
 import com.tyranor.next.core.game.save.RpgSavePendingStore
-import com.tyranor.next.core.game.save.SaveErrorCode
 import com.tyranor.next.core.game.save.RpgSaveSync
 import com.tyranor.next.core.game.save.RpgSaveSyncState
+import com.tyranor.next.core.game.save.SaveErrorCode
 import com.tyranor.next.core.game.save.sync.SAVE_DIRECTORY_KEY_PREFIX
+import com.tyranor.next.core.game.save.sync.SaveSyncError
+import com.tyranor.next.core.game.save.sync.SaveSyncException
 import com.tyranor.next.core.game.save.sync.SaveSyncLaunchAdmission
 import com.tyranor.next.core.game.save.sync.SaveSyncLocks
 import com.tyranor.next.core.game.save.sync.SaveSyncRuntime
-import com.tyranor.next.core.game.save.sync.SaveSyncException
-import com.tyranor.next.core.game.save.sync.SaveSyncError
 import com.tyranor.next.core.game.save.sync.missingRequiredSaveKey
 import com.tyranor.next.core.game.save.sync.requiresPhysicalSaveHandoff
 import com.tyranor.next.core.game.save.sync.storagePermissionCandidate
 import com.tyranor.next.core.game.save.sync.withSaveSyncLaunchAdmission
-import com.tyranor.next.core.game.storage.GameLibraryFacade
-import com.tyranor.next.core.game.storage.AllFilesAccess
 import com.tyranor.next.core.game.scan.RenPyVersionDetector
+import com.tyranor.next.core.game.storage.AllFilesAccess
+import com.tyranor.next.core.game.storage.GameLibraryFacade
+import com.tyranor.next.core.game.storage.SystemNnnCopyStore
+import com.tyranor.next.core.game.storage.SystemNnnGameDirectory
+import com.tyranor.next.core.i18n.AppLocaleController
+import com.tyranor.next.core.input.InputRemapRepository
 import com.tyranor.next.core.settings.AppIconSwitcher
 import com.tyranor.next.core.settings.AppSettingsStore
-import com.tyranor.next.core.settings.GraphicsCapabilities
-import com.tyranor.next.core.settings.GraphicsFamily
-import com.tyranor.next.core.input.InputRemapRepository
 import com.tyranor.next.core.settings.EffectiveEngineSettings
 import com.tyranor.next.core.settings.EngineSettingsResolver
 import com.tyranor.next.core.settings.EngineSettingsStore
+import com.tyranor.next.core.settings.GraphicsCapabilities
+import com.tyranor.next.core.settings.GraphicsFamily
+import com.tyranor.next.core.settings.GraphicsSettings
 import com.tyranor.next.core.settings.PerGameSettingsStore
 import com.tyranor.next.core.settings.ResolvedEngineSettings
 import com.tyranor.next.core.theme.ThemeColorPayload
 import com.tyranor.next.core.theme.ThemeColorPayloadStore
 import com.tyranor.next.core.unpack.ArtemisPfsUnpacker
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
+import com.tyranor.runtime.systemnnn.SystemNnnHost
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * 游戏引擎启动器：根据 [EngineType] 把扫描到的游戏目录交给对应引擎宿主 Activity。
- * 直接集成（非模块化）。引擎均使用 AndroidManifest 中的内部 Activity，
- * intent 契约与 RinneMobile 保持一致。
- */
 object EngineLauncher {
     private const val TAG = "EngineLauncher"
 
@@ -117,6 +125,56 @@ object EngineLauncher {
     // 前台兜底回写：引擎 finish 后约 500ms 才杀进程，轮询等待其退出的间隔与上限
     private const val SESSION_EXIT_POLL_MS = 400L
     private const val SESSION_EXIT_MAX_ATTEMPTS = 8
+    private const val CMVS_TRAMPOLINE_FORWARD_TIMEOUT_MS = 2_000L
+
+    /** 全量内置 `singleInstance` 宿主 Activity 类名 → 进程后缀，用于校验宿主进程存活。 */
+    internal val SINGLE_INSTANCE_HOST_PROCESSES: Map<String, String> = mapOf(
+        Kirikiroid139::class.java.name to ":kirikiri2",
+        "com.akira.tyranoemu.remote.Kirikiroid134" to ":kirikiri2",
+        "com.core.krkrwgpu3.KrkrWgpu3Activity" to ":krkrwgpu3",
+        TyranoActivity::class.java.name to ":tyrano",
+        RpgMakerActivity::class.java.name to ":rpgmaker",
+        "com.akira.tyranoemu.remote.ArtemisActivityV1" to ":artemis",
+        "com.akira.tyranoemu.remote.ArtemisActivityV2" to ":artemis.compat",
+        "com.akira.tyranoemu.remote.ArtemisActivityV6" to ":artemis.v6",
+        "com.akira.tyranoemu.remote.ArtemisActivityClean" to ":artemis.clean",
+        "com.core.siglus.SiglusActivity" to ":siglus",
+        "com.core.ethornell.EthornellActivity" to ":ethornell",
+        "com.core.cmvs.CmvsActivity" to ":cmvs",
+        "com.core.fvp.FvpActivity" to ":fvp",
+        "com.core.sena.SenaActivity" to ":sena",
+        "com.core.games.FramebufferGameActivity" to ":fbgames",
+        "com.core.xsys35.Xs35Activity" to ":xsys35",
+        "com.core.xsys4.Xs4Activity" to ":xsys4",
+        Xs4AuditActivity::class.java.name to ":xsys4audit",
+        "com.yuri.onscripter.ONScripter" to ":ons",
+    )
+
+    private class LaunchMultiWindowOverride(val value: Boolean) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<LaunchMultiWindowOverride>
+    }
+
+    @Volatile
+    private var backgroundFailureNotifier: ((LaunchResult.Failure) -> Unit)? = null
+
+    /** 主进程 Application 启动时注册：调用方协程已取消（如快捷方式冷启销毁）时的异步失败分发兜底。 */
+    fun setBackgroundFailureNotifier(notifier: (LaunchResult.Failure) -> Unit) {
+        backgroundFailureNotifier = notifier
+    }
+
+    private fun dispatchBackgroundLaunchFailure(failure: LaunchResult.Failure) {
+        val notifier = backgroundFailureNotifier
+        if (notifier != null) {
+            notifier(failure)
+        } else {
+            LaunchFailureBus.publishIfObserved(failure)
+        }
+    }
+
+    private fun resolveMultiWindowMode(context: Context, override: Boolean? = null): Boolean? =
+        override
+            ?: AppLocaleController.findActivity(context)?.isInMultiWindowMode
+            ?: LaunchOrientationMonitor.currentInMultiWindowMode()
 
     /** 支持的引擎列表（用于引擎页展示）。按名称长度从大到小排列。 */
     val supportedEngines: List<EngineType> = listOf(
@@ -171,9 +229,12 @@ object EngineLauncher {
         context: Context,
         game: ScanGame,
         patchChoice: ArtemisPatchChoice? = null,
+        inMultiWindowMode: Boolean? = null,
     ): LaunchResult {
+        LaunchFailureBus.clear()
         val entry = RuntimeModuleBindings.builtInSystemNnn(game)
-        return withLaunchDiagnostics(entry.engine) {
+        val runLaunch: suspend () -> LaunchResult = {
+            withLaunchDiagnostics(entry.engine) {
             // Runtime save admission and dispatch must consume one discovered module identity.
             val runtimeModule = if (entry.engine == EngineType.RUNTIME_MODULE) {
                 when (val discovery = RuntimeModuleRegistry.refresh(context)) {
@@ -199,7 +260,10 @@ object EngineLauncher {
                 withSaveSyncLaunchAdmission(
                     resolve = { SaveSyncRuntime.launchAdmission(context, entry) },
                     managed = { admission -> launchManaged(context, entry, patchChoice, admission, runtimeModule) },
-                    unmanaged = { recoverSystemNnnSaves(context, entry) ?: launchInternal(context, entry, patchChoice, runtimeModule) },
+                    unmanaged = {
+                        recoverSystemNnnSaves(context, entry)
+                            ?: launchInternal(context, entry, patchChoice, runtimeModule)
+                    },
                 )
             } catch (failure: SaveSyncException) {
                 LaunchResult.Failure.SavePreparationFailed(failure.code)
@@ -227,6 +291,12 @@ object EngineLauncher {
                 } else launchAdmitted()
             } while (result == null)
             result
+            }
+        }
+        return if (inMultiWindowMode != null) {
+            withContext(LaunchMultiWindowOverride(inMultiWindowMode)) { runLaunch() }
+        } else {
+            runLaunch()
         }
     }
 
@@ -273,7 +343,14 @@ object EngineLauncher {
                 runtimeModulePackageName = runtimeModule?.takeIf { it.saves != null }?.packageName,
                 runtimeSaveFingerprint = runtimeModule?.saves?.fingerprint,
             )
-            return launchInternal(context, game, patchChoice, runtimeModule, directoryKey, allowXs4LegacyImport) {
+            return launchInternal(
+                context,
+                game,
+                patchChoice,
+                runtimeModule,
+                directoryKey,
+                allowXs4LegacyImport,
+            ) {
                 dispatched = true
                 SaveSyncRuntime.optionalLaunchDispatched(context, game, grace, directoryKey)
             }
@@ -314,20 +391,29 @@ object EngineLauncher {
         val playerOrientation = LaunchOrientationMonitor.resolvePlayerOrientation(context)
         currentCoroutineContext().ensureActive()
         return@withLaunchDiagnostics try {
-            app.startActivity(
-                Intent(app, Kirikiroid139::class.java).apply {
-                    diagnostics.attach(this)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    putExtra(LaunchContract.ORIGIN_MODE, true)
-                    putExtra(LaunchContract.UI_LANGUAGE_TAG, AppLocaleController.engineUiLanguageTag(app))
-                    putGraphicsPolicyExtras(
-                        EngineSettingsStore.getGraphicsSettings(app, GraphicsFamily.KR),
-                        GraphicsCapabilities.forRuntime(GraphicsFamily.KR, EngineSettingsStore.KERNEL_KIRIKIRI2),
-                    )
-                    putExtra(LaunchContract.ORIENTATION, playerOrientation)
-                    putExtra(LaunchContract.FOCUS, "true")
-                },
-            )
+            val targetIntent = Intent(app, Kirikiroid139::class.java).apply {
+                diagnostics.attach(this)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(LaunchContract.ORIGIN_MODE, true)
+                putExtra(LaunchContract.UI_LANGUAGE_TAG, AppLocaleController.engineUiLanguageTag(app))
+                putGraphicsPolicyExtras(
+                    EngineSettingsStore.getGraphicsSettings(app, GraphicsFamily.KR),
+                    GraphicsCapabilities.forRuntime(GraphicsFamily.KR, EngineSettingsStore.KERNEL_KIRIKIRI2),
+                )
+                putExtra(LaunchContract.ORIENTATION, playerOrientation)
+                putExtra(LaunchContract.FOCUS, "true")
+            }
+            val launchIntent = if (hasLiveSingleInstanceHostTask(app, Kirikiroid139::class.java.name)) {
+                targetIntent
+            } else {
+                PlayerOrientationTrampolineActivity.wrapIfNeeded(
+                    context = context,
+                    targetIntent = targetIntent,
+                    targetOrientation = playerOrientation,
+                    inMultiWindowMode = resolveMultiWindowMode(context),
+                )
+            }
+            app.startActivity(launchIntent)
             LaunchResult.Success
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -357,7 +443,15 @@ object EngineLauncher {
         if (game.engine == EngineType.ETHORNELL) {
             return EthornellOperationGate.exclusive {
                 try {
-                    launchTracked(context, game, patchChoice, runtimeModule, expectedSaveDirectoryKey, allowXs4LegacyImport, onDispatched)
+                    launchTracked(
+                        context,
+                        game,
+                        patchChoice,
+                        runtimeModule,
+                        expectedSaveDirectoryKey,
+                        allowXs4LegacyImport,
+                        onDispatched,
+                    )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: java.io.IOException) {
@@ -367,7 +461,15 @@ object EngineLauncher {
                 }
             }
         }
-        return launchTracked(context, game, patchChoice, runtimeModule, expectedSaveDirectoryKey, allowXs4LegacyImport, onDispatched)
+        return launchTracked(
+            context,
+            game,
+            patchChoice,
+            runtimeModule,
+            expectedSaveDirectoryKey,
+            allowXs4LegacyImport,
+            onDispatched,
+        )
     }
 
     private suspend fun launchTracked(
@@ -381,7 +483,15 @@ object EngineLauncher {
     ): LaunchResult {
         launchingUris.add(game.uri)
         try {
-            return launchInternalChecked(context, game, patchChoice, runtimeModule, expectedSaveDirectoryKey, allowXs4LegacyImport, onDispatched)
+            return launchInternalChecked(
+                context,
+                game,
+                patchChoice,
+                runtimeModule,
+                expectedSaveDirectoryKey,
+                allowXs4LegacyImport,
+                onDispatched,
+            )
         } finally {
             launchingUris.remove(game.uri)
         }
@@ -497,8 +607,7 @@ object EngineLauncher {
                     launchTarget = game.launchTarget,
                     resolvedSettings = settings,
                 ),
-                orientationResolver = { LaunchOrientationMonitor.resolvePlayerOrientation(context) },
-                cancellationCheck = { launchContext.ensureActive() },
+                    cancellationCheck = { launchContext.ensureActive() },
             )
             if (result.success) {
                 return completeLaunch(context, game, onDispatched)
@@ -589,29 +698,121 @@ object EngineLauncher {
         // 阻塞准备（镜像/overlay/PFS）完成后进入内置分发：取消检查、运行库准备、Intent 共享附加、
         // 启动前取消检查与 CMVS 回查由 BuiltinLaunchCoordinator.kt 统一按原顺序执行。
         // Artemis 的补丁/Android 设置/版本选择由适配器 buildDispatchIntent 在原构建时点执行。
-        return dispatchBuiltinLaunch(
+        val callerContext = currentCoroutineContext()
+        val resolvedInMultiWindowMode = resolveMultiWindowMode(
             context = context,
-            game = game,
-            settings = settings,
-            diagnostics = diagnostics,
-            cmvsToken = cmvsToken,
-            onDispatched = onDispatched,
-            buildIntent = {
-                val adapter = requireNotNull(BuiltinEngineRegistry.migrated[game.engine]) {
-                    "Missing built-in adapter for ${game.engine}"
-                }
-                val built = adapter.buildDispatchIntent(context, game, path, settings, patchChoice, prepared)
-                val intent = built.intent
-                if (built.failure == null && intent != null) {
-                    applyPlayerPresentation(context, game, intent)
-                    built.afterPresentation?.invoke(context)
-                    adapter.beforeDispatch(context, game, path, settings)
-                }
-                built
-            },
-            classifyFailure = { error -> LaunchResult.Failure.StartFailed(error.message) },
-            complete = { dispatched -> completeLaunch(context, game, dispatched) },
+            override = callerContext[LaunchMultiWindowOverride]?.value,
         )
+        var cmvsForwardOutcome: CompletableDeferred<PlayerOrientationTrampolineActivity.ForwardOutcome>? = null
+        var cmvsCancelled = false
+        return try {
+            dispatchBuiltinLaunch(
+                context = context,
+                game = game,
+                settings = settings,
+                diagnostics = diagnostics,
+                cmvsToken = cmvsToken,
+                onDispatched = onDispatched,
+                buildIntent = {
+                    val adapter = requireNotNull(BuiltinEngineRegistry.migrated[game.engine]) {
+                        "Missing built-in adapter for ${game.engine}"
+                    }
+                    val built = adapter.buildDispatchIntent(context, game, path, settings, patchChoice, prepared)
+                    val intent = built.intent
+                    if (built.failure == null && intent != null) {
+                        applyPlayerPresentation(context, game, intent)
+                        built.afterPresentation?.invoke(context)
+                        adapter.beforeDispatch(context, game, path, settings)
+                    }
+                    built
+                },
+                startActivity = { ctx, intent ->
+                    val dispatchToken = intent.getStringExtra(LaunchContract.ETHORNELL_DISPATCH_TOKEN)
+                    val targetOrientation = targetOrientationOf(intent)
+                    val launchIntent = if (isLiveSameGameSingleInstanceHost(ctx, intent, path)) {
+                        intent
+                    } else {
+                        PlayerOrientationTrampolineActivity.wrapIfNeeded(
+                            context = ctx,
+                            targetIntent = intent,
+                            targetOrientation = targetOrientation,
+                            handoffToken = dispatchToken,
+                            inMultiWindowMode = resolvedInMultiWindowMode,
+                            outcomeToken = cmvsToken,
+                        )
+                    }
+                    val trampolineUsed = launchIntent !== intent
+                    val trampolineHandoff = trampolineUsed && dispatchToken != null
+                    if (trampolineHandoff) {
+                        PlayerOrientationTrampolineActivity.markPendingHandoff(dispatchToken)
+                    }
+                    if (cmvsToken != null && trampolineUsed) {
+                        cmvsForwardOutcome = CompletableDeferred<PlayerOrientationTrampolineActivity.ForwardOutcome>().also { deferred ->
+                            PlayerOrientationTrampolineActivity.registerForwardOutcomeListener(
+                                cmvsToken,
+                                PlayerOrientationTrampolineActivity.ForwardOutcomeListener { outcome ->
+                                    deferred.complete(outcome)
+                                },
+                            )
+                        }
+                    }
+                    try {
+                        ctx.startActivity(launchIntent)
+                    } catch (failure: Throwable) {
+                        if (trampolineHandoff) {
+                            PlayerOrientationTrampolineActivity.clearPendingHandoff(dispatchToken)
+                        }
+                        if (cmvsForwardOutcome != null && cmvsToken != null) {
+                            PlayerOrientationTrampolineActivity.unregisterForwardOutcomeListener(cmvsToken)
+                            cmvsForwardOutcome = null
+                        }
+                        throw failure
+                    }
+                },
+                awaitCmvsForwardOutcome = {
+                    val deferred = cmvsForwardOutcome
+                    if (deferred == null || cmvsToken == null) {
+                        null
+                    } else {
+                        val outcome = withContext(NonCancellable) {
+                            val result = try {
+                                withTimeoutOrNull(CMVS_TRAMPOLINE_FORWARD_TIMEOUT_MS) {
+                                    deferred.await()
+                                }
+                            } finally {
+                                PlayerOrientationTrampolineActivity.unregisterForwardOutcomeListener(cmvsToken)
+                                cmvsForwardOutcome = null
+                            }
+                            if (result == PlayerOrientationTrampolineActivity.ForwardOutcome.FAILED && !callerContext.isActive) {
+                                PlayerOrientationTrampolineActivity.notifyForwardFailed()
+                            }
+                            result
+                        }
+                        if (outcome == PlayerOrientationTrampolineActivity.ForwardOutcome.CANCELLED) {
+                            cmvsCancelled = true
+                        }
+                        outcome
+                    }
+                },
+                publishFailure = { failure ->
+                    if (!callerContext.isActive) {
+                        dispatchBackgroundLaunchFailure(failure)
+                    }
+                },
+                classifyFailure = { error -> LaunchResult.Failure.StartFailed(error.message) },
+                complete = { dispatched ->
+                    if (cmvsCancelled) {
+                        LaunchResult.Success
+                    } else {
+                        completeLaunch(context, game, dispatched)
+                    }
+                },
+            )
+        } finally {
+            if (cmvsForwardOutcome != null && cmvsToken != null) {
+                PlayerOrientationTrampolineActivity.unregisterForwardOutcomeListener(cmvsToken)
+            }
+        }
     }
 
     /**
@@ -1046,6 +1247,69 @@ object EngineLauncher {
         a == b
     }
 
+    private fun targetOrientationOf(intent: Intent): Int =
+        intent.getIntExtra(LaunchContract.ORIENTATION, ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+
+    /**
+     * 对全部内置 `singleInstance` 宿主判定是否应跳过方向蹦床、直接透传原 Intent，避免与旧会话锁定的方向
+     * 冲突引发 180° 二次翻转：
+     * - 仅 [TyranoActivity] 与 [RpgMakerActivity] 支持 `onNewIntent` 热切不同游戏：通过
+     *   [EngineSessionRegistry.currentLiveGame] 校验当前运行游戏与目标游戏一致，且 `appTasks` 中存在活跃
+     *   任务时才跳过蹦床（注：同一游戏修改设置后回传 `onNewIntent` 触发 `recreate()` 属极低频边界，
+     *   此时沿用跳过蹦床策略，不再额外预旋转）；
+     * - 其余内置 `singleInstance` 宿主在已有存活实例时都会拒绝热切游戏并直接回到原会话，因此只要目标宿主
+     *   进程存活（`runningAppProcesses` 同 UID 精确匹配）且 `appTasks` 中存在对应活跃任务，即可跳过蹦床。
+     */
+    private fun isLiveSameGameSingleInstanceHost(
+        context: Context,
+        targetIntent: Intent,
+        gameDirPath: String,
+    ): Boolean {
+        val targetClassName = targetIntent.component?.className ?: return false
+        val sessionHost = when (targetClassName) {
+            TyranoActivity::class.java.name -> EngineSessionRegistry.HOST_TYRANO
+            RpgMakerActivity::class.java.name -> EngineSessionRegistry.HOST_RPGMAKER
+            else -> null
+        }
+        if (sessionHost != null) {
+            val liveGame = EngineSessionRegistry.currentLiveGame(context, sessionHost) ?: return false
+            if (!samePath(liveGame, gameDirPath)) return false
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+            return hasActiveHostTask(manager, context.packageName, targetClassName)
+        }
+        return hasLiveSingleInstanceHostTask(context, targetClassName)
+    }
+
+    private fun hasLiveSingleInstanceHostTask(
+        context: Context,
+        targetClassName: String,
+    ): Boolean {
+        val processSuffix = SINGLE_INSTANCE_HOST_PROCESSES[targetClassName] ?: return false
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+        val expectedProcess = "${context.packageName}$processSuffix"
+        val hostAlive = runCatching {
+            manager.runningAppProcesses.orEmpty().any {
+                it.uid == Process.myUid() && it.processName == expectedProcess
+            }
+        }.getOrDefault(false)
+        if (!hostAlive) return false
+        return hasActiveHostTask(manager, context.packageName, targetClassName)
+    }
+
+    private fun hasActiveHostTask(
+        manager: ActivityManager,
+        packageName: String,
+        targetClassName: String,
+    ): Boolean = runCatching {
+        manager.appTasks.orEmpty().any { candidate ->
+            val info = runCatching { candidate.taskInfo }.getOrNull() ?: return@any false
+            if (info.numActivities <= 0) return@any false
+            val baseComponent = info.baseIntent.component
+            info.baseActivity?.className == targetClassName ||
+                (baseComponent?.packageName == packageName && baseComponent.className == targetClassName)
+        }
+    }.getOrDefault(false)
+
     /**
      * Native engines receive a real /storage path, so SAF tree grants are not enough on Android 11+.
      * Match RinneMobile's requirement: ask the user to enable "Manage all files" before launching.
@@ -1356,7 +1620,18 @@ object EngineLauncher {
         applyPlayerPresentation(context, game, intent)
         currentCoroutineContext().ensureActive()
         try {
-            context.startActivity(intent)
+            val targetOrientation = targetOrientationOf(intent)
+            val launchIntent = if (hasLiveSingleInstanceHostTask(context, Xs4AuditActivity::class.java.name)) {
+                intent
+            } else {
+                PlayerOrientationTrampolineActivity.wrapIfNeeded(
+                    context = context,
+                    targetIntent = intent,
+                    targetOrientation = targetOrientation,
+                    inMultiWindowMode = resolveMultiWindowMode(context),
+                )
+            }
+            context.startActivity(launchIntent)
             LaunchResult.Success
         } catch (failure: RuntimeException) {
             Log.w(TAG, "Could not start System4 AIN audit", failure)

@@ -111,6 +111,11 @@
     <string name="settings_side_rail_style">サイドバーのスタイル</string>
     <string name="settings_side_rail_style_collapsible">折りたたみバー</string>
     <string name="settings_side_rail_style_fixed">固定バー</string>
+    <string name="settings_player_launch_orientation">プレーヤー起動時の向き</string>
+    <string name="settings_player_launch_orientation_summary">内蔵プレーヤー起動時に固定する横画面の向きを選択します。実行中のインスタンスは次回の新規セッションから反映されます</string>
+    <string name="settings_player_launch_orientation_auto">自動（起動時の向き）</string>
+    <string name="settings_player_launch_orientation_landscape">通常横画面</string>
+    <string name="settings_player_launch_orientation_reverse_landscape">反転横画面</string>
     <string name="settings_nav_bar_title">ナビゲーションバーのスタイル</string>
     <string name="settings_nav_bar_classic_md">クラシック MD</string>
     <string name="settings_nav_bar_liquid_glass">リキッドグラス · クラシック</string>

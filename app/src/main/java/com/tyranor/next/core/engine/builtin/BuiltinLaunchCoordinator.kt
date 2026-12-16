@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Log
 import com.core.diagnostics.DiagnosticSeverity
 import com.core.engine.LaunchContract
+import com.core.engine.PlayerOrientationTrampolineActivity
 import com.core.nativeplugin.NativeRuntimePack
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.launch.CmvsDiagnosticFailure
@@ -24,6 +25,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 private const val TAG = "EngineLauncher"
@@ -176,6 +178,8 @@ internal suspend fun dispatchBuiltinLaunch(
     newSessionId: () -> String = { UUID.randomUUID().toString() },
     delayForCmvs: suspend (Long) -> Unit = { delay(it) },
     readCmvsFailure: (File, String, Long) -> CmvsDiagnosticFailure? = ::readCmvsDiagnosticFailure,
+    awaitCmvsForwardOutcome: (suspend () -> PlayerOrientationTrampolineActivity.ForwardOutcome?)? = null,
+    publishFailure: (LaunchResult.Failure) -> Unit = { failure -> LaunchFailureBus.publish(failure) },
 ): LaunchResult = runBuiltinLaunchAttempt(
     runtimePacks = BuiltinEngineRegistry.runtimePacks(game.engine, settings),
     ensurePack = { packId -> ensurePack(context, packId) },
@@ -228,20 +232,33 @@ internal suspend fun dispatchBuiltinLaunch(
         if (cmvsToken == null) {
             null
         } else {
-            val error = withContext(NonCancellable) {
-                delayForCmvs(1800)
-                readCmvsFailure(context.filesDir, cmvsToken, dispatchedAt)
-            }
-            if (error == null) {
-                null
-            } else {
-                diagnostics?.cmvsErrorReportedByHost = error.reported
-                diagnostics?.cmvsErrorUnassociated = !error.associated
-                LaunchResult.Failure.CmvsInitFailed(error.code)
+            val callerContext = currentCoroutineContext()
+            when (awaitCmvsForwardOutcome?.invoke()) {
+                PlayerOrientationTrampolineActivity.ForwardOutcome.FAILED ->
+                    LaunchResult.Failure.StartFailed(null)
+                PlayerOrientationTrampolineActivity.ForwardOutcome.CANCELLED -> null
+                PlayerOrientationTrampolineActivity.ForwardOutcome.FORWARDED,
+                null -> {
+                    withContext(NonCancellable) {
+                        delayForCmvs(1800)
+                        val error = readCmvsFailure(context.filesDir, cmvsToken, dispatchedAt)
+                        if (error == null) {
+                            null
+                        } else {
+                            diagnostics?.cmvsErrorReportedByHost = error.reported
+                            diagnostics?.cmvsErrorUnassociated = !error.associated
+                            val failure = LaunchResult.Failure.CmvsInitFailed(error.code)
+                            if (!callerContext.isActive) {
+                                publishFailure(failure)
+                            }
+                            failure
+                        }
+                    }
+                }
             }
         }
     },
-    publishFailure = { failure -> LaunchFailureBus.publish(failure) },
+    publishFailure = publishFailure,
     complete = { complete(onDispatched) },
     classifyFailure = classifyFailure,
     now = now,

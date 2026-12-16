@@ -33,6 +33,9 @@ object AppNotice {
         private val kind: Kind,
     ) {
         fun show() = NoticeCenter.show(context, text, duration, kind)
+
+        internal fun show(onSuppressedWhileLocked: () -> Unit) =
+            NoticeCenter.show(context, text, duration, kind, onSuppressedWhileLocked)
     }
 
     /** [duration] 取 `Toast.LENGTH_SHORT` / `Toast.LENGTH_LONG`：决定驻留时长的基准。 */

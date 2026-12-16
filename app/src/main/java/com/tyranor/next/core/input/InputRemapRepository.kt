@@ -247,7 +247,7 @@ object InputRemapRepository {
         }
         val legacy = InputConfigStore.readLegacyTouchPad(context, gameId) ?: return emptyList()
         // 旧版本（beta ≤ 1.20）存过视口像素坐标，迁移时按旧视口归一化（旧 JS 的一次性迁移）。
-        // 游戏宿主固定 sensorLandscape（见 engine AndroidManifest），故长边 = 宽、短边 = 高。
+        // 游戏宿主固定横屏（见 engine AndroidManifest 与 EnginePlayerOrientation），故长边 = 宽、短边 = 高。
         val metrics = context.resources.displayMetrics
         val profiles = PadProfile.migrateLegacy(
             configJson = legacy.first,

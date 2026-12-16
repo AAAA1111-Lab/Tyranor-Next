@@ -187,6 +187,9 @@ object AppSettingsStore {
     const val KEY_SIDE_RAIL_COLLAPSED = "side_rail_collapsed"
     const val KEY_SIDE_RAIL_STYLE = "side_rail_style"
 
+    /** 播放器启动方向（[PlayerLaunchOrientation.storageValue]）；默认 `auto`。 */
+    const val KEY_PLAYER_LAUNCH_ORIENTATION = "player_launch_orientation"
+
     const val KEY_COVER_SCRAPER_ONLY_MISSING = "cover_scraper_only_missing"
     private const val KEY_SCRAPE_TITLES = "scrape_titles"
     private const val KEY_MISSING_TITLES = "missing_titles_only"
@@ -409,6 +412,11 @@ object AppSettingsStore {
     /** 平板侧栏样式内存态：应用设置切换后主界面即时重组。 */
     val sideRailStyleState: MutableStateFlow<String> = MutableStateFlow(SIDE_RAIL_STYLE_COLLAPSIBLE)
 
+    private val mutablePlayerLaunchOrientation = MutableStateFlow(PlayerLaunchOrientation.AUTO)
+
+    /** 播放器启动方向内存态：供应用设置页订阅展示；启动解析通过 [getPlayerLaunchOrientation] 读取持久化值。 */
+    val playerLaunchOrientationState = mutablePlayerLaunchOrientation.asStateFlow()
+
     /** 引擎页分类显示内存态：设置页切换后引擎页即时重组。 */
     val engineTabsState: MutableStateFlow<Boolean> = MutableStateFlow(DEFAULT_ENGINE_TABS_ENABLED)
 
@@ -500,6 +508,9 @@ object AppSettingsStore {
 
     /** 「显示首页」初始化迁移与读写的串行锁：首次判定落盘与用户手动切换必须互斥。 */
     private val homePageLock = Any()
+
+    /** 播放器启动方向读写的串行锁：设置页 IO 初始化与用户切换必须互斥。 */
+    private val playerLaunchOrientationLock = Any()
 
     /**
      * 隐私设置读写的串行锁：[initPrivacySettings] 可能在 IO 线程执行，与用户在同一时刻
@@ -1287,6 +1298,34 @@ object AppSettingsStore {
 
     private fun normalizeSideRailStyle(style: String?): String =
         if (style == SIDE_RAIL_STYLE_FIXED) SIDE_RAIL_STYLE_FIXED else SIDE_RAIL_STYLE_COLLAPSIBLE
+
+    /** 从持久化加载「播放器启动方向」到内存态（幂等）。 */
+    fun initPlayerLaunchOrientation(c: Context): PlayerLaunchOrientation =
+        synchronized(playerLaunchOrientationLock) {
+            readPlayerLaunchOrientationLocked(c).also { mutablePlayerLaunchOrientation.value = it }
+        }
+
+    /** 读取「播放器启动方向」；缺失、未知或类型损坏时回退 [PlayerLaunchOrientation.AUTO]。 */
+    fun getPlayerLaunchOrientation(c: Context): PlayerLaunchOrientation =
+        synchronized(playerLaunchOrientationLock) {
+            readPlayerLaunchOrientationLocked(c)
+        }
+
+    fun setPlayerLaunchOrientation(c: Context, orientation: PlayerLaunchOrientation) {
+        synchronized(playerLaunchOrientationLock) {
+            prefs(c).edit { putString(KEY_PLAYER_LAUNCH_ORIENTATION, orientation.storageValue) }
+            mutablePlayerLaunchOrientation.value = orientation
+        }
+    }
+
+    private fun readPlayerLaunchOrientationLocked(c: Context): PlayerLaunchOrientation {
+        val raw = try {
+            prefs(c).getString(KEY_PLAYER_LAUNCH_ORIENTATION, null)
+        } catch (_: ClassCastException) {
+            null
+        }
+        return PlayerLaunchOrientation.fromStorage(raw)
+    }
 
     // ---- 隐私设置：Application 启动阶段经 [initPrivacySettings] 一次加载，读写即写即广播 ----
 

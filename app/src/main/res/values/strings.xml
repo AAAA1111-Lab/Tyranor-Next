@@ -111,6 +111,11 @@
     <string name="settings_side_rail_style">侧边栏样式</string>
     <string name="settings_side_rail_style_collapsible">收缩栏</string>
     <string name="settings_side_rail_style_fixed">固定栏</string>
+    <string name="settings_player_launch_orientation">播放器启动方向</string>
+    <string name="settings_player_launch_orientation_summary">启动内置播放器时锁定的横屏方向；运行中的实例在下一次新会话生效</string>
+    <string name="settings_player_launch_orientation_auto">自动（随启动握持）</string>
+    <string name="settings_player_launch_orientation_landscape">标准横屏</string>
+    <string name="settings_player_launch_orientation_reverse_landscape">反向横屏</string>
     <string name="settings_nav_bar_title">导航栏样式</string>
     <string name="settings_nav_bar_classic_md">经典MD</string>
     <string name="settings_nav_bar_liquid_glass">液态玻璃 · 经典</string>

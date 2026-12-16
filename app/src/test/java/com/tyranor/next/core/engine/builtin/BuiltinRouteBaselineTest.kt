@@ -21,14 +21,20 @@ class BuiltinRouteBaselineTest {
     @Test
     fun declaredActivitiesMatchAllGameAndAuxiliaryProcesses() {
         val declared = manifestProcesses()
+        val mainProcessTrampolines = setOf(
+            "com.core.engine.LandscapeLaunchActivity",
+            "com.core.engine.ReverseLandscapeLaunchActivity",
+        )
+        mainProcessTrampolines.forEach { assertEquals(it, "", declared[it]) }
+        val engineHosts = declared - mainProcessTrampolines
         assertEquals(19, routes.map { it.activity }.distinct().size)
         assertEquals(18, routes.map { it.process }.distinct().size)
-        assertEquals(22, declared.size)
-        assertEquals(routes.map { it.activity }.toSet() + auxiliary.map { it.activity }, declared.keys)
-        routes.forEach { assertEquals(it.activity, it.process, declared[it.activity]) }
-        auxiliary.forEach { assertEquals(it.activity, it.process, declared[it.activity]) }
+        assertEquals(22, engineHosts.size)
+        assertEquals(routes.map { it.activity }.toSet() + auxiliary.map { it.activity }, engineHosts.keys)
+        routes.forEach { assertEquals(it.activity, it.process, engineHosts[it.activity]) }
+        auxiliary.forEach { assertEquals(it.activity, it.process, engineHosts[it.activity]) }
         val audit = auxiliary.single { it.role == BuiltinRouteBaseline.Role.AUDIT }
-        assertEquals(Xs4AuditActivity.PROCESS_SUFFIX, declared[audit.activity])
+        assertEquals(Xs4AuditActivity.PROCESS_SUFFIX, engineHosts[audit.activity])
         assertTrue(routes.none { it.process == audit.process })
     }
 

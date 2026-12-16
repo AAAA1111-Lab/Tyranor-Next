@@ -80,10 +80,6 @@ object RuffleExternalEngineModule : ExternalEngineModule {
                 ExternalEngineContract.SETTINGS,
                 buildSettingsJson(request.resolvedSettings?.ruffle),
             )
-            putExtra(
-                ExternalEngineContract.ORIENTATION,
-                ExternalEngineContract.normalizeOrientation(request.orientation),
-            )
             putExtra(ExternalEngineContract.ROOT_URI, request.game.uri)
             putExtra(
                 ExternalEngineContract.LAUNCH_TARGET,

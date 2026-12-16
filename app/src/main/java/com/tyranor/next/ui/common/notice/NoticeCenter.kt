@@ -22,15 +22,24 @@ internal object NoticeCenter : NoticeState(MainNoticeClock, { notice ->
 }) {
     private var nextId = 1L
 
-    fun show(context: Context, text: CharSequence, duration: Int, kind: AppNotice.Kind) {
+    fun show(
+        context: Context,
+        text: CharSequence,
+        duration: Int,
+        kind: AppNotice.Kind,
+        onSuppressedWhileLocked: (() -> Unit)? = null,
+    ) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            MainNoticeClock.handler.post { show(context, text, duration, kind) }
+            MainNoticeClock.handler.post { show(context, text, duration, kind, onSuppressedWhileLocked) }
             return
         }
         // 锁门覆盖期间弹窗槽位被移除、页面 NoticeHost 也停止绘制，最终会走系统 Toast；
         // 系统 Toast 的 z 序在所有应用窗口之上，锁门与 FLAG_SECURE 都盖不住「已导出」这类内容。
         // 锁定时直接丢弃提示；授权、保存等结果可在解锁后由用户重新触发或从页面状态看到。
-        if (AppLockController.lockedState.value) return
+        if (AppLockController.lockedState.value) {
+            onSuppressedWhileLocked?.invoke()
+            return
+        }
         if (!MotionMode.enhanced || !canPresent) {
             Toast.makeText(context, text, duration).show()
             return
@@ -40,10 +49,24 @@ internal object NoticeCenter : NoticeState(MainNoticeClock, { notice ->
         val extra = if (kind == AppNotice.Kind.Failure) 800L else 0L
         val dwell = maxOf(base, 1200L + 55L * text.length).coerceAtMost(5000L) + extra
         show(
-            Notice(nextId++, text.toString(), kind, dwell) {
+            Notice(
+                id = nextId++,
+                text = text.toString(),
+                kind = kind,
+                dwellMillis = dwell,
+                onDiscarded = onSuppressedWhileLocked?.let { onSuppressed ->
+                    {
+                        if (AppLockController.lockedState.value) {
+                            onSuppressed()
+                        }
+                    }
+                },
+            ) {
                 // 入队后到回退期间可能已经上锁：回退路径再检查一次，锁定时丢弃。
                 if (!AppLockController.lockedState.value) {
                     Toast.makeText(appContext, text, duration).show()
+                } else {
+                    onSuppressedWhileLocked?.invoke()
                 }
             },
         )
