@@ -2,6 +2,8 @@
 
 ## 未发布
 
+- 「设置 → 应用设置」新增「播放器启动方向」下拉选项，支持 `自动（随启动握持）`（默认）、`标准横屏` 与 `反向横屏`；启动内置宿主前若当前显示尚未与目标横屏一致，先通过纯黑无历史方向蹦床完成旋转再无动画拉起清单声明 `locked` 的宿主（同步补齐 SoftPAL `setRequestedOrientation` 拦截），避免手动反向横屏启动时出现二次翻转、启动动画首帧倒置或弹窗期延迟旋转崩溃；并同步向 Ren'Py（8.5 及以下）/ RPG Maker RGSS / Ruffle 写入 `orientation` extra（最终方向取决于目标宿主）。
+
 - krkrsdl3 升级到 `native-arm64-8b08627-2`：改为无 SDL3 的原生单库 `libkrkrsdl3.so`，TYN 使用 `NativeEngineActivity`/`RendererArgs`/`EngineSurfaceStartupController` 接入 Rust 会话语义、wgpu `EngineOutput` 与 `SoftwareOutput` 回退；最低 Android 10（API 29），API 28 及以下继续回落 Kirikiroid2。旧双库入口、SDL3 Java 胶水和 GLES 图形桥已移除；krkrsdl3 的 GLES 画质滤镜暂不适用（保留已保存链）。
 - 新增[过时 API 与旧写法审计](docs/过时API与旧写法审计.md)，列出引擎 Java 弃用警告、App 与 Web 脚本的兼容分支及迁移建议。
 

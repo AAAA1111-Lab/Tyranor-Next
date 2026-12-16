@@ -2,6 +2,7 @@ package com.core.engine
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -103,7 +104,7 @@ object EnginePlayerOrientation {
             resolved
         }
         applySetter(target)
-        return target
+        return synchronized(activityLocks) { activityLocks[key] ?: target }
     }
 
     internal fun saveLockedState(
@@ -225,7 +226,7 @@ object EnginePlayerOrientation {
     fun applyLocked(activity: Activity): Int {
         val target = resolveForActivity(activity)
         applySafely(activity, target) { activity.setRequestedOrientation(it) }
-        return target
+        return synchronized(activityLocks) { activityLocks[activity] ?: target }
     }
 
     /**
@@ -265,13 +266,53 @@ object EnginePlayerOrientation {
     }
 
     /**
+     * 判断当前物理显示是否已与目标单向横屏方向（`0` 或 `8`）一致。
+     * 旋转角不可得时返回 `true`（如无显示上下文的测试环境），避免阻断直接启动。
+     */
+    @JvmStatic
+    fun isDisplayAligned(context: Context, targetOrientation: Int): Boolean {
+        val display = resolveDisplay(context)
+        val rotation = runCatching { display?.rotation }.getOrNull() ?: return true
+        val isDisplayLandscape = isPhysicalDisplayLandscape(context, display)
+            ?: (context.resources?.configuration?.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        return isDisplayAlignedWithTarget(targetOrientation, isDisplayLandscape, rotation)
+    }
+
+    internal fun isDisplayAlignedWithTarget(
+        targetOrientation: Int,
+        isDisplayLandscape: Boolean,
+        displayRotation: Int,
+    ): Boolean {
+        if (!isDisplayLandscape) return false
+        val current = landscapeOrientationForDisplay(Configuration.ORIENTATION_LANDSCAPE, displayRotation)
+        return current == normalizeLandscapeOrientation(targetOrientation)
+    }
+
+    internal fun isLandscapeDimensions(width: Int, height: Int): Boolean? =
+        if (width > 0 && height > 0) width >= height else null
+
+    internal fun findActivity(context: Context?): Activity? {
+        var current = context
+        var depth = 0
+        while (current is ContextWrapper && depth < 16) {
+            if (current is Activity) return current
+            val base = current.baseContext
+            if (base === current) return null
+            current = base
+            depth += 1
+        }
+        return current as? Activity
+    }
+
+    /**
      * 解析用于方向判定的默认显示；`activity.display`（R+）优先，缺失或失败时回落
      * [DisplayManager] 的默认显示。app 侧方向监测与本类共用该实现（P3-2 收口）。
      */
     @JvmStatic
     fun resolveDisplay(context: Context): Display? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && context is Activity) {
-            runCatching { context.display }.getOrNull()?.let { return it }
+        val activity = findActivity(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && activity != null) {
+            runCatching { activity.display }.getOrNull()?.let { return it }
         }
         return runCatching {
             context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
@@ -279,19 +320,23 @@ object EnginePlayerOrientation {
     }
 
     /**
-     * 判定默认显示的物理横竖（真实显示宽 > 高）；先取 `maximumWindowMetrics`（R+），
-     * 失败再退 `getRealMetrics`，两者都不可信时返回 null（调用方回落 configuration 判定）。
+     * 判定默认显示的物理横竖（真实显示宽 >= 高，与蹦床窗口尺寸判定一致，避免折叠屏正方形
+     * 展开态恒判未对齐）；API 30+ 仅对 Activity 上下文查询 `maximumWindowMetrics`（避免非
+     * Activity Context 触发 StrictMode `IncorrectContextUseViolation`），其余路径回落
+     * `getRealMetrics`，两者都不可信时返回 null（调用方回落 configuration 判定）。
      * app 侧方向监测与本类共用该实现（P3-2 收口）。
      */
     @JvmStatic
     fun isPhysicalDisplayLandscape(context: Context, display: Display?): Boolean? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wmContext = if (context is Activity) context else (context.applicationContext ?: context)
-            val bounds = runCatching {
-                wmContext.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
-            }.getOrNull()
-            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
-                return bounds.width() > bounds.height()
+            val activity = findActivity(context)
+            if (activity != null) {
+                val bounds = runCatching {
+                    activity.getSystemService(WindowManager::class.java)?.maximumWindowMetrics?.bounds
+                }.getOrNull()
+                if (bounds != null) {
+                    isLandscapeDimensions(bounds.width(), bounds.height())?.let { return it }
+                }
             }
         }
         if (display == null) return null
@@ -299,45 +344,71 @@ object EnginePlayerOrientation {
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             display.getRealMetrics(metrics)
-            if (metrics.widthPixels > 0 && metrics.heightPixels > 0) {
-                metrics.widthPixels > metrics.heightPixels
-            } else {
-                null
-            }
+            isLandscapeDimensions(metrics.widthPixels, metrics.heightPixels)
         }.getOrNull()
     }
 
     /**
      * 安全执行方向设置：只吞 [RuntimeException] 家族（受限窗口/非全屏/宿主覆写实现的失败
      * 均属该家族，方向锁定失败不阻断宿主启动）；若首次以反向横屏锁定失败，二次退回
-     * [ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE] 重试一次，防止在清单已放开 `sensorLandscape`
-     * 的受限 ROM 上退化为运行期随传感器自由旋转。[Error] 原样传播。
+     * [ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE] 重试一次，防止在清单声明 `locked`
+     * 的受限 ROM 上未能收敛到具体横屏方向。所有尝试均失败时触发 [onAllAttemptsFailed]
+     * 告警回调并返回 `false`。[Error] 原样传播。
      */
     @JvmStatic
+    @JvmOverloads
     internal fun applyOrientationSafely(
         orientation: Int,
         setter: (Int) -> Unit,
         onSwallowed: (Int, RuntimeException) -> Unit,
-    ) {
+        onAllAttemptsFailed: (Int) -> Unit = {},
+        onFallbackSucceeded: (Int) -> Unit = {},
+    ): Boolean {
         try {
             setter(orientation)
+            return true
         } catch (failure: RuntimeException) {
             onSwallowed(orientation, failure)
             if (orientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
                 try {
                     setter(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+                    onFallbackSucceeded(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+                    return true
                 } catch (fallbackFailure: RuntimeException) {
                     onSwallowed(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, fallbackFailure)
                 }
             }
+            onAllAttemptsFailed(orientation)
+            return false
         }
     }
 
-    private fun applySafely(activity: Activity, orientation: Int, setter: (Int) -> Unit) {
-        applyOrientationSafely(orientation, setter) { target, failure ->
-            Log.w(TAG, "apply orientation ($target) failed for ${activity.javaClass.simpleName}", failure)
-        }
-    }
+    private fun applySafely(activity: Activity, orientation: Int, setter: (Int) -> Unit): Boolean =
+        applyOrientationSafely(
+            orientation = orientation,
+            setter = setter,
+            onSwallowed = { target, failure ->
+                val configOrientation = runCatching { activity.resources?.configuration?.orientation }.getOrNull()
+                Log.w(
+                    TAG,
+                    "apply orientation ($target) failed for ${activity.javaClass.simpleName} (configOrientation=$configOrientation)",
+                    failure,
+                )
+            },
+            onAllAttemptsFailed = { target ->
+                val configOrientation = runCatching { activity.resources?.configuration?.orientation }.getOrNull()
+                Log.w(
+                    TAG,
+                    "all orientation lock attempts exhausted for ${activity.javaClass.simpleName} " +
+                        "(target=$target, configOrientation=$configOrientation); relying on manifest locked fallback",
+                )
+            },
+            onFallbackSucceeded = { fallback ->
+                synchronized(activityLocks) {
+                    activityLocks[activity] = fallback
+                }
+            },
+        )
 
     private fun currentDisplayLandscapeOrientation(activity: Activity): Int {
         val display = resolveDisplay(activity)

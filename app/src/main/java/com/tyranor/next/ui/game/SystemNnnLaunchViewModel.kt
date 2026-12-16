@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.tyranor.next.core.game.launch.EngineLauncher
 import com.tyranor.next.core.game.launch.LaunchResult
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.i18n.AppLocaleController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -26,13 +27,14 @@ internal class SystemNnnLaunchViewModel : ViewModel() {
 
     fun launch(context: Context, game: ScanGame) {
         if (activeUri != null) return
+        val inMultiWindowMode = AppLocaleController.findActivity(context)?.isInMultiWindowMode
         val app = context.applicationContext
         activeUri = game.uri
         completion = null
         job = viewModelScope.launch {
             var result: LaunchResult? = null
             try {
-                result = EngineLauncher.launch(app, game)
+                result = EngineLauncher.launch(app, game, inMultiWindowMode = inMultiWindowMode)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

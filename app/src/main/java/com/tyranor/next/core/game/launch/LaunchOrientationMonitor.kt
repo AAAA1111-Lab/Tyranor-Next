@@ -1,5 +1,6 @@
 package com.tyranor.next.core.game.launch
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -9,16 +10,24 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
 import android.view.OrientationEventListener
 import android.view.Surface
+import androidx.activity.ComponentActivity
+import androidx.core.app.MultiWindowModeChangedInfo
+import androidx.core.util.Consumer
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.core.engine.EnginePlayerOrientation
+import com.core.engine.PlayerOrientationTrampolineActivity
+import com.tyranor.next.core.settings.AppSettingsStore
+import com.tyranor.next.core.settings.PlayerLaunchOrientation
+import java.util.WeakHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -76,12 +85,64 @@ object LaunchOrientationMonitor {
     )
 
     private val installed = AtomicBoolean(false)
+    private val lifecycleCallbacksRegistered = AtomicBoolean(false)
+    private val displayListenerRegistered = AtomicBoolean(false)
     private val sensorState = AtomicReference(SensorState())
     private val displayStateCache = AtomicReference<DisplayCache?>(null)
+    private val latestInMultiWindowMode = AtomicReference<Boolean?>(null)
 
     /** 仅应在主进程 `Application.onCreate` 调用；幂等且在异常设备上静默降级。 */
     fun install(application: Application) {
         if (!installed.compareAndSet(false, true)) return
+        if (lifecycleCallbacksRegistered.compareAndSet(false, true)) {
+            val multiWindowListeners = WeakHashMap<ComponentActivity, Consumer<MultiWindowModeChangedInfo>>()
+            application.registerActivityLifecycleCallbacks(
+                object : Application.ActivityLifecycleCallbacks {
+                    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                        if (activity is PlayerOrientationTrampolineActivity) return
+                        captureMultiWindowMode(activity)
+                        if (activity is ComponentActivity) {
+                            val listener = Consumer<MultiWindowModeChangedInfo> { info ->
+                                latestInMultiWindowMode.set(info.isInMultiWindowMode)
+                            }
+                            val registered = runCatching {
+                                activity.addOnMultiWindowModeChangedListener(listener)
+                            }.isSuccess
+                            if (registered) {
+                                multiWindowListeners.put(activity, listener)?.let { previous ->
+                                    runCatching { activity.removeOnMultiWindowModeChangedListener(previous) }
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onActivityStarted(activity: Activity) {
+                        if (activity is PlayerOrientationTrampolineActivity) return
+                        captureMultiWindowMode(activity)
+                    }
+
+                    override fun onActivityResumed(activity: Activity) {
+                        if (activity is PlayerOrientationTrampolineActivity) return
+                        captureMultiWindowMode(activity)
+                    }
+
+                    override fun onActivityPaused(activity: Activity) = Unit
+
+                    override fun onActivityStopped(activity: Activity) = Unit
+
+                    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+                    override fun onActivityDestroyed(activity: Activity) {
+                        if (activity is PlayerOrientationTrampolineActivity) return
+                        if (activity is ComponentActivity) {
+                            multiWindowListeners.remove(activity)?.let { listener ->
+                                runCatching { activity.removeOnMultiWindowModeChangedListener(listener) }
+                            }
+                        }
+                    }
+                },
+            )
+        }
         val appContext = application.applicationContext
         val registerOnMain = Runnable {
             val sensorListener = runCatching {
@@ -104,7 +165,6 @@ object LaunchOrientationMonitor {
                 installed.set(false)
                 return@Runnable
             }
-            registerDisplayStateInvalidationListener(appContext)
             val observer = object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
                     runCatching {
@@ -123,6 +183,8 @@ object LaunchOrientationMonitor {
             if (!attached) {
                 runCatching { sensorListener.disable() }
                 installed.set(false)
+            } else if (displayListenerRegistered.compareAndSet(false, true)) {
+                registerDisplayStateInvalidationListener(appContext)
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -159,11 +221,23 @@ object LaunchOrientationMonitor {
     /**
      * 判定本次拉起播放器应使用的具体单向横屏常量（`0` 或 `8`）。
      *
-     * 优先信任当前物理显示已处于横屏时的旋转角；若当前尚处于竖屏（如系统锁定自动旋转），
-     * 则结合主进程前台监听到的设备倾角（或瞬时加速度计采样）判断正/反横屏，
+     * 手动指定 [PlayerLaunchOrientation.LANDSCAPE] 或 [PlayerLaunchOrientation.REVERSE_LANDSCAPE]
+     * 时直接返回对应常量；[PlayerLaunchOrientation.AUTO] 时优先信任当前物理显示已处于横屏时的
+     * 旋转角，若当前尚处于竖屏则结合前台监听到的设备倾角（或瞬时加速度计采样）判断正/反横屏，
      * 无法区分时回落标准横屏。
      */
-    fun resolvePlayerOrientation(context: Context): Int {
+    fun resolvePlayerOrientation(context: Context): Int =
+        resolveForPreference(AppSettingsStore.getPlayerLaunchOrientation(context)) {
+            resolveAutoPlayerOrientation(context)
+        }
+
+    internal fun resolveForPreference(
+        preference: PlayerLaunchOrientation,
+        autoResolver: () -> Int,
+    ): Int = preference.fixedActivityOrientation
+        ?: EnginePlayerOrientation.normalizeLandscapeOrientation(autoResolver())
+
+    private fun resolveAutoPlayerOrientation(context: Context): Int {
         val displayState = readDisplayState(context)
         if (displayState.orientation == Configuration.ORIENTATION_LANDSCAPE) {
             return resolveOrientationFromSignals(
@@ -237,9 +311,21 @@ object LaunchOrientationMonitor {
         return if (nowMs - snapshot.landscapeAtMs <= SENSOR_STALE_MS) recorded else null
     }
 
+    private fun captureMultiWindowMode(activity: Activity) {
+        latestInMultiWindowMode.set(runCatching { activity.isInMultiWindowMode }.getOrNull())
+    }
+
+    /** 返回主线程最近一次 Activity 生命周期回调采集到的多窗口状态；尚未采集时返回 null。 */
+    fun currentInMultiWindowMode(): Boolean? = latestInMultiWindowMode.get()
+
+    internal fun recordMultiWindowModeForTest(inMultiWindowMode: Boolean?) {
+        latestInMultiWindowMode.set(inMultiWindowMode)
+    }
+
     internal fun resetForTest() {
         sensorState.set(SensorState())
         displayStateCache.set(null)
+        latestInMultiWindowMode.set(null)
     }
 
     /**

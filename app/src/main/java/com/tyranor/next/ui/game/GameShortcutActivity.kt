@@ -69,7 +69,7 @@ class GameShortcutActivity : ComponentActivity() {
                         }
                     }
                     if (systemNnnLaunch.activeUri != game.uri && systemNnnLaunch.completion?.uri != game.uri) {
-                        systemNnnLaunch.launch(applicationContext, game)
+                        systemNnnLaunch.launch(this@GameShortcutActivity, game)
                     }
                     val done = snapshotFlow { systemNnnLaunch.completion }.filterNotNull().first { it.uri == game.uri }
                     done.result?.userMessage(localizedContext)?.let {

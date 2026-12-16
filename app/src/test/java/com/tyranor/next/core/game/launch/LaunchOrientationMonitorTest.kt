@@ -6,13 +6,19 @@ import android.view.OrientationEventListener
 import android.view.Surface
 import com.core.engine.EnginePlayerOrientation
 import com.tyranor.next.core.engine.external.ExternalEngineContract
+import com.tyranor.next.core.settings.AppSettingsStore
+import com.tyranor.next.core.settings.PlayerLaunchOrientation
+import com.tyranor.next.testing.InMemoryPreferencesContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Test
+import org.w3c.dom.Element
 
 class LaunchOrientationMonitorTest {
     @Before
@@ -23,6 +29,7 @@ class LaunchOrientationMonitorTest {
     @After
     fun tearDown() {
         LaunchOrientationMonitor.resetForTest()
+        AppSettingsStore.initPlayerLaunchOrientation(InMemoryPreferencesContext())
     }
 
     @Test
@@ -312,5 +319,102 @@ class LaunchOrientationMonitorTest {
             OrientationEventListener.ORIENTATION_UNKNOWN,
             LaunchOrientationMonitor.degreesFromAccelerometer(0f, 0f, 5f),
         )
+    }
+
+    @Test
+    fun manualPreferenceShortCircuitsAutoDetectionAndReadsStorageDirectly() {
+        var autoCalls = 0
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            LaunchOrientationMonitor.resolveForPreference(PlayerLaunchOrientation.LANDSCAPE) {
+                autoCalls += 1
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            },
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            LaunchOrientationMonitor.resolveForPreference(PlayerLaunchOrientation.REVERSE_LANDSCAPE) {
+                autoCalls += 1
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            },
+        )
+        assertEquals(0, autoCalls)
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            LaunchOrientationMonitor.resolveForPreference(PlayerLaunchOrientation.AUTO) {
+                autoCalls += 1
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            },
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            LaunchOrientationMonitor.resolveForPreference(PlayerLaunchOrientation.AUTO) {
+                autoCalls += 1
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            },
+        )
+        assertEquals(2, autoCalls)
+
+        val context = InMemoryPreferencesContext()
+        AppSettingsStore.setPlayerLaunchOrientation(context, PlayerLaunchOrientation.REVERSE_LANDSCAPE)
+        AppSettingsStore.initPlayerLaunchOrientation(InMemoryPreferencesContext())
+        assertEquals(PlayerLaunchOrientation.AUTO, AppSettingsStore.playerLaunchOrientationState.value)
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            LaunchOrientationMonitor.resolvePlayerOrientation(context),
+        )
+        // 先注入反向横屏样本，确保下方 LANDSCAPE 断言真正验证了手动短路，而非自动检测默认回落。
+        LaunchOrientationMonitor.recordSensorSample(
+            degrees = 90,
+            nowMs = 1_000L,
+            naturalIsLandscape = false,
+        )
+        AppSettingsStore.setPlayerLaunchOrientation(context, PlayerLaunchOrientation.LANDSCAPE)
+        AppSettingsStore.initPlayerLaunchOrientation(InMemoryPreferencesContext())
+        assertEquals(PlayerLaunchOrientation.AUTO, AppSettingsStore.playerLaunchOrientationState.value)
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            LaunchOrientationMonitor.resolvePlayerOrientation(context),
+        )
+    }
+
+    @Test
+    fun currentInMultiWindowModeReturnsLatestMainThreadSnapshot() {
+        assertNull(LaunchOrientationMonitor.currentInMultiWindowMode())
+
+        LaunchOrientationMonitor.recordMultiWindowModeForTest(true)
+        assertEquals(true, LaunchOrientationMonitor.currentInMultiWindowMode())
+
+        LaunchOrientationMonitor.recordMultiWindowModeForTest(false)
+        assertEquals(false, LaunchOrientationMonitor.currentInMultiWindowMode())
+
+        LaunchOrientationMonitor.recordMultiWindowModeForTest(null)
+        assertNull(LaunchOrientationMonitor.currentInMultiWindowMode())
+
+        LaunchOrientationMonitor.recordMultiWindowModeForTest(true)
+        LaunchOrientationMonitor.resetForTest()
+        assertNull(LaunchOrientationMonitor.currentInMultiWindowMode())
+    }
+
+    @Test
+    fun singleInstanceHostProcessesMatchesEngineManifest() {
+        val manifest = listOf(
+            File("../engine/src/main/AndroidManifest.xml"),
+            File("engine/src/main/AndroidManifest.xml"),
+        ).first { it.isFile }
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+        val document = factory.newDocumentBuilder().parse(manifest)
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val activities = document.getElementsByTagName("activity")
+        val manifestHosts = linkedMapOf<String, String>()
+        for (i in 0 until activities.length) {
+            val element = activities.item(i) as? Element ?: continue
+            if (element.getAttributeNS(androidNs, "launchMode") == "singleInstance") {
+                val name = element.getAttributeNS(androidNs, "name")
+                val process = element.getAttributeNS(androidNs, "process")
+                manifestHosts[name] = process
+            }
+        }
+        assertEquals(manifestHosts, EngineLauncher.SINGLE_INSTANCE_HOST_PROCESSES)
     }
 }

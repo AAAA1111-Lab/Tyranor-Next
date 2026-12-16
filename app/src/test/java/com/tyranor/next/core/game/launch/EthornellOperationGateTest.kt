@@ -1,7 +1,10 @@
 package com.tyranor.next.core.game.launch
 
-import com.tyranor.next.core.game.save.EthornellSaveCapability
+import android.content.Context
+import android.content.ContextWrapper
+import com.core.engine.PlayerOrientationTrampolineActivity
 import com.core.ethornell.EthornellDispatchRegistry
+import com.tyranor.next.core.game.save.EthornellSaveCapability
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -128,5 +131,31 @@ class EthornellOperationGateTest {
         assertEquals("afterCancel", order.last())
         assertTrue(EthornellOperationGate.tryExclusive { order += "cleanup" })
         assertEquals("cleanup", order.last())
+    }
+
+    @Test fun trampolinePendingHandoffMarksGateBusyAndClearReleasesShortCircuit() {
+        val token = "test-ethornell-trampoline-handoff"
+        val files = temporary.newFolder()
+        var filesDirChecked = false
+        val probeContext: Context = object : ContextWrapper(null) {
+            override fun getFilesDir(): File {
+                filesDirChecked = true
+                return files
+            }
+        }
+        try {
+            PlayerOrientationTrampolineActivity.markPendingHandoff(token)
+            assertTrue(PlayerOrientationTrampolineActivity.hasPendingHandoff())
+            assertTrue(EthornellOperationGate.isBusy(probeContext))
+            assertFalse(filesDirChecked)
+
+            PlayerOrientationTrampolineActivity.clearPendingHandoff(token)
+            assertFalse(PlayerOrientationTrampolineActivity.hasPendingHandoff())
+            // Clearing handoff releases the trampoline short-circuit so isBusy proceeds to filesDir/snapshot.
+            EthornellOperationGate.isBusy(probeContext)
+            assertTrue(filesDirChecked)
+        } finally {
+            PlayerOrientationTrampolineActivity.clearPendingHandoff(token)
+        }
     }
 }

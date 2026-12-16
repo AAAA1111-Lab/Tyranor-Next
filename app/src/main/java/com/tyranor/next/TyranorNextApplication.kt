@@ -6,35 +6,43 @@ import android.os.Build
 import android.os.Looper
 import android.util.Log
 import android.webkit.WebView
+import android.widget.Toast
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Configuration
 import bridge.PrimaryStorageRoot
 import com.core.diagnostics.Diagnostics
+import com.core.engine.PlayerOrientationTrampolineActivity
 import com.tyranor.next.core.diagnostics.DiagnosticExits
 import com.tyranor.next.core.engine.runtime.RuntimeModuleSettingPathResolver
+import com.tyranor.next.core.game.launch.EngineLauncher
+import com.tyranor.next.core.game.launch.LaunchFailureBus
 import com.tyranor.next.core.game.launch.LaunchOrientationMonitor
-import com.tyranor.next.core.game.save.GameSaveManager
-import com.tyranor.next.core.game.storage.GameLibraryRepository
-import com.tyranor.next.core.process.AppProcess
-import com.tyranor.next.core.game.save.sync.SaveSyncRuntime
+import com.tyranor.next.core.game.launch.LaunchResult
 import com.tyranor.next.core.game.playtime.GamePlaytimeRepository
 import com.tyranor.next.core.game.playtime.GamePlaytimeRuntime
 import com.tyranor.next.core.game.playtime.RuntimeModulePlaytimeRefresh
+import com.tyranor.next.core.game.save.GameSaveManager
+import com.tyranor.next.core.game.save.sync.SaveSyncRuntime
+import com.tyranor.next.core.game.shortcut.orphanBackgroundCropsAtStartup
+import com.tyranor.next.core.game.shortcut.releaseBackgroundImage
+import com.tyranor.next.core.game.storage.GameLibraryRepository
+import com.tyranor.next.core.i18n.AppLocaleController
 import com.tyranor.next.core.privacy.AppLockController
 import com.tyranor.next.core.privacy.prewarmDeviceCredentialAvailability
+import com.tyranor.next.core.process.AppProcess
 import com.tyranor.next.core.settings.AppIconSwitcher
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.core.settings.EngineSettingsStore
-import com.tyranor.next.core.game.shortcut.orphanBackgroundCropsAtStartup
-import com.tyranor.next.core.game.shortcut.releaseBackgroundImage
-import com.tyranor.next.theme.BackgroundImageCache
-import com.tyranor.next.ui.common.trimSharedVectorRasterCache
 import com.tyranor.next.core.settings.PrefsRenameMigration
 import com.tyranor.next.core.updater.BackgroundUpdateWorker
 import com.tyranor.next.core.updater.GitHubUpdateChecker
 import com.tyranor.next.core.updater.UpdateNotificationManager
+import com.tyranor.next.theme.BackgroundImageCache
+import com.tyranor.next.ui.common.notice.AppNotice
+import com.tyranor.next.ui.common.trimSharedVectorRasterCache
+import com.tyranor.next.ui.common.userMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +111,13 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
             // 与其余主进程能力同口径安装方向监听（引擎子进程 processName 已知会返回 false；
             // API 26/27 进程列表不可得时仍按主进程安装，避免反向横屏能力静默失效）。
             LaunchOrientationMonitor.install(this)
+            PlayerOrientationTrampolineActivity.setForwardFailureListener {
+                // 不向用户暴露异常原文：异常详情由引擎侧记入诊断日志，UI 统一展示本地化 launch_failed。
+                dispatchBackgroundLaunchFailure(LaunchResult.Failure.StartFailed(null))
+            }
+            EngineLauncher.setBackgroundFailureNotifier { failure ->
+                dispatchBackgroundLaunchFailure(failure)
+            }
             // commit 失败时 OnboardingPreferences 保留基于旧数据的内存快照：存量用户仍直接进入主界面，
             // 新安装用户仍显示引导；下一次启动或完成引导时会再次尝试落盘。
             AppSettingsStore.initializeOnboarding(this)
@@ -173,6 +188,21 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
             }
             ProcessLifecycleOwner.get().lifecycle.addObserver(this)
         }
+    }
+
+    private fun dispatchBackgroundLaunchFailure(failure: LaunchResult.Failure) {
+        LaunchFailureBus.dispatchOrFallback(
+            value = failure,
+            isLocked = {
+                AppLockController.lockedState.value || AppLockController.willRequireUnlockOnEntering()
+            },
+            showNotice = { onSuppressedWhileLocked ->
+                val localized = AppLocaleController.wrap(this)
+                val message = failure.userMessage(localized) ?: localized.getString(R.string.launch_failed)
+                AppNotice.makeText(localized, message, Toast.LENGTH_LONG, AppNotice.Kind.Failure)
+                    .show(onSuppressedWhileLocked)
+            },
+        )
     }
 
     /** 主线程调用；进程内只预热一次。 */

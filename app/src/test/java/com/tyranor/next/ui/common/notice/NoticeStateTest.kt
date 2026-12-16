@@ -18,8 +18,12 @@ class NoticeStateTest {
     private fun host(page: Any = Any(), overlay: Boolean = false, cover: Boolean = false, resumed: Boolean = true) =
         NoticeHostEntry(page, overlay, cover).also { state.register(it, resumed) }
 
-    private fun show(text: String, kind: Kind = Kind.Info, dwell: Long = 2000) =
-        Notice(nextId++, text, kind, dwell) { fallbacks.add(text) }.also(state::show)
+    private fun show(
+        text: String,
+        kind: Kind = Kind.Info,
+        dwell: Long = 2000,
+        onDiscarded: (() -> Unit)? = null,
+    ) = Notice(nextId++, text, kind, dwell, onDiscarded) { fallbacks.add(text) }.also(state::show)
 
     private val draw get() = checkNotNull(state.render)
 
@@ -316,6 +320,111 @@ class NoticeStateTest {
         assertTrue(state.exiting)
         assertSame(root, state.drawing)
         assertTrue(fallbacks.isEmpty())
+    }
+
+    @Test fun discardedNoticesInvokeOnDiscardedWithoutFallbackOnReplacementCoverLeaveAndClear() {
+        val discarded = mutableListOf<String>()
+
+        show("failure", Kind.Failure, 2800, onDiscarded = { discarded.add("failure") })
+        show("queued-replace", onDiscarded = { discarded.add("queued-replace") })
+        show("queued-replace-no-cb")
+        clock.advance(1200)
+        show("replacement")
+        assertEquals(listOf("queued-replace"), discarded)
+        assertTrue(fallbacks.isEmpty())
+
+        discarded.clear()
+        show("failure-2", Kind.Failure, 2800, onDiscarded = { discarded.add("failure-2") })
+        show("queued-cover", onDiscarded = { discarded.add("queued-cover") })
+        show("queued-cover-no-cb")
+        host(overlay = true, cover = true)
+        assertEquals(listOf("failure-2", "queued-cover"), discarded)
+        assertTrue(fallbacks.isEmpty())
+        assertNull(state.displayed)
+
+        discarded.clear()
+        val page = host()
+        show("failure-3", Kind.Failure, 2800, onDiscarded = { discarded.add("failure-3") })
+        show("queued-leave", onDiscarded = { discarded.add("queued-leave") })
+        show("queued-leave-no-cb")
+        clock.advance(350)
+        state.setResumed(page, false)
+        assertEquals(listOf("queued-leave"), discarded)
+        assertTrue(fallbacks.isEmpty())
+
+        discarded.clear()
+        val page2 = host()
+        show("failure-4", Kind.Failure, 2800, onDiscarded = { discarded.add("failure-4") })
+        show("queued-clear", onDiscarded = { discarded.add("queued-clear") })
+        show("queued-clear-no-cb")
+        state.clear()
+        assertEquals(listOf("failure-4", "queued-clear"), discarded)
+        assertTrue(fallbacks.isEmpty())
+        assertNull(state.displayed)
+        state.unregister(page2)
+    }
+
+    @Test fun fullQueueEvictionInvokesOnDiscardedWithoutFallback() {
+        val discarded = mutableListOf<String>()
+        show("failure", Kind.Failure, 2800, onDiscarded = { discarded.add("failure") })
+        show("one", onDiscarded = { discarded.add("one") })
+        show("two", onDiscarded = { discarded.add("two") })
+        assertTrue(discarded.isEmpty())
+        assertTrue(fallbacks.isEmpty())
+
+        show("three", onDiscarded = { discarded.add("three") })
+        assertEquals(listOf("one"), discarded)
+        assertTrue(fallbacks.isEmpty())
+
+        // 未提供 onDiscarded 的项被满队驱逐时也不会误触发 fallback。
+        show("four")
+        show("five")
+        show("six")
+        assertEquals(listOf("one", "two", "three"), discarded)
+        assertTrue(fallbacks.isEmpty())
+    }
+
+    @Test fun clearDuringExitDoesNotInvokeDisplayedOnDiscarded() {
+        var discarded = 0
+        show("A", onDiscarded = { discarded++ })
+        tap()
+        assertTrue(state.exiting)
+        assertEquals("A", state.displayed?.text)
+
+        state.clear()
+        assertNull(state.displayed)
+        assertEquals(0, discarded)
+        assertTrue(fallbacks.isEmpty())
+    }
+
+    @Test fun frontCoverDiscardsDisplayedFailureNoticeOnce() {
+        var discarded = 0
+        var fallbackCalls = 0
+        Notice(
+            id = nextId++,
+            text = "launch-failed",
+            kind = Kind.Failure,
+            dwellMillis = 2800,
+            onDiscarded = { discarded++ },
+        ) {
+            fallbackCalls++
+        }.also(state::show)
+
+        assertFalse(state.exiting)
+        assertEquals("launch-failed", state.displayed?.text)
+
+        val lockCover = host(overlay = true, cover = true)
+        assertEquals(1, discarded)
+        assertEquals(0, fallbackCalls)
+        assertNull(state.displayed)
+        assertFalse(state.canPresent)
+
+        // 后续清理与解锁卸载不会重复触发 onDiscarded。
+        state.clear()
+        state.unregister(lockCover)
+        clock.advance(5000)
+        assertEquals(1, discarded)
+        assertEquals(0, fallbackCalls)
     }
 
     private class FakeClock : NoticeClock {

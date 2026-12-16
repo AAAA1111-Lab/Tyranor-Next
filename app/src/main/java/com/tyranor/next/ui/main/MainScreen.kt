@@ -56,6 +56,7 @@ import androidx.compose.ui.zIndex
 import androidx.annotation.StringRes
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kyant.backdrop.Backdrop
@@ -63,10 +64,12 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.tyranor.next.R
-import com.tyranor.next.core.game.launch.EngineLauncher
 import com.tyranor.next.core.engine.runtime.RuntimeModuleBindings
 import com.tyranor.next.core.engine.runtime.RuntimeModuleRegistry
+import com.tyranor.next.core.game.launch.EngineLauncher
+import com.tyranor.next.core.game.launch.LaunchFailureBus
 import com.tyranor.next.core.i18n.AppLocaleController
+import com.tyranor.next.core.privacy.AppLockController
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.theme.AppThemeColors
 import com.tyranor.next.theme.MiuixSettingsTheme
@@ -95,7 +98,6 @@ import com.tyranor.next.ui.common.FloatingNavOutsideTapBridge
 import com.tyranor.next.ui.common.observeFloatingNavOutsideTaps
 import com.tyranor.next.ui.common.LaunchErrorDialog
 import com.tyranor.next.ui.common.LaunchErrorState
-import com.tyranor.next.core.game.launch.LaunchFailureBus
 import com.tyranor.next.ui.common.LiquidGlassNavigationBar
 import com.tyranor.next.ui.common.NavigationTabIcon
 import com.tyranor.next.ui.common.effectiveNavStyle
@@ -168,11 +170,17 @@ fun MainScreen(
   val context = LocalContext.current
   RefreshRuntimeModulePlaytime()
   var globalLaunchError by remember { mutableStateOf<LaunchErrorState?>(null) }
+  val appLocked by AppLockController.lockedState.collectSettingAsState()
+  LifecycleStartEffect(Unit) {
+    LaunchFailureBus.attachObserver()
+    onStopOrDispose { LaunchFailureBus.detachObserver() }
+  }
   val busFailure by LaunchFailureBus.failure.collectAsStateWithLifecycle()
-  LaunchedEffect(busFailure) {
-    busFailure?.let {
-      globalLaunchError = it.toErrorState(context)
-      LaunchFailureBus.clear()
+  LaunchedEffect(busFailure, appLocked) {
+    if (!appLocked && busFailure != null) {
+      LaunchFailureBus.consumePending()?.let {
+        globalLaunchError = it.toErrorState(context)
+      }
     }
   }
   // 「显示首页」开关（应用设置，默认关；老用户升级自动保留开）：关闭后首页不参与导航，游戏页作为第一页
