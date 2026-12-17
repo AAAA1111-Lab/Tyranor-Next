@@ -56,7 +56,7 @@ import com.tyranor.next.ui.common.motion.skipDrawWhenHidden
 import com.tyranor.next.ui.common.collectSettingAsState
 import com.tyranor.next.ui.common.effectiveNavStyle
 import com.tyranor.next.ui.common.glass.GlassShaderSupport
-import com.tyranor.next.ui.common.isSideRailLayout
+import com.tyranor.next.ui.common.isSideRailRendered
 import com.tyranor.next.ui.common.motion.LocalPageDepth
 import com.tyranor.next.ui.common.motion.ProvideMotionEnvironment
 import com.tyranor.next.ui.common.motion.ProvideSceneVisibility
@@ -134,6 +134,7 @@ class MainActivity : FragmentActivity() {
     // 导航位置和样式共同决定首帧布局，组合前读取用户保存的值。
     AppSettingsStore.initSideRail(this)
     AppSettingsStore.initNavStyle(this)
+    AppSettingsStore.initFloatingNavPosition(this)
 
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
@@ -227,7 +228,7 @@ class MainActivity : FragmentActivity() {
     val navStyle = effectiveNavStyle()
     val samplesRetroBackground = AppThemeColors.isGlass && when (navStyle) {
       AppSettingsStore.NAV_STYLE_LIQUID_GLASS_ENHANCED ->
-        !isSideRailLayout() && GlassShaderSupport.isRuntimeShaderUsable
+        !isSideRailRendered() && GlassShaderSupport.isRuntimeShaderUsable
       AppSettingsStore.NAV_STYLE_FLOATING_BUTTON -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
       else -> false
     }

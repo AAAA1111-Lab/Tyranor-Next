@@ -181,6 +181,8 @@ object AppSettingsStore {
     const val DEFAULT_BACKGROUND_IMAGE_BLUR = 30
 
     const val KEY_SIDE_RAIL = "side_rail"
+    const val KEY_SIDE_RAIL_COLLAPSED = "side_rail_collapsed"
+    const val KEY_SIDE_RAIL_STYLE = "side_rail_style"
 
     const val KEY_COVER_SCRAPER_ONLY_MISSING = "cover_scraper_only_missing"
     const val KEY_COVER_SCRAPER_SOURCE_ORDER = "cover_scraper_source_order"
@@ -331,12 +333,12 @@ object AppSettingsStore {
     /** 底部导航栏样式：悬浮按钮（右下角圆形玻璃按钮，点击沿 1/4 圆弧展开四项）。 */
     const val NAV_STYLE_FLOATING_BUTTON = "floating_button"
 
-    // 暂停提供悬浮按钮导航，保留已保存的样式和位置。
-    internal const val FLOATING_NAV_ENABLED = false
+    // 悬浮按钮导航开关：暂停提供时置为 false，旧配置读取回退液态玻璃 · 经典并保留已保存的样式和位置。
+    internal const val FLOATING_NAV_ENABLED = true
 
     /**
      * 导航栏样式「未显式设置」：仅作内存态 / 归一化结果，**不会持久化**。
-     * 实际样式由 [resolveNavStyle] 解析，三个外观主题统一默认使用液态玻璃 · 经典。
+     * 实际样式由 [resolveNavStyle] 解析，四个外观主题统一默认使用液态玻璃 · 经典。
      */
     const val NAV_STYLE_AUTO = "auto"
 
@@ -386,6 +388,19 @@ object AppSettingsStore {
 
     /** 平板侧边栏内存态：设置页切换后主界面即时重组（平板判定 + 本开关决定是否用侧栏）。 */
     val sideRailState: MutableStateFlow<Boolean> = MutableStateFlow(DEFAULT_SIDE_RAIL_ENABLED)
+
+    /** 平板侧栏收起为仅图标（默认展开）。 */
+    const val DEFAULT_SIDE_RAIL_COLLAPSED = false
+
+    /** 平板侧栏折叠内存态：点击折叠按钮后主界面即时重组。 */
+    val sideRailCollapsedState: MutableStateFlow<Boolean> = MutableStateFlow(DEFAULT_SIDE_RAIL_COLLAPSED)
+
+    /** 平板侧栏样式：收缩栏（贴边全高、可折叠，默认）与固定栏（旧版悬浮卡片侧栏）。 */
+    const val SIDE_RAIL_STYLE_COLLAPSIBLE = "collapsible"
+    const val SIDE_RAIL_STYLE_FIXED = "fixed"
+
+    /** 平板侧栏样式内存态：应用设置切换后主界面即时重组。 */
+    val sideRailStyleState: MutableStateFlow<String> = MutableStateFlow(SIDE_RAIL_STYLE_COLLAPSIBLE)
 
     /** 引擎页分类显示内存态：设置页切换后引擎页即时重组。 */
     val engineTabsState: MutableStateFlow<Boolean> = MutableStateFlow(DEFAULT_ENGINE_TABS_ENABLED)
@@ -604,9 +619,11 @@ object AppSettingsStore {
         backgroundImageBlurState.value = normalized
     }
 
-    /** 从持久化加载平板侧边栏开关到内存态（幂等）；主界面在首帧前调用。 */
+    /** 从持久化加载平板侧边栏开关、折叠态与样式到内存态（幂等）；主界面在首帧前调用。 */
     fun initSideRail(c: Context) {
         sideRailState.value = isSideRailEnabled(c)
+        sideRailCollapsedState.value = isSideRailCollapsed(c)
+        sideRailStyleState.value = getSideRailStyle(c)
     }
 
     private fun prefs(context: Context) =
@@ -663,7 +680,7 @@ object AppSettingsStore {
      * 导航样式归一化（纯函数，便于单元测试）：
      * 缺省 / 未知值归为 [NAV_STYLE_AUTO]（未显式设置）；透镜档在不支持的版本（< Android 13）回退普通档——
      * 这样即使从更新的设备备份恢复数据，旧设备也只会得到普通档而不是降级画面。
-     * 暂停提供悬浮按钮时，旧配置读为液态玻璃 · 经典。
+     * 悬浮按钮在低版本走实底降级（组件内处理），不参与归一化降级；关闭悬浮按钮导航时，旧配置读为液态玻璃 · 经典。
      */
     fun normalizeNavStyle(stored: String?, enhancedSupported: Boolean): String =
         when (stored) {
@@ -677,7 +694,7 @@ object AppSettingsStore {
         }
 
     /**
-     * 三个外观主题的未显式设置值统一解析为液态玻璃 · 经典。
+     * 四个外观主题的未显式设置值统一解析为液态玻璃 · 经典。
      * 显式选择只做版本兼容归一化，不随外观主题改变。
      */
     fun resolveNavStyle(style: String, enhancedSupported: Boolean): String {
@@ -698,7 +715,7 @@ object AppSettingsStore {
     val floatingNavPositionState: MutableStateFlow<Pair<Float, Float>> =
         MutableStateFlow(DEFAULT_FLOATING_NAV_POSITION)
 
-    /** 首次组合时从持久化加载悬浮按钮位置到内存态（幂等）。 */
+    /** 应用启动时从持久化加载悬浮按钮位置到内存态（幂等）。 */
     fun initFloatingNavPosition(c: Context) {
         floatingNavPositionState.value = getFloatingNavPosition(c)
     }
@@ -727,7 +744,7 @@ object AppSettingsStore {
         return x.coerceIn(0f, 1f) to y.coerceIn(0f, 1f)
     }
 
-    /** 当前外观风格（默认 / 复古玻璃；未知值归一为默认）。 */
+    /** 当前外观风格（默认 / 复古玻璃 / 白雾玻璃 / 流光玻璃；未知值归一为默认）。 */
     fun getAppearanceStyle(c: Context): AppearanceStyle =
         AppearanceStyle.fromStorage(prefs(c).getString(KEY_APPEARANCE_STYLE, null))
 
@@ -940,9 +957,7 @@ object AppSettingsStore {
         mutableDefaultThemeParticlesEnabled.value =
             settings.getBoolean(KEY_DEFAULT_THEME_PARTICLES_ENABLED, DEFAULT_THEME_PARTICLES_ENABLED)
         val storedStyle = settings.getString(KEY_DEFAULT_THEME_PARTICLE_STYLE, null)
-        mutableDefaultThemeParticleStyle.value =
-            DefaultThemeParticleStyle.entries.firstOrNull { it.storedValue == storedStyle }
-                ?: DefaultThemeParticleStyle.RISING_BUBBLES
+        mutableDefaultThemeParticleStyle.value = DefaultThemeParticleStyle.fromStored(storedStyle)
     }
 
     fun setDefaultThemeParticlesEnabled(c: Context, enabled: Boolean) {
@@ -1119,6 +1134,28 @@ object AppSettingsStore {
         prefs(c).edit().putBoolean(KEY_SIDE_RAIL, enabled).apply()
         sideRailState.value = enabled
     }
+
+    /** 平板侧栏是否收起为仅图标（默认展开）。 */
+    fun isSideRailCollapsed(c: Context): Boolean =
+        prefs(c).getBoolean(KEY_SIDE_RAIL_COLLAPSED, DEFAULT_SIDE_RAIL_COLLAPSED)
+
+    fun setSideRailCollapsed(c: Context, collapsed: Boolean) {
+        prefs(c).edit().putBoolean(KEY_SIDE_RAIL_COLLAPSED, collapsed).apply()
+        sideRailCollapsedState.value = collapsed
+    }
+
+    /** 平板侧栏样式（非法值回退收缩栏）。 */
+    fun getSideRailStyle(c: Context): String =
+        normalizeSideRailStyle(prefs(c).getString(KEY_SIDE_RAIL_STYLE, null))
+
+    fun setSideRailStyle(c: Context, style: String) {
+        val normalized = normalizeSideRailStyle(style)
+        prefs(c).edit().putString(KEY_SIDE_RAIL_STYLE, normalized).apply()
+        sideRailStyleState.value = normalized
+    }
+
+    private fun normalizeSideRailStyle(style: String?): String =
+        if (style == SIDE_RAIL_STYLE_FIXED) SIDE_RAIL_STYLE_FIXED else SIDE_RAIL_STYLE_COLLAPSIBLE
 
     // ---- 隐私设置：Application 启动阶段经 [initPrivacySettings] 一次加载，读写即写即广播 ----
 

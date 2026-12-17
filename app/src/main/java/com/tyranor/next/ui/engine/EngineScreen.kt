@@ -925,7 +925,7 @@ private fun EngineRowCard(
     val fadeStart = (bannerWidth - fadeWidth).value / bannerWidth.value
     // 白雾/复古的卡片底色带透明度，固定色遮罩会留下接缝；让图片自身 alpha 淡出，
     // 过渡终点直接取卡片背景。默认主题保持原来的 NavWhite 色遮罩，不动其它风格。
-    val useImageFadeMask = AppThemeColors.isMilkGlass || AppThemeColors.isGlass
+    val useImageFadeMask = AppThemeColors.hasDarkBackdrop
     Card(
         modifier = modifier
             .pressSquish(enabled = enabled, scale = PressSquishDefaults.CardScale, refuse = true)

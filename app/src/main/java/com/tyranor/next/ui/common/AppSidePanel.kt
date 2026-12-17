@@ -58,6 +58,7 @@ import com.tyranor.next.core.privacy.AppLockController
 import com.tyranor.next.theme.AppComponentShape
 import com.tyranor.next.theme.AppThemeColors
 import com.tyranor.next.theme.GlassPanel
+import com.tyranor.next.theme.FlowGlassPanelBackground
 import com.tyranor.next.theme.MilkGlassPanelBackground
 import com.tyranor.next.theme.NavWhite
 import com.tyranor.next.ui.common.privacy.DismissOnAppLockEffect
@@ -225,6 +226,7 @@ private fun SidePanelWindow(
                         containerColor = when {
                             AppThemeColors.isGlass -> GlassPanel
                             AppThemeColors.isMilkGlass -> Color.Transparent
+                            AppThemeColors.isFlowGlass -> Color.Transparent
                             else -> NavWhite
                         },
                         contentColor = TextColor,
@@ -234,6 +236,8 @@ private fun SidePanelWindow(
                     Box(Modifier.fillMaxWidth().clip(AppComponentShape)) {
                         if (AppThemeColors.isMilkGlass) {
                             MilkGlassPanelBackground(Modifier.matchParentSize())
+                        } else if (AppThemeColors.isFlowGlass) {
+                            FlowGlassPanelBackground(Modifier.matchParentSize())
                         }
                         // 顶部标题（水平居中）+ 功能条目区（条目之间统一间距）
                         // 每次打开时标题与条目区依次弹入

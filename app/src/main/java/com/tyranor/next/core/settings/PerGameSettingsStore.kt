@@ -133,6 +133,7 @@ object PerGameSettingsStore {
     // FVP（文本编码/系统字体回退/HiDPI/自定义字体覆盖；null=跟随全局）
     const val F_FVP_NLS = "fvp_nls"
     const val F_ETHORNELL_NLS = "ethornell_nls"
+    const val F_ETHORNELL_TEXT_HIDPI = "ethornell_text_hidpi"
     const val F_ETHORNELL_FONT = "ethornell_font"
     const val F_CMVS_FONT = "cmvs_font"
     const val F_CMVS_PROFILE = "cmvs_profile"

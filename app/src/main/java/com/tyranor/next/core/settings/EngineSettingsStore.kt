@@ -74,6 +74,7 @@ object EngineSettingsStore {
     // FVP（rfvp）应用级默认（文本编码 / 系统字体回退 / 文本高分辨率渲染 / 自定义字体）
     const val KEY_FVP_NLS = "fvp_nls"
     const val KEY_ETHORNELL_NLS = "ethornell_nls"
+    const val KEY_ETHORNELL_TEXT_HIDPI = "ethornell_text_hidpi"
     const val KEY_ETHORNELL_FONT = "ethornell_font"
     const val KEY_FVP_SYSTEM_FONT = "fvp_system_font"
     const val KEY_FVP_TEXT_HIDPI = "fvp_text_hidpi"
@@ -274,6 +275,7 @@ object EngineSettingsStore {
 
     const val RENDERER_SOFTWARE = "software"
     const val RENDERER_OPENGL = "opengl"
+    const val RENDERER_WGPU = "wgpu"
 
     // 写入引擎 XML（GlobalPreference.xml/Kirikiroid2Preference.xml）的 Item 键名。
     // 内核（libgame.so）按 Kirikiroid2 源码 PreferenceConfig.h 中各 tTVPPreferenceInfo*
@@ -752,7 +754,10 @@ object EngineSettingsStore {
     private fun krPref(c: Context, key: String): String = prefs(c).getString(key, null).orEmpty()
     private fun setKrPref(c: Context, key: String, v: String?) = prefs(c).edit().putString(key, v?.trim().orEmpty()).apply()
 
-    fun getKrRenderer(c: Context): String = if (krPref(c, KEY_KR_RENDERER) in setOf(RENDERER_SOFTWARE, RENDERER_OPENGL)) krPref(c, KEY_KR_RENDERER) else ""
+    fun getKrRenderer(c: Context): String = when (val value = krPref(c, KEY_KR_RENDERER)) {
+        RENDERER_OPENGL, RENDERER_SOFTWARE, RENDERER_WGPU -> value
+        else -> ""
+    }
     fun setKrRenderer(c: Context, v: String) = setKrPref(c, KEY_KR_RENDERER, v)
     fun getKrSoftwareDrawThread(c: Context): String { val n = krPref(c, KEY_KR_SOFTWARE_DRAW_THREAD).toIntOrNull() ?: return ""; return if (n in 0..8) n.toString() else "" }
     fun setKrSoftwareDrawThread(c: Context, v: String) = setKrPref(c, KEY_KR_SOFTWARE_DRAW_THREAD, v)
@@ -817,6 +822,9 @@ object EngineSettingsStore {
             val override = rawOverride?.trim()?.takeIf { it.isNotEmpty() || rawOverride == "" }
             // 仅保留合法值或显式空串（引擎默认），非法值按跟随全局处理；vcursor 支持旧整型兼容
             val sanitizedOverride = when (key) {
+                KEY_KR_RENDERER -> override?.trim()?.lowercase()?.takeIf {
+                    it == RENDERER_SOFTWARE || it == RENDERER_OPENGL
+                }
                 KEY_KR_VCURSOR_SCALE -> override?.let {
                     if (it.isEmpty()) it else normalizeVcursorScale(it)
                 }
@@ -829,6 +837,10 @@ object EngineSettingsStore {
             val globalRaw = prefs(c).getString(key, null).orEmpty().trim()
             val normalizedGlobal = normalizeVcursorScale(globalRaw)
             val sanitizedGlobal = when (key) {
+                // Kirikiroid2 shares the preference key but cannot consume SDL3 backends.
+                KEY_KR_RENDERER -> globalRaw.trim().lowercase().let {
+                    if (it == RENDERER_SOFTWARE || it == RENDERER_OPENGL) it else ""
+                }
                 KEY_KR_VCURSOR_SCALE -> when {
                     globalRaw.isEmpty() -> ""
                     normalizedGlobal != null -> normalizedGlobal
@@ -840,6 +852,7 @@ object EngineSettingsStore {
             val rawValue = sanitizedOverride ?: sanitizedGlobal
             // 虚拟鼠标：prefs 存 "0.01".."1.50"（两位小数），引擎需浮点字符串，去尾零与 Ty 一致
             val value = when (key) {
+                KEY_KR_RENDERER -> rawValue
                 KEY_KR_VCURSOR_SCALE -> if (rawValue.isEmpty()) "" else {
                     // 已是两位小数格式，去尾零后与原版 Ty 的 "0.5" 等价
                     rawValue.trimEnd('0').trimEnd('.').ifEmpty { rawValue }
@@ -1022,6 +1035,9 @@ object EngineSettingsStore {
         prefs(c).edit().putString(KEY_ETHORNELL_NLS, normalizeEthornellNls(value)).apply()
     fun normalizeEthornellNls(value: String?): String =
         value?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it in ETHORNELL_NLS_VALUES } ?: ETHORNELL_NLS_SJIS
+    fun isEthornellTextHidpi(c: Context): Boolean = prefs(c).getBoolean(KEY_ETHORNELL_TEXT_HIDPI, false)
+    fun setEthornellTextHidpi(c: Context, enabled: Boolean) =
+        prefs(c).edit().putBoolean(KEY_ETHORNELL_TEXT_HIDPI, enabled).apply()
     fun getEthornellFont(c: Context): String = prefs(c).getString(KEY_ETHORNELL_FONT, "").orEmpty()
     fun setEthornellFont(c: Context, value: String) = prefs(c).edit().putString(KEY_ETHORNELL_FONT, value.trim()).apply()
 

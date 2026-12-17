@@ -110,6 +110,7 @@ import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.theme.AppComponentShape
 import com.tyranor.next.theme.AppThemeColors
+import com.tyranor.next.theme.FlowGlassPanelBackground
 import com.tyranor.next.theme.GlassBorder
 import com.tyranor.next.theme.MilkGlassPanelBackground
 import com.tyranor.next.theme.PageGrey
@@ -592,6 +593,7 @@ private fun ShelfCatalogBackground(
     ) {
         when {
             AppThemeColors.isMilkGlass -> MilkGlassPanelBackground(Modifier.fillMaxSize(), veilColor = backdrop)
+            AppThemeColors.isFlowGlass -> FlowGlassPanelBackground(Modifier.fillMaxSize(), veilColor = backdrop)
             AppThemeColors.isGlass -> Box(
                 Modifier
                     .fillMaxSize()

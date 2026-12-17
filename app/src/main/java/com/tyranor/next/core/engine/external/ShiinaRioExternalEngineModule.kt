@@ -21,13 +21,13 @@ object ShiinaRioExternalEngineModule : ExternalEngineModule {
     override val supportedAliases = setOf("external.shiinario")
     override val updateSource = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-ShiinaRio", "v")
     override val installUrl = "${updateSource.releasesUrl}/latest/download/Tyranor-Next-ShiinaRio.apk"
-    // Version 0.1.0 can crash before the player starts due to its AppCompat theme.
-    override val minimumVersionCode = 2L
+    // v0.1.3 起宿主迁移旧档，并使用主应用管理的游戏内存档目录。
+    override val minimumVersionCode = 4L
 
     override fun prepareForLaunch(
         context: Context,
         request: ExternalEngineLaunchRequest,
-    ): ExternalEngineLaunchResult? = if (isValidGameDirectory(request.gameDirectoryPath.trim())) {
+    ): ExternalEngineLaunchResult? = if (isValidGameDirectory(request.gameDirectoryPath)) {
         null
     } else {
         ExternalEngineLaunchResult.failure(ExternalEngineErrorCode.INVALID_GAME_PATH, engineName = displayName)
@@ -67,13 +67,18 @@ object ShiinaRioExternalEngineModule : ExternalEngineModule {
         return if (names.isEmpty()) null else catalog().launchTargetFor(names)
     }
 
-    internal fun isValidGameDirectory(path: String): Boolean =
-        path.startsWith('/') && path.none { it.isISOControl() } &&
-            path.split('/', '\\').none { it == "." || it == ".." }
+    internal fun isValidGameDirectory(path: String): Boolean {
+        // 与 File(path) 去除末尾斜杠的行为一致，防止宿主再裁剪时切到同名目录。
+        val folder = path.trimEnd('/')
+        return path.startsWith('/') && folder == folder.trimEnd() && !folder.endsWith('\\') &&
+            folder.none { it.isISOControl() } &&
+            folder.split('/', '\\').none { it == "." || it == ".." }
+    }
 }
 
 internal object ShiinaRioHostContract {
     const val PACKAGE = ShiinaRioGameCatalog.HOST_PACKAGE
+    const val SAVE_DIRECTORY = ".tyranor/openshiina/scn"
     const val LAUNCH_ACTIVITY = "com.tyranor.next.shiinario.ShiinaRioLaunchActivity"
     const val ACTION_LAUNCH = "com.tyranor.next.action.LAUNCH_SHIINARIO"
     const val PROTOCOL_VERSION = 1

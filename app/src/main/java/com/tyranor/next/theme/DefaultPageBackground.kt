@@ -47,6 +47,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -56,8 +57,33 @@ private const val ParticleCount = 42
 /** 固定随机种子：进程内位置/速度稳定，重组或切换主题色时不会跳动。 */
 private const val ParticleSeed = 20261103
 
-/** 气泡缓慢漂浮，维持约 30fps。按键瀑布使用每一帧的时间。 */
-private const val BubbleFrameIntervalNanos = 33_000_000L
+/** 气泡与随风飘雪共用约 30fps 的节流帧间隔。按键瀑布使用每一帧的时间。 */
+private const val AmbientFrameIntervalNanos = 33_000_000L
+
+/** 随风飘雪样式：深色模式保持明亮的白雪色，浅色模式改用更深的冰蓝色保证可见度，均不随主题色变化。 */
+private val SnowPaletteDark = listOf(
+    Color(0xFFFFFFFF),
+    Color(0xFFEAF2FF),
+    Color(0xFFC9DBF5),
+)
+private val SnowPaletteLight = listOf(
+    Color(0xFFD9E7FF),
+    Color(0xFFB1C9EF),
+    Color(0xFF86A7DB),
+)
+
+/** 雪花的冷灰蓝衬底：浅色模式用更深的冷色托住冰蓝雪线，深色模式保持低强度衬底。 */
+private val SnowShadowDark = Color(0xFF8FA6C4)
+private val SnowShadowLight = Color(0xFF5E7AA6)
+
+/** 随风飘雪斜向轨迹的像素斜率（横向像素位移 / 纵向像素位移，约 16° 倾角）；绘制时按宽高比换算为归一化位移。 */
+private const val SnowSlantPx = 0.30f
+
+/** 六臂雪花的三个轴向单位向量（0° / 60° / 120°），预计算避免逐帧三角运算。 */
+private val SnowArmDirections = List(3) { arm ->
+    val angle = arm * (PI.toFloat() / 3f)
+    Offset(cos(angle), sin(angle))
+}
 
 /** 按键符号离屏精灵的超采样倍数：按 2× 渲染，绘制时缩放回原尺寸，保留圆头描边与抗锯齿。 */
 private const val ButtonSymbolSupersample = 2f
@@ -98,16 +124,18 @@ private data class FloatingParticle(
 private class ParticleDrawData(
     /** 每颗粒子的屏幕半径（像素），顺序与粒子列表一致。 */
     val radiusPx: FloatArray,
-    /** 按键图形的描边样式，顺序与粒子列表一致；气泡上升不使用。 */
+    /** 按键图形与雪花的描边样式，顺序与粒子列表一致；气泡上升不使用。 */
     val strokes: Array<Stroke>,
-    /** 按键瀑布的白色精灵色调（每颗粒子自己的颜色，逐帧复用，不再每次新建 ColorFilter）。 */
+    /** 按键瀑布的白色精灵色调（每颗粒子自己的颜色，逐帧复用，不再每次新建 ColorFilter）；其他样式为空。 */
     val tints: Array<ColorFilter>,
 )
 
 /**
- * 默认外观风格的页面背景：纯色底（`PageGrey`）加随主题色变化的背景粒子。
+ * 默认外观风格的页面背景：纯色底（`PageGrey`）加背景粒子。
  *
- * - 仅**默认外观风格**生效；复古玻璃与白雾玻璃有独立的页面背景实现（[GlassBackground]），本组件为 no-op。
+ * 粒子样式由应用设置「默认主题粒子样式」选择：气泡上升（主题色柔和光点）、按键瀑布（手柄按键
+ * 符号下落）与随风飘雪（六臂雪花斜向飘落，浅色模式取较深冰蓝、深色模式取白色雪色）。
+ * - 仅**默认外观风格**生效；复古玻璃、白雾玻璃与流光玻璃有独立的页面背景实现（[GlassBackground]），本组件为 no-op。
  * - 粒子在绘制阶段读取动画时间，只失效绘制、不触发重组。
  * - 系统关闭动画（开发者选项/无障碍）时停止动画，保留静态粒子。
  * - 应用设置关闭「默认主题粒子」时只绘制纯色底。
@@ -115,7 +143,7 @@ private class ParticleDrawData(
  */
 @Composable
 fun DefaultPageBackgroundLayer(modifier: Modifier = Modifier) {
-    if (AppThemeColors.isGlass || AppThemeColors.isMilkGlass) return
+    if (AppThemeColors.hasDarkBackdrop) return
     val background = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
     val particlesEnabled by AppSettingsStore.defaultThemeParticlesEnabled.collectSettingAsState()
     if (!particlesEnabled) {
@@ -125,8 +153,11 @@ fun DefaultPageBackgroundLayer(modifier: Modifier = Modifier) {
     }
     val style by AppSettingsStore.defaultThemeParticleStyle.collectSettingAsState()
     val primary = AppThemeColors.primary
+    val dark = AppThemeColors.isDark
     val buttonWaterfall = style == DefaultThemeParticleStyle.BUTTON_WATERFALL
-    val particles = remember(primary, buttonWaterfall) { buildFloatingParticles(primary, buttonWaterfall) }
+    // 气泡与按键瀑布不随深浅色变化；随风飘雪按深浅色取不同雪色，主题色切换时无需重建。
+    val paletteKey = if (style == DefaultThemeParticleStyle.SNOW) dark else primary
+    val particles = remember(paletteKey, style) { buildFloatingParticles(primary, style, dark) }
     var elapsedSeconds by remember(style) { mutableFloatStateOf(0f) }
     // 按键瀑布的符号精灵与主题色无关（白色底图 + 逐帧 tint），只随样式 / 屏幕密度重建；
     // 构建在后台线程完成，就绪前继续走原来的矢量描边，首帧不会被建图阻塞。
@@ -140,7 +171,10 @@ fun DefaultPageBackgroundLayer(modifier: Modifier = Modifier) {
     if (buttonSymbols != null) {
         LaunchedEffect(buttonSymbols) {
             delay(ButtonSymbolBuildDelayMillis)
-            val drawData = localDensity.buildParticleDrawData(particles, buttonWaterfall = true)
+            val drawData = localDensity.buildParticleDrawData(
+                particles,
+                DefaultThemeParticleStyle.BUTTON_WATERFALL,
+            )
             val sprites = try {
                 withContext(Dispatchers.Default) {
                     buildButtonSymbolSprites(drawData)
@@ -158,7 +192,7 @@ fun DefaultPageBackgroundLayer(modifier: Modifier = Modifier) {
 
     LaunchedEffect(style) {
         if (!ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
-        val frameInterval = if (buttonWaterfall) 0L else BubbleFrameIntervalNanos
+        val frameInterval = if (buttonWaterfall) 0L else AmbientFrameIntervalNanos
         var startNanos = 0L
         var lastUpdateNanos = 0L
         while (true) {
@@ -172,8 +206,8 @@ fun DefaultPageBackgroundLayer(modifier: Modifier = Modifier) {
         }
     }
 
-    // 两种样式都只更新自己的空图层（默认 alpha = 1、不裁剪，绘制指令与顺序不变），纯色底、自定义背景图
-    // 与页面内容因此可以复用已录制的绘制指令：气泡上升约 30fps、瀑布随显示帧更新，都不再触发整窗重录。
+    // 三种样式都只更新自己的空图层（默认 alpha = 1、不裁剪，绘制指令与顺序不变），纯色底、自定义背景图
+    // 与页面内容因此可以复用已录制的绘制指令：气泡上升与随风飘雪约 30fps、瀑布随显示帧更新，都不再触发整窗重录。
     // 自定义背景图必须单独放在粒子层下方；不能用带纯色背景的 background 修饰符画粒子层，
     // 否则会在图片之上再铺一层不透明色。
     Box(background) {
@@ -184,13 +218,14 @@ fun DefaultPageBackgroundLayer(modifier: Modifier = Modifier) {
                 .graphicsLayer()
                 // 密度换算与描边对象只在粒子集合、尺寸或密度变化时重建，逐帧循环只读取绘制参数。
                 .drawWithCache {
-                    val drawData = buildParticleDrawData(particles, buttonWaterfall)
+                    val drawData = buildParticleDrawData(particles, style)
                     onDrawBehind {
                         drawFloatingParticles(
                             particles = particles,
                             drawData = drawData,
                             timeSeconds = elapsedSeconds,
-                            buttonWaterfall = buttonWaterfall,
+                            style = style,
+                            dark = dark,
                             buttonSymbols = if (density == spriteDensity) buttonSymbols?.value else null,
                         )
                     }
@@ -199,18 +234,49 @@ fun DefaultPageBackgroundLayer(modifier: Modifier = Modifier) {
     }
 }
 
-/** 以主题色为基准生成同色系粒子（色相偏移 +36° / -36°），保证随「色调轮盘」整体换色。 */
-private fun buildFloatingParticles(primary: Color, buttonWaterfall: Boolean): List<FloatingParticle> {
+/** 以主题色为基准生成同色系粒子（色相偏移 +36° / -36°），保证随「色调轮盘」整体换色；随风飘雪使用固定的雪色。 */
+private fun buildFloatingParticles(
+    primary: Color,
+    style: DefaultThemeParticleStyle,
+    dark: Boolean,
+): List<FloatingParticle> {
     val random = Random(ParticleSeed)
-    val palette = listOf(
-        primary,
-        shiftHue(primary, 36f),
-        shiftHue(primary, -36f),
-    )
-    val radiusScale = if (buttonWaterfall) 1.65f else 1f
-    val verticalSpeedScale = if (buttonWaterfall) 2.8f else -1f
-    val swayAmplitudeScale = if (buttonWaterfall) 1.65f else 1f
-    val swaySpeedScale = if (buttonWaterfall) 1.8f else 1f
+    val buttonWaterfall = style == DefaultThemeParticleStyle.BUTTON_WATERFALL
+    val snow = style == DefaultThemeParticleStyle.SNOW
+    val palette = if (snow) {
+        if (dark) SnowPaletteDark else SnowPaletteLight
+    } else {
+        listOf(
+            primary,
+            shiftHue(primary, 36f),
+            shiftHue(primary, -36f),
+        )
+    }
+    val radiusScale = when {
+        buttonWaterfall -> 1.65f
+        snow -> 1.05f
+        else -> 1f
+    }
+    val verticalSpeedScale = when {
+        buttonWaterfall -> 2.8f
+        snow -> 1.2f
+        else -> -1f
+    }
+    val swayAmplitudeScale = when {
+        buttonWaterfall -> 1.65f
+        snow -> 1.1f
+        else -> 1f
+    }
+    val swaySpeedScale = when {
+        buttonWaterfall -> 1.8f
+        snow -> 0.85f
+        else -> 1f
+    }
+    val alphaScale = if (snow) {
+        if (dark) 1.8f else 2.0f
+    } else {
+        1f
+    }
     return List(ParticleCount) {
         // 随机数的取值顺序与旧实现逐项一致，保证同一主题下粒子位置、速度与颜色不跳变。
         val startX = random.nextFloat()
@@ -230,7 +296,7 @@ private fun buildFloatingParticles(primary: Color, buttonWaterfall: Boolean): Li
             phase = phase,
             tiltPhase = if (buttonWaterfall) 9f * sin(phase) else 0f,
             color = palette[random.nextInt(palette.size)],
-            alpha = 0.12f + random.nextFloat() * 0.12f,
+            alpha = (0.12f + random.nextFloat() * 0.12f) * alphaScale,
         )
     }
 }
@@ -241,19 +307,27 @@ private fun buildFloatingParticles(primary: Color, buttonWaterfall: Boolean): Li
  */
 private fun Density.buildParticleDrawData(
     particles: List<FloatingParticle>,
-    buttonWaterfall: Boolean,
+    style: DefaultThemeParticleStyle,
 ): ParticleDrawData {
     val radiusPx = FloatArray(particles.size) { particles[it].radiusDp.dp.toPx() }
-    // 描边与色调只有按键瀑布使用；气泡上升返回空数组，绘制分支不会索引它。
+    // 描边只有按键瀑布与随风飘雪使用，色调仅按键瀑布使用；气泡上升返回空数组，绘制分支不会索引它。
     val strokes: Array<Stroke>
     val tints: Array<ColorFilter>
-    if (buttonWaterfall) {
-        val minimumStrokeWidth = 1.dp.toPx()
-        strokes = Array(particles.size) { Stroke(maxOf(minimumStrokeWidth, radiusPx[it] * 0.17f)) }
-        tints = Array(particles.size) { ColorFilter.tint(particles[it].color) }
-    } else {
-        strokes = emptyArray()
-        tints = emptyArray()
+    when (style) {
+        DefaultThemeParticleStyle.BUTTON_WATERFALL -> {
+            val minimumStrokeWidth = 1.dp.toPx()
+            strokes = Array(particles.size) { Stroke(maxOf(minimumStrokeWidth, radiusPx[it] * 0.17f)) }
+            tints = Array(particles.size) { ColorFilter.tint(particles[it].color) }
+        }
+        DefaultThemeParticleStyle.SNOW -> {
+            val minimumStrokeWidth = 1.dp.toPx()
+            strokes = Array(particles.size) { Stroke(maxOf(minimumStrokeWidth, radiusPx[it] * 0.14f)) }
+            tints = emptyArray()
+        }
+        DefaultThemeParticleStyle.RISING_BUBBLES -> {
+            strokes = emptyArray()
+            tints = emptyArray()
+        }
     }
     return ParticleDrawData(radiusPx, strokes, tints)
 }
@@ -262,28 +336,57 @@ private fun DrawScope.drawFloatingParticles(
     particles: List<FloatingParticle>,
     drawData: ParticleDrawData,
     timeSeconds: Float,
-    buttonWaterfall: Boolean,
+    style: DefaultThemeParticleStyle,
+    dark: Boolean,
     buttonSymbols: Array<ButtonSymbolSprite?>?,
 ) {
     val width = size.width
     val height = size.height
+    val buttonWaterfall = style == DefaultThemeParticleStyle.BUTTON_WATERFALL
+    val snow = style == DefaultThemeParticleStyle.SNOW
+    // 随风飘雪的斜向风按屏幕宽高比换算：归一化纵向位移对应的归一化横向位移，保证各方向观感倾角一致。
+    val snowSlantX = if (snow) SnowSlantPx * height / width else 0f
     for (index in particles.indices) {
         val particle = particles[index]
         val swayAngle = timeSeconds * particle.swaySpeed + particle.phase
         // 微调下落速度与侧向轨迹，各粒子仍连续向下移动。摆动角的正弦复用到倾斜，不再重复求值。
         val swaySine = if (buttonWaterfall) sin(swayAngle + 1f) else 0f
-        val verticalDrift = if (buttonWaterfall) 0.018f * swaySine else 0f
-        val horizontalDrift = if (buttonWaterfall) 0.025f * sin(swayAngle * 1.6f + particle.phase) else 0f
+        val verticalDrift = when {
+            buttonWaterfall -> 0.018f * swaySine
+            snow -> 0.007f * sin(swayAngle * 1.2f + particle.phase)
+            else -> 0f
+        }
+        val horizontalDrift = when {
+            buttonWaterfall -> 0.025f * sin(swayAngle * 1.6f + particle.phase)
+            snow -> 0.014f * sin(swayAngle * 0.8f + particle.phase)
+            else -> 0f
+        }
         var normalizedY = (particle.startY + timeSeconds * particle.verticalSpeed + verticalDrift) % 1f
         if (normalizedY < 0f) normalizedY += 1f
-        val normalizedX = particle.startX + sin(swayAngle) * particle.swayAmplitude + horizontalDrift
+        val normalizedX = if (snow) {
+            // 横向随下落线性偏移并取模回绕，形成侧斜轨迹；两端淡入淡出隐藏回绕跳变。
+            val slanted = particle.startX + sin(swayAngle) * particle.swayAmplitude +
+                horizontalDrift - normalizedY * snowSlantX
+            ((slanted % 1f) + 1f) % 1f
+        } else {
+            particle.startX + sin(swayAngle) * particle.swayAmplitude + horizontalDrift
+        }
         // 上下边缘淡入淡出，让粒子越过边界后自然出现
         val fade = when {
             normalizedY < 0.12f -> normalizedY / 0.12f
             normalizedY > 0.88f -> (1f - normalizedY) / 0.12f
             else -> 1f
         }.coerceIn(0f, 1f)
-        val alpha = particle.alpha * fade
+        val fadeX = if (snow) {
+            when {
+                normalizedX < 0.08f -> normalizedX / 0.08f
+                normalizedX > 0.92f -> (1f - normalizedX) / 0.08f
+                else -> 1f
+            }.coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        val alpha = particle.alpha * fade * fadeX
         if (alpha <= 0.002f) continue
 
         val center = Offset(normalizedX * width, normalizedY * height)
@@ -313,11 +416,59 @@ private fun DrawScope.drawFloatingParticles(
                     stroke = drawData.strokes[index],
                 )
             }
+        } else if (snow) {
+            drawSnowParticle(
+                index = index,
+                particle = particle,
+                drawData = drawData,
+                center = center,
+                radius = radius,
+                alpha = alpha,
+                timeSeconds = timeSeconds,
+                dark = dark,
+            )
         } else {
             // 三层同心圆模拟柔和光斑，避免逐帧创建径向渐变 Brush
             drawCircle(particle.color, radius * 1.7f, center, alpha = alpha * 0.25f)
             drawCircle(particle.color, radius * 1.25f, center, alpha = alpha * 0.45f)
             drawCircle(particle.color, radius, center, alpha = alpha)
+        }
+    }
+}
+
+/** 随风飘雪：所有雪花都绘制为六臂雪花；浅色模式加深雪线与衬底，深色模式保持明亮白雪。 */
+private fun DrawScope.drawSnowParticle(
+    index: Int,
+    particle: FloatingParticle,
+    drawData: ParticleDrawData,
+    center: Offset,
+    radius: Float,
+    alpha: Float,
+    timeSeconds: Float,
+    dark: Boolean,
+) {
+    val opacity = (alpha * if (dark) 1.05f else 1.2f).coerceAtMost(1f)
+    val shadow = if (dark) SnowShadowDark else SnowShadowLight
+    // 旋转角由时间与摆动角速度决定，不额外消耗随机数，避免改动既有样式的粒子序列。
+    val rotationDegrees = (timeSeconds * particle.swaySpeed * 0.8f + particle.phase) * (180f / PI.toFloat())
+    val stroke = drawData.strokes[index]
+    drawCircle(shadow, radius * 0.5f, center, alpha = opacity * if (dark) 0.2f else 0.25f)
+    rotate(rotationDegrees, pivot = center) {
+        for (direction in SnowArmDirections) {
+            val dx = direction.x * radius
+            val dy = direction.y * radius
+            val start = Offset(center.x - dx, center.y - dy)
+            val end = Offset(center.x + dx, center.y + dy)
+            // 冷灰蓝衬底托住雪线：浅色模式加深衬底，保证冰蓝雪花在浅色页面背景上清晰可辨。
+            drawLine(
+                shadow,
+                start,
+                end,
+                stroke.width * if (dark) 1.9f else 2.1f,
+                StrokeCap.Round,
+                alpha = opacity * if (dark) 0.35f else 0.55f,
+            )
+            drawLine(particle.color, start, end, stroke.width, StrokeCap.Round, alpha = opacity)
         }
     }
 }

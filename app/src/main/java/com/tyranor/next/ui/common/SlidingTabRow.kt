@@ -72,6 +72,7 @@ import com.tyranor.next.theme.AppComponentShape
 import com.tyranor.next.theme.TabLensRimMiddle
 import com.tyranor.next.theme.TabLensRimBottom
 import com.tyranor.next.theme.AppThemeColors
+import com.tyranor.next.theme.FlowSurfaceHigh
 import com.tyranor.next.theme.GlassSurfaceHigh
 import com.tyranor.next.theme.GlassText
 import com.tyranor.next.theme.GlassTextSecondary
@@ -643,6 +644,7 @@ private fun tabIndicatorContainer(): Color = when {
     LocalShelfBookLeaf.current -> CurrentBookPaperPalette.washSubtle
     LocalSlidingTabLightPanel.current && AppThemeColors.isMilkGlass -> MilkSurfaceStrong
     LocalAppSheetContent.current && AppThemeColors.isMilkGlass -> DialogItemSurface
+    AppThemeColors.isFlowGlass -> FlowSurfaceHigh
     LocalAppDialogContent.current -> DialogItemSurface
     AppThemeColors.isGlass -> GlassSurfaceHigh
     else -> NavWhite
@@ -658,6 +660,7 @@ private fun tabContentColor(selected: Boolean): Color = when {
     LocalSlidingTabLightPanel.current && AppThemeColors.isMilkGlass -> SecondaryTextColor
     LocalAppSheetContent.current && AppThemeColors.isMilkGlass -> SheetSecondaryTextColor
     AppThemeColors.isMilkGlass -> PageSecondaryTextColor
+    AppThemeColors.isFlowGlass -> PageSecondaryTextColor
     LocalAppDialogContent.current -> UnselectedGrey
     else -> MaterialTheme.colorScheme.onSurfaceVariant
 }

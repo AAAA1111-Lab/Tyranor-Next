@@ -23,6 +23,8 @@
     <string name="nav_settings">設定</string>
     <string name="nav_floating_expand">ナビゲーションを展開</string>
     <string name="nav_floating_collapse">ナビゲーションを折りたたむ</string>
+    <string name="nav_rail_collapse">サイドバーを折りたたむ</string>
+    <string name="nav_rail_expand">サイドバーを展開</string>
 
     <string name="settings_app_title">アプリ設定</string>
     <string name="settings_about_app">アプリについて</string>
@@ -88,6 +90,7 @@
     <string name="settings_appearance_style_default">デフォルト</string>
     <string name="settings_appearance_style_glass">レトロガラス</string>
     <string name="settings_appearance_style_milk">白霧ガラス</string>
+    <string name="settings_appearance_style_flow">流光ガラス</string>
     <string name="settings_app_corner_radius">アプリの角丸調整</string>
     <string name="settings_app_corner_radius_value">%1$d dp</string>
     <string name="settings_disabled_in_glass_style">ガラス外観テーマでは使用できません</string>
@@ -98,10 +101,14 @@
     <string name="settings_default_theme_particle_style">デフォルトテーマのパーティクルスタイル</string>
     <string name="settings_particles_rising_bubbles">浮かぶ泡</string>
     <string name="settings_particles_button_waterfall">ボタンの滝</string>
+    <string name="settings_particles_snow">風に舞う雪</string>
     <string name="settings_engine_tabs">エンジンページを分類表示</string>
     <string name="settings_engine_card_icon">エンジンカードのアイコンを表示</string>
     <string name="settings_side_rail">タブレットサイドレール</string>
     <string name="settings_side_rail_summary">タブレット・大画面ではナビを側面に移動。オフの場合は下部のまま</string>
+    <string name="settings_side_rail_style">サイドバーのスタイル</string>
+    <string name="settings_side_rail_style_collapsible">折りたたみバー</string>
+    <string name="settings_side_rail_style_fixed">固定バー</string>
     <string name="settings_nav_bar_title">ナビゲーションバーのスタイル</string>
     <string name="settings_nav_bar_classic_md">クラシック MD</string>
     <string name="settings_nav_bar_liquid_glass">リキッドグラス · クラシック</string>
@@ -599,7 +606,7 @@
     <string name="engine_option_engine_default">エンジン既定</string>
     <string name="engine_option_kirikiri2">Kirikiroid2</string>
     <string name="engine_option_software_renderer">ソフトウェア描画</string>
-    <string name="engine_option_opengl_default">OpenGL（既定）</string>
+    <string name="engine_option_wgpu_default">wgpu（既定）</string>
     <string name="engine_option_none">なし</string>
     <string name="engine_option_half_line">半行</string>
     <string name="engine_option_half_precision">半精度</string>
@@ -722,6 +729,7 @@
     <string name="save_error_save_dir_unavailable">セーブフォルダを使用できません</string>
     <string name="save_error_resource_restore_conflict">削除を取り消しました：インポートトランザクション内のゲームリソースを保護するため（復元の競合またはディレクトリ判読不可）、セーブは削除されていません。解消してから再試行してください</string>
     <string name="save_error_no_files_in_zip">ZIP 内にセーブファイルが見つかりません</string>
+    <string name="save_error_age_host_archive">このバックアップは AGE ホストで作成されました。AGE ホストで復元してください。</string>
     <string name="save_error_read_import_zip">インポート ZIP を読み取れません</string>
     <string name="save_error_duplicate_zip_entry">ZIP に重複ファイルが含まれています：%1$s</string>
     <string name="save_error_too_many_zip_files">ZIP 内のファイル数が多すぎます</string>
@@ -965,6 +973,7 @@
     <string name="external_impacto_profile_unresolved">このフォルダに対応する MAGES. のゲーム設定を特定できないため、起動できません</string>
     <string name="external_easyrpg_module_name">EasyRPG</string>
     <string name="external_shiinario_module_name">ShiinaRio</string>
+    <string name="engine_settings_shiinario_module_description">旧版をアンインストールせずに v0.1.3 以降に更新し、元のフォルダで一度ゲームを起動してセーブデータを移行してください。ゲームを完全に終了したら、セーブ管理で終了を確認してください。</string>
     <string name="engine_settings_shiinario_title">ShiinaRio エンジン設定</string>
     <string name="engine_settings_godot3_title">Godot 3 エンジン設定</string>
     <string name="engine_settings_godot4_title">Godot 4 エンジン設定</string>
@@ -1049,7 +1058,7 @@
     <string name="engine_settings_age_allow_bmp_as_agf">BMP を AGF 画像として読み込む</string>
     <string name="engine_settings_age_touch_controls">タッチ操作</string>
     <string name="engine_settings_age_card">AGE 外部モジュール</string>
-    <string name="engine_settings_age_module_description">AGE エンジンは独立した Tyranor Next AGE ホスト APK（OpenMaidEngine ベース、内蔵 System4 とは別系統）で動作します。下の設定は通常グローバル設定を引き継ぎ、セーブデータはホスト側の専用領域で管理されます。</string>
+    <string name="engine_settings_age_module_description">AGE は専用の Tyranor Next AGE ホストで動作します。旧版を削除せずに v1.2.0 以降へ更新し、ゲームを一度起動してセーブデータを移行してください。ゲーム終了後、ゲームフォルダ内の ome-data にあるデータを「セーブ管理」で管理できます。</string>
     <string name="external_yuris_module_name">YU-RIS</string>
     <string name="external_rpgm_resolve_dir_failed">RPGM ゲームフォルダ実パスを解析できないため、外部 RPGM モジュールを起動できません</string>
 
@@ -1787,9 +1796,11 @@
     <string name="ethornell_settings_title">Ethornell / BGI 設定</string>
     <string name="ethornell_error_session_busy">Ethornell で別のゲームが実行中、またはセッションを開始・終了しています。現在のゲームを終了してから再試行してください。</string>
     <string name="ethornell_nls_title">シナリオの文字コード（既定値）</string>
+    <string name="ethornell_text_hidpi_title">テキスト高解像度描画</string>
+    <string name="ethornell_text_hidpi_summary">画面を拡大するときに最大 2 倍の解像度で文字を描画し、読みやすくします。</string>
     <string name="ethornell_font_title">カスタムフォント</string>
     <string name="ethornell_font_default">エンジンのフォント候補を使用</string>
-    <string name="ethornell_settings_note">文字コードは描画テキストにのみ適用され、リソース名には影響しません。変更後はゲームを再起動してください。セーブデータはゲームフォルダー内の savedata に保存されます。</string>
+    <string name="ethornell_settings_note">シナリオの文字コードはゲーム側で未指定の場合にのみ適用され、リソース名には影響しません。変更後はゲームを再起動してください。セーブデータはゲームフォルダー内の savedata に保存されます。</string>
     <string name="ethornell_error_root">ゲームフォルダーを読み取れません。アクセス可能なローカルフォルダーを選び、再度許可してください。</string>
     <string name="ethornell_error_bootstrap">system.arc または対応する言語別アーカイブで、有効な起動項目 ipl._bp を確認できませんでした。</string>
     <string name="ethornell_error_font">フォントが無効、または読み取れません。TTF、TTC、OTF、OTC フォントを再度取り込んでください。</string>

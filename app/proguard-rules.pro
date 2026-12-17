@@ -24,6 +24,7 @@
 -keep class bridge.** { *; }
 -keep class org.tvp.kirikiri2.** { *; }
 -keep class org.tvp.krkrsdl3.** { *; }
+-keep class org.tvp.wgpu.** { *; }
 -keep class org.cocos2dx.** { *; }
 -keep class org.libsdl.** { *; }
 -keep class org.libsdl3.** { *; }

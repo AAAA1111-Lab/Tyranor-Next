@@ -46,10 +46,10 @@
 
 ### 4. 背景色
 
-- 顶部栏背景**恒为透明**（`AppTopBar` 默认 `Color.Transparent`），露出页面根部背景层：默认外观风格为纯色底（`PageGrey`）+ 可关闭的主题色背景粒子（气泡上升 / 按键瀑布，`theme/DefaultPageBackground.kt`，气泡上升约 30fps，按键瀑布随显示帧更新，两者均只在绘制阶段更新，系统关闭动画时静止），复古玻璃为玻璃页面渐变，白雾玻璃为模糊图片底图。标题与二级页返回图标默认使用 `PageTextColor`，右侧操作图标取色见[顶部栏图标按钮](#7-顶部栏图标按钮)（白雾玻璃为近白；Miuix 页须显式传入，不能依赖 `MiuixTheme.colorScheme.onBackground` 的深色卡片文字槽）。
+- 顶部栏背景**恒为透明**（`AppTopBar` 默认 `Color.Transparent`），露出页面根部背景层：默认外观风格为纯色底（`PageGrey`）+ 可关闭的背景粒子（气泡上升 / 按键瀑布 / 随风飘雪，`theme/DefaultPageBackground.kt`，气泡上升与随风飘雪约 30fps，按键瀑布随显示帧更新，均只在绘制阶段更新，系统关闭动画时静止），复古玻璃为玻璃页面渐变，白雾玻璃为模糊图片底图，流光玻璃为重度模糊图片底图 + 深色压暗膜。标题与二级页返回图标默认使用 `PageTextColor`，右侧操作图标取色见[顶部栏图标按钮](#7-顶部栏图标按钮)（白雾玻璃为近白；Miuix 页须显式传入，不能依赖 `MiuixTheme.colorScheme.onBackground` 的深色卡片文字槽）。
 - 页面根容器（`MiuixScaffold(containerColor = …)`、页面级 Box）同样**不得铺不透明背景色**（一律 `Color.Transparent`），背景由根部背景层负责；否则会把根部背景整片盖掉。
 
-- **玻璃系外观风格（复古玻璃 / 白雾玻璃）**：页面背景透明，顶栏保持透明（露出渐变/图片/色斑与环境光）。
+- **玻璃系外观风格（复古玻璃 / 白雾玻璃 / 流光玻璃）**：页面背景透明，顶栏保持透明（露出渐变/图片/色斑与环境光）。
   因此**页面内容必须整体垫在顶栏下方**（用持久 `Modifier.padding(top = 顶栏高度)`，而不是滚动区的
   `contentPadding`），否则滚动内容会从顶栏下方穿过与标题重叠。设置类页面（MiuixScaffold）的
   `innerPadding` 顶部值一律加到列表 modifier 上，`contentPadding` 只保留额外的间距。
@@ -95,7 +95,7 @@ Column(fillMaxSize)                                // 页面根
 
 ## 二级页正文留白（平板侧栏布局）
 
-- 平板横向窗口（宽 > 高，含自由窗口）且平板侧栏实际显示（`isSideRailRendered()`：侧栏布局生效、导航样式不是悬浮按钮）时，二级页正文在 `AppScreenPage` 内统一左右各留 100dp（合计 = 侧栏宽），使二级页正文宽度与一级页内容列等宽；竖屏平板、关闭侧栏与底部导航布局不留白（竖屏内容列本身较窄，再缩 200dp 会挤压正文）。
+- 平板横向窗口（宽 > 高，含自由窗口）且平板侧栏实际显示（`isSideRailRendered()`：侧栏布局生效、导航样式不是悬浮按钮）时，二级页正文在 `AppScreenPage` 内统一左右各留 100dp（合计 = 侧栏宽，与一级页内容列等宽；侧栏折叠或切换侧栏样式时留白不跟随变化，仍固定 100dp）；竖屏平板、关闭侧栏与底部导航布局不留白（竖屏内容列本身较窄，再缩 200dp 会挤压正文）。
 - 只缩正文层：页面根背景、压暗、翻折图层与窗口级侧推仍按整窗几何。`AppScreenPage` 在留白之外提供窗口级 Miuix 根 scaffold / popupHost（同主界面做法），页内 Miuix 下拉及其深色遮罩仍覆盖整窗；独立窗口类浮层（`AppAlertDialog`、底部抽屉）同样不受留白影响。
 - 明文豁免：按键布局编辑器（与游戏同视口的全屏画布）与分享页（整窗双栏断点与全屏大图 / 封面取景）通过 `AppScreenActivity.pageRailInsetEnabled = false` 保持整窗。
 
@@ -216,7 +216,8 @@ Column(fillMaxSize)                                // 页面根
 - 指示器底色与文字颜色由组件内部按外观风格分派，**调用方不得传色值**：
   默认风格指示器 `NavWhite`、选中文字 `TextColor`（不跟随主题色，加粗作选中标识）、未选中 `onSurfaceVariant`；
   复古玻璃 `GlassSurfaceHigh` + `GlassText`/`GlassTextSecondary`；
-  白雾玻璃指示器 `NavWhite`（白纱）、选中 `TextColor`（深色）、未选中 `PageSecondaryTextColor`（深底浅字）；例外：藏书阁控制栏 `ShelfCatalogControlDeck` 底板为白纱亮面 `ShelfCatalogHeaderSurface`，通过内部独立作用域 `LocalSlidingTabLightPanel` 切换为亮面指示器 `MilkSurfaceStrong` 与 `SecondaryTextColor` 未选字色，不影响 `LocalAppSheetContent` 与其它页面的既有配色。
+  白雾玻璃指示器 `NavWhite`（白纱）、选中 `TextColor`（深色）、未选中 `PageSecondaryTextColor`（深底浅字）；例外：藏书阁控制栏 `ShelfCatalogControlDeck` 底板为白纱亮面 `ShelfCatalogHeaderSurface`，通过内部独立作用域 `LocalSlidingTabLightPanel` 切换为亮面指示器 `MilkSurfaceStrong` 与 `SecondaryTextColor` 未选字色，不影响 `LocalAppSheetContent` 与其它页面的既有配色；
+  流光玻璃指示器 `FlowSurfaceHigh`（更亮的白色薄膜）、选中 `TextColor`（近白）、未选中 `PageSecondaryTextColor`。
 - 标签高度统一 42dp，文字统一 `MaterialTheme.typography.titleMedium`，选中加粗；无障碍统一 `selectable(selected, role = Tab)`。
 - 参数：`tabs`（标签文案）、`selectedIndex`（越界自动收敛）、`onTabSelected`、`modifier`（仅外边距）、`scrollable`（形态开关，默认 false）。
 
@@ -323,7 +324,7 @@ Column(fillMaxSize)                                // 页面根
 
 ### 2. 现有调用点（新增场景照此对齐）
 
-导航栏样式曾提供四选一。当前由下拉选择经典 MD、液态玻璃 · 经典及 Android 13 及以上可用的液态玻璃 · 透镜。悬浮按钮暂停提供，旧配置按液态玻璃 · 经典读取，已保存样式和位置保留。 [导航与外观规格](../../SPEC.md#2-导航与外观) · [设置页](../../app/src/main/java/com/tyranor/next/ui/settings/AppSettingsActivity.kt)
+导航栏样式由下拉提供四选一：经典 MD、液态玻璃 · 经典、悬浮按钮，以及 Android 13 及以上可用的液态玻璃 · 透镜。 [导航与外观规格](../../SPEC.md#2-导航与外观) · [设置页](../../app/src/main/java/com/tyranor/next/ui/settings/AppSettingsActivity.kt)
 
 | 场景                                   | 位置                                                | 组件                 |
 | ------------------------------------ | ------------------------------------------------- | ------------------ |

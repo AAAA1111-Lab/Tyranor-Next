@@ -29,6 +29,20 @@ class EthornellSettingsTest {
         assertEquals("sjis", EffectiveEngineSettings.resolveEthornellNls(null, "unsupported"))
     }
 
+    @Test fun textHidpiFollowsGlobalUnlessExplicitlyOverridden() {
+        val key = PerGameSettingsStore.F_ETHORNELL_TEXT_HIDPI
+        assertEquals(GameOverridePartitions.KEY_ETHORNELL_TEXT_HIDPI, key)
+        assertTrue(key in GameOverridePartitions.TYRANO_KEYS)
+        for (override in listOf(null, false, true)) {
+            val blob = JSONObject().apply { if (override != null) put(key, override) }
+            val restored = GameOverridePartitions.assemble(GameOverridePartitions.split("file:///game", blob, 1))
+            val value = PerGameSettingsStore.boolFrom(restored, key)
+            for (global in listOf(false, true)) {
+                assertEquals(override ?: global, EffectiveEngineSettings.resolveBool(value, global))
+            }
+        }
+    }
+
     @Test fun overridesRoundTripThroughExplicitPartition() {
         assertEquals(PerGameSettingsStore.F_ETHORNELL_NLS, GameOverridePartitions.KEY_ETHORNELL_NLS)
         assertEquals(PerGameSettingsStore.F_ETHORNELL_FONT, GameOverridePartitions.KEY_ETHORNELL_FONT)

@@ -1,5 +1,34 @@
 # Ethornell 测试验收记录
 
+## 2026-12-16 · 0011–0012 剧情入口与扩展指令（《巧克甜恋3》）
+
+- 基线为 `3ec7ebc4857df482e13d69a988c104c5514f51ee`，按顺序重放 0001–0003、0006–0012。`0011-scenario-entry-and-bcs-extensions.patch` 修复 BCS F7 标签表仅收 `__` 名称导致 `AC3_01mikuri` 主场景符号丢失、接受 1.678 的 `0x400`–`0x40F` 零内联操作数扩展指令避免截断 `setupforgallery`/`setupformusic`/`setupforreplay`、按字符串池自动识别 UTF-8 汉化 BCS（《巧克甜恋3》根目录剧本为 UTF-8，默认 Shift_JIS 解码产生 `U+FFFD` 导致 Android 渲染器缺字报错）、以及 BP 帧增长保留复用区以保留调用方返回的路线名。`0012-transition-bitmap-size-compat.patch` 使 Graph90:58 与 mode-1 精灵过渡接受不等尺寸位图并取最小公共范围。
+- 剥离后的库为 27,486,680 字节，SHA-256 为 `9ce96c935c3d88e3fcb3c7e7365cdc666f760da33c463e58f1a2670a79abecc2`。补丁 0011/0012 顺序应用校验通过；`cargo test -p ethornell-vm --lib --locked` 371 passed / 0 failed / 2 ignored；`ethornell-app` 595 passed / 12 ignored；`ethornell-mobile` 8 passed；`ethornell-script` 31 passed / 1 failed（既有 `names_every_opcode_registered_by_the_native_interpreter` 计数不一致，`NATIVE_REGISTERED_OPCODES.len()` 161 对 136），新增 F7/扩展指令解析测试通过；`tools/ethornell/tests` 80 项通过、`verify_provenance.py --local-static` 通过（`release_ready=false`）。`ethornell-cli` 主机无头（SJIS 默认配置）进入 `AC3_01mikuri` 后 CPU 截图显示正常中文对白；设备 Lenovo TB375FC（HA2DY81R，Android 16 / API 36）1.82 Debug 从标题点击开始、选择路线进入剧情，屏幕显示中文「美久栗」「「柚希——！」」且宿主持续存活、无 `failed_detail`。
+- 未验证其他 BGI 样本、存档槽摘录与完整对白流程；静态门禁、JVM/Rust 单测与启动冒烟不替代这些验收。
+
+## 2026-12-16 · 0010 目录项缓存（《巧克甜恋3》启动）
+
+- 基线为 `3ec7ebc4857df482e13d69a988c104c5514f51ee`，按顺序重放 0001–0003、0006–0010。新增的 `0010-directory-name-cache.patch` 为描述符作用域的大小写不敏感路径解析缓存目录项（2 秒 TTL），在创建、写入、删除与改名后失效，避免反复的缺失文件检查逐级执行 `openat`/`getdents64`；最终打开仍逐级使用 `O_NOFOLLOW`。使用 Rust 1.96.0、cargo-ndk 4.1.2、NDK 28.0.13004108、API 26 和 `--release --locked` 构建 arm64-v8a 库。
+- 剥离后的库为 27,484,888 字节，SHA-256 为 `0c8948f3ebad965b989a4993b5a14098c43b36dd36fdc24bb1bcfb5ce16256f7`。423 项源码清单、补丁哈希与上游 ABI 头同步；`dirty=true`，`--local-static` 静态校验通过、`release_ready=false`，未做干净源码严格审计。
+- 设备：Lenovo TB375FC（HA2DY81R，Android 16 / API 36），正式包 `com.tyranor.next` 1.82 Debug。修复前启动《巧克甜恋3》时进程首帧后在 15 秒内被 `command_timeout operation=step budget_ms=15000` 强制退出并记录 `ENGINE_EXIT_WATCHDOG`；线程采样显示 `Ethornell-engine` 阻塞在 `fuse_simple_request`，存档槽位探测对 `savedata`/`UserData` 的每个缺失文件反复执行 `openat`/`getdents64` 目录枚举。旧库在 `system.arc:ipl._bp` 的 `Sys80:20` 直接报 VM 错误。
+- 修复后同一设备以原始 15 秒看门狗启动：约 8 秒显示厂商画面，随后进入标题界面，进程持续存活且无 `forced_exit`/`failed_detail`。最终 Debug APK 通过 `verify_provenance.py --local-static --apk`（APK 内 `ethornell.zip.xz` 与入库库逐字节一致）与 `zipalign -c -P 16 -v 4`；`tools/ethornell/tests` 80 项通过。
+- 未运行：Rust 全量单测、其他 BGI 样本回归、槽位存读档与对白流程验收；静态门禁与启动冒烟不替代这些验收。
+
+## 2026-12-14 · 3ec7ebc 运行库与 HiDPI 文字
+
+- 基线为 Weiss-UltimateSavior/ethornell-rs 的 `3ec7ebc4857df482e13d69a988c104c5514f51ee`。在独立检出中按顺序重放 0001–0003、0006–0009。0007 在保留渲染故障诊断的同时传入 HiDPI 参数，其余六份无需修改。使用 Rust 1.96.0、cargo-ndk 4.1.2、NDK 28.0.13004108、API 26 和 `--release --locked` 构建 arm64-v8a 库。
+- 剥离后的库为 27,463,992 字节，SHA-256 为 `d3bbb894ba728a683ce1517a3e93423d4b9597d898b23d72fd82e99538ad3fe0`。核对 423 项源码清单、补丁哈希与上游 ABI 头。新旧动态导出集合相同，C ABI v1 保留 15 个函数。补丁树为 `dirty=true`，静态校验的 `release_ready=false`，未做干净源码严格审计。
+- Rust 测试通过数为 ethornell-app 595、ethornell-vm 367、ethornell-mobile 8、ethornell-archive 21、ethornell-image 30。app 和 vm 分别忽略 12 和 2 项。包含 BP 配置与不兼容指令拒绝。ethornell-render 首轮 31 项通过、1 项忽略、2 项失败。HiDPI 视口缩放测试通过。设置规范化的 TMPDIR 后 `font_scan_follows_links_and_dedups_targets` 复测通过。`installed_face_is_found_by_family_name` 仍失败，macOS 的 Hiragino Sans W4 首条 FAMILY 记录无法转成字符串，后续记录可解析。单独调用 FontProvider 加载该字体及不存在字体的回退均成功。
+- `testDebugUnitTest` 共 4,305 项通过、4 项跳过，含 164 项 Ethornell 测试。Python 校验工具 80 项通过。隔离包 `com.tyranor.next.startuptest` 的 Debug 与 androidTest APK 构建通过。Debug APK 通过 `--local-static --apk` 与 `zipalign -c -P 16 4`。额外核对 APK 无直装同名库，唯一的 ethornell.zip.xz 仅包含与入库文件逐字节相同的 libethornell.so。
+
+### Android 15 / API 35，arm64-v8a，16 KiB 页模拟器
+
+- 宿主 GPU 模式与 SwiftShader 模式均通过 RTLD_NOW，实际加载库的 build_info 报告 `3ec7ebc`、ABI v1、15 个 C 导出，解压后的 SHA-256 与入库文件一致。测试安装和所有文件访问仅用于临时模拟器的隔离包。
+- 宿主 GPU 模式下 `EthornellDeviceTest` 的 SJIS 和 GBK 各通过 10 项，各跳过 1 项未提供商业游戏路径的可选测试。覆盖 Application 身份拒绝和同一 Application 再创建、HiDPI 开关两态 GPU 呈现与 Surface 重挂、全局存档、Sys80 和共享目录读写。公共目录锁返回 `[38, 0, 11, 0]`，即 flock 不可用、OFD 锁成功、独立描述符竞争被拒绝、关闭后可重新取锁。另通过 11 项存档管理用例与 1 项正常退出后新进程重进用例。
+- 宿主 GPU 模式下 `EthornellPauseDeviceTest` 首轮 3 项出现透明像素，复测 2 项失败。仅在模拟器的隔离测试目录临时换回 `f789215` 也有 2 项出现同类失败，随后恢复新库并核对哈希。SwiftShader 首次启动仪器进程时系统报告启动 ANR，重试后新库暂停专项 3/3 通过，开启 HiDPI 的 Surface 重挂单独复测通过。宿主 GPU 模式仍有未解决的像素读回差异。
+- 原 `render-close` 夹具在首帧前执行顶层 ret，运行库按根脚本正常结束发出 Closed。改为设置允许宿主关闭后循环让出，保留独立的正常结束测试。SwiftShader 下开启 HiDPI 的 `EthornellStartupActivityTest` 通过，日志确认同一进程的 PixelCopy.SUCCESS、加载层退场、closed_event、destroy_ack 与 process_exit。四色图仅验证输出和生命周期，不验证字形清晰度。
+- 未运行商业游戏、物理设备、API 26 设备和 Release R8 probe。上述结果不证明具体作品的启动、文字、音频、视频或槽位兼容性。
+
 ## 2026-12-04 · f789215 运行库更新
 
 随包 arm64-v8a 库大小为 27,437,976 字节，SHA-256 为 `98215e365a80ac8e95800600266cbbe761aebf3db6f6113c9c1f89592e62cfce`。内嵌 revision 为 `f789215aec8197168f885632f5134f39ca501834`。用 NDK `28.0.13004108`、API 26、Rust `1.96.0` 和 `--locked` 构建。来源记录包含按顺序应用的七个补丁和 419 项构建输入，`dirty=true`。

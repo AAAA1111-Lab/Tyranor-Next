@@ -6,11 +6,13 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
 import com.core.engine.EnginePlayerOrientation
+import com.core.engine.EngineSurfaceReadyProbe
 import com.core.engine.EngineThemeColors
 import com.core.engine.EngineSurfaceStartupController
 import com.core.engine.LaunchContract
@@ -79,7 +81,17 @@ class Krkrsdl3Activity : KRKRActivity() {
         val layout = SDLActivity.mLayout ?: return
         val content = findViewById<ViewGroup>(android.R.id.content)
         startupController = EngineSurfaceStartupController(this) { graphicsOverlay?.show() }.also {
-            it.attachTo(content ?: layout, surfaceView.holder)
+            if (isEngineOutputBound) {
+                // wgpu renders into EngineOutput's child surface; software fallback keeps drawing
+                // to the SDL SurfaceView, so both sources must be able to reveal the overlay.
+                val outputSource = object : EngineSurfaceReadyProbe.SurfaceProvider {
+                    override fun currentSurface(): Surface? = currentEngineOutputSurface()
+                    override fun currentGeneration(): Long = currentEngineOutputGeneration()
+                }
+                it.attachTo(content ?: layout, surfaceView.holder, outputSource)
+            } else {
+                it.attachTo(content ?: layout, surfaceView.holder)
+            }
         }
     }
 

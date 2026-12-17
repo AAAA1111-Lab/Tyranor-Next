@@ -1147,6 +1147,7 @@ object SaveSyncRuntime {
         }
         val admission = optionalSaveSyncLaunchAdmission({
             requiresSaveDirectoryLaunchAdmission(game.engine, webDavEnabled = false) ||
+                migratesSavesOnExternalLaunch(game.engine) ||
                 WebDavSettingsStore.isEnabled(context)
         }) {
             GameSaveManager(context).resolveSaveLocation(game).directory?.canonicalPath?.let { SAVE_DIRECTORY_KEY_PREFIX + it }

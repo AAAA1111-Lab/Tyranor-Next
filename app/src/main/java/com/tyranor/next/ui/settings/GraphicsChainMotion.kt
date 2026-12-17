@@ -64,7 +64,7 @@ internal class GraphicsChainRowMotion(
         scaleX = scale
         scaleY = scale
         translationY = release.value
-        if (moving && raised > 0f && !AppThemeColors.isMilkGlass) {
+        if (moving && raised > 0f && !AppThemeColors.isMilkGlass && !AppThemeColors.isFlowGlass) {
             shadowElevation = 8.dp.toPx() * raised
             shape = AppComponentShape
             clip = false

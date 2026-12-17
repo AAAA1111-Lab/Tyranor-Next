@@ -2,14 +2,14 @@
   "schema": 1,
   "fixture": "derived-render-host-close-smoke",
   "profile": "render-close",
-  "origin": "Derived only from the original generated render fixture by inserting the existing SetNativeCloseMode opcode before ret; no commercial assets",
+  "origin": "Derived only from the original generated render fixture by inserting the existing SetNativeCloseMode opcode before the yield loop; no commercial assets",
   "format_evidence": [
     "ethornell-archive/src/lib.rs::read_packfile_index",
     "ethornell-script/src/lib.rs::detect_code_range",
     "ethornell-script/src/vm_opcode.rs::0x17",
     "ethornell-vm/src/native_call.rs::SYS_REQUEST_WINDOW_CLOSE"
   ],
-  "expected": "Load checker.png through Graph90:10; create/configure/show a real native Sprite; request redraw and ret; expect four colored quadrants on black after an active host tick; SetNativeCloseMode allows a later standard host requestClose to produce Closed",
+  "expected": "Load checker.png through Graph90:10; create/configure/show a real native Sprite; request redraw and yield; expect four colored quadrants on black after an active host tick; SetNativeCloseMode allows a later standard host requestClose to produce Closed",
   "limitations": [
     "Not a real game or compatibility evidence",
     "No text/audio/save coverage",
@@ -19,14 +19,14 @@
   ],
   "files": {
     "system.arc": {
-      "size": 1239,
-      "sha256": "233cd2ec37af3ce195322fb439e023e67034b2edab302e2cd222a433d3171d57"
+      "size": 1242,
+      "sha256": "f8af5c15f74a11657856b38dd8dbfa32952f0f5fdb88db6b427f91d2a5960735"
     }
   },
   "entries": {
     "ipl._bp": {
-      "size": 126,
-      "sha256": "bfb81d854ecb0bf1f1d375631e9450bbe51a6316c2513736e0a93e1a23d5cf09"
+      "size": 129,
+      "sha256": "d37e311f39ffbf5b7f0c51688285b79ebfd8e2f4b383a28d3f47afb9890b597b"
     },
     "checker.png": {
       "size": 1033,
@@ -35,10 +35,10 @@
   },
   "bp": {
     "header_size": 16,
-    "module_size": 110,
-    "code_hex": "100004201102000010009003000190010001900801e80390070001053c00054400901090500404000a02040400080201000201e8000001000100000180089056040400080200019054000190000001806810000421111773797374656d2e61726300636865636b65722e706e6700"
+    "module_size": 113,
+    "code_hex": "100004201102000010009003000190010001900801e80390070001053f00054700901090500404000a02040400080201000201e80000010001000001800890560404000802000190540001900000018068805f0251000000141773797374656d2e61726300636865636b65722e706e6700"
   },
-  "raw_bp_hex": "100000006e0000000000000000000000100004201102000010009003000190010001900801e80390070001053c00054400901090500404000a02040400080201000201e8000001000100000180089056040400080200019054000190000001806810000421111773797374656d2e61726300636865636b65722e706e6700",
+  "raw_bp_hex": "10000000710000000000000000000000100004201102000010009003000190010001900801e80390070001053f00054700901090500404000a02040400080201000201e80000010001000001800890560404000802000190540001900000018068805f0251000000141773797374656d2e61726300636865636b65722e706e6700",
   "render_expectation": {
     "verification_status": "source-contract-derived; Rust VM and GPU execution pending",
     "logical_canvas": [
@@ -210,7 +210,7 @@
         ]
       }
     ],
-    "expected_vm": "Render bootstrap completes with four checkerboard quadrants; SetNativeCloseMode is enabled before top-level ret so the production host may request normal close later",
+    "expected_vm": "Render bootstrap completes with four checkerboard quadrants; SetNativeCloseMode is enabled before the yield loop so the production host may request normal close later",
     "step_protocol": [
       "Create with resource_root=this fixture and a separate writable user_root; provide a valid font even though no text is drawn",
       "Attach a real Surface, clear pause reasons; explicit silent mode is appropriate for this audio-free fixture",
@@ -234,7 +234,7 @@
   },
   "derived_from": {
     "profile": "render",
-    "system_arc_sha256": "f0d1d96ef30135c95bc722414a9d9572ec3f34952fb57ad9a1bfcf6adb8c06d8",
-    "derivation": "Same generated checker.png and render program; insert 00 01 80 68 (push_byte(1), Sys80:68 SetNativeCloseMode) immediately before stack restore and ret. Does not issue Sys80:69."
+    "system_arc_sha256": "310ea2d2ddac02953354c36ea0be9fd129a2dc3839fb0d764c16bdfbf43c5d93",
+    "derivation": "Same generated checker.png and render program; insert 00 01 80 68 (push_byte(1), Sys80:68 SetNativeCloseMode) immediately before the yield loop. Does not issue Sys80:69."
   }
 }

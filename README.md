@@ -19,7 +19,7 @@
   <img src="screenshots/index2.png" alt="Tyranor Next" width="900" />
 </p>
 
-三种不同风格主题（不包含深浅色模式对比）
+多种不同风格主题（旧截图，不包含深浅色模式对比与新主题）
 <p align="center">
   <img src="screenshots/index3.png" alt="Tyranor Next" width="900" />
 </p>
@@ -66,7 +66,7 @@
 | System35             | `*.ALD`（`SA.ALD` 等；根目录或 `GAMEDATA/`）、`System39.ain`/`System39.ini`/`*.wai`/`*.bgi`/`*.alk` | 内置 System3.x 运行时（xsystem35） |
 | System4              | `System40.ini` 或 `AliceStart.ini`（根目录；`*.ain` 为辅助特征）                    | 内置 System4 运行时（xsystem4）      |
 | SystemNNN            | 游戏目录下的 `spt/sys.spt`（不区分大小写）                            | 内置 [SystemNNN-Emberfall 0.8.1](https://github.com/PorisRora/SystemNNN-Emberfall)（ARM64） |
-| Ethornell / BGI      | 根目录的 `system.arc` 或 `system.<语言>.arc` 含 BGI 启动脚本 `ipl._bp` | 内置 Ethornell / BGI 运行时（`libethornell.so`） |
+| Ethornell / BGI      | 根目录的 `system.arc` 或 `system.<语言>.arc` 含 BGI 启动脚本 `ipl._bp` | 内置 Ethornell / BGI 运行时，支持在全局或单游戏设置中开启文本高分辨率渲染，重启游戏后生效 |
 | SoftPAL              | `data/archive.dat`；根 `archive.dat`/`Script.src`；根 `data.pac`/`csv.pac` + 根 `koikake.exe`、根 `PAL.dll` 或根下 `dll/Pal.dll`；`File/Text/Mem/Point.dat` 至少三类。已有引擎的判据优先 | 内置 sena-rs 运行时（`libsena.so`，实验接入，支持游玩时长，连续两次返回退出） |
 | YU-RIS               | `yscfg.dat`、`pac/*.ypf`、`YS*.DLL`、`.ymv`                          | 外置宿主 APK（[Tyranor-Next-YU-RIS](https://github.com/SIRENA-Core/Tyranor-Next-YU-RIS)，0.2.0 起支持强制字体/兼容模式；字体保存共享存储原始路径） |
 | CatSystem2           | `config/startup.xml`、`*.int`、`*.cst`、`*.hg3`、`*.kcs` 等组合         | 外置 Winlator（winlator-cn）        |
@@ -85,8 +85,8 @@
 | Ruffle / Flash       | 顶层 `.swf`；根 `index.html/index.htm` + 唯一 SWF 的叶子目录                   | 外置 Ruffle APK 模块              |
 | Godot 3 / 4          | 共享存储中每个游戏目录放一个小写 `.pck` 游戏包，按文件头区分大版本 | 外置 APK 引擎模块（[Godot 3](https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/Godot3-Plugin-1.00.60.apk) / [Godot 4](https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/Godot4-Plugin-1.01.00.apk)），也可从引擎页「主机」分类获取 |
 | MAGES.（impacto）    | 按精确大小写识别 profile，规则优先取自已安装的宿主：上游 profile 看根目录条目（如 `mo6tw` 的 `SYSTEM.CPK`、`SCRIPT.cls`），Windows／Steam 版《秋之回忆6》看根目录 `game.exe` 与 `data/` 里的 `script.cpk`、`mes00.cpk`，Steam 版 STEINS;GATE 看 `Game.exe` 与 `USRDIR/` 里的 `script.mpk`、`system.mpk`；像 MAGES. 但没有 profile 的目录列为「暂不支持」，可尝试运行 | 外置 [Impacto 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-MAGES/releases)（引擎页点击跳转下载；Windows／Steam 版需宿主 0.2.0、STEINS;GATE 需 0.3.0 及以上） |
-| ShiinaRio            | 根目录同时有 `RIO.INI` 和 WARC 1.0–1.7 的 `.war` 封包（文件名不区分大小写） | 外置 [ShiinaRio 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-ShiinaRio/releases)（Android 11+、宿主 0.1.1+，从引擎页下载） |
-| AGE                  | 根目录存在 `S4IC` 头的 `SYS4INI.BIN`（排除 `XSYS4`）；匹配宿主 `tyn/profiles.json`（回退内置 13 作品）或同目录含 `.alf` 封包 | 外置 [OpenMaidEngine 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-AGE/releases)（从引擎页下载与检查更新） |
+| ShiinaRio            | 根目录同时有 `RIO.INI` 和 WARC 1.0–1.7 的 `.war` 封包（文件名不区分大小写） | 外置 [ShiinaRio 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-ShiinaRio/releases)（Android 11+、宿主 0.1.3+，从引擎页下载） |
+| AGE                  | 根目录存在 `S4IC` 头的 `SYS4INI.BIN`（排除 `XSYS4`）；匹配宿主 `tyn/profiles.json`（回退内置 13 作品）或同目录含 `.alf` 封包 | 外置 [OpenMaidEngine 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-AGE/releases)（至少 v1.2.0，可在引擎页更新）。支持存档管理与 WebDAV 同步 |
 | Minori               | 根目录存在 `scr.paz` 与至少 2 个伴生核心 `.paz`（`bg/sys/bgm/voice/se/mov/st.paz`，忽略大小写），且全部通过 PAZ（v1+ 36 字节 / v0 4 字节）XOR 与 8 字节对齐头部校验 | 外置 [Minori 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-Minori/releases)（Android 11+，需宿主 `versionCode` ≥ 2，语言以外的设置需 ≥ 3；不按作品限制启动，能否运行由宿主判定；有汉化默认进中文版；全局与单游戏引擎设置可调语言、速度、音量等，见[启动协议](docs/Minori宿主启动协议.md)） |
 | QLIE                 | 根目录或 `GameData/` 下存在通过 `FilePackVer1.0`–`FilePackVer3.1` 尾标校验的 `.pack` 封包（忽略大小写） | 外置 [QLIE 宿主 APK](https://github.com/SIRENA-Core/Tyranor-Next-QLIE/releases)（从引擎页下载与检查更新；支持全局与单游戏引擎设置，默认写 `<游戏目录>/SaveData/` 接入统一存档管理，见[启动协议](docs/QLIE宿主启动协议.md)） |
 | PSP                  | `.pbp`、`.cso`、`.iso`、`.chd`                                         | 外置 PPSSPP 模拟器                 |
@@ -139,6 +139,12 @@
 
 ## 构建
 
+Gradle 首次打包时自动从 [krsdl3-android Release](https://github.com/SIRENA-Core/krsdl3-android/releases/tag/tyn-arm64-d81a2b9-5) 下载 krkrsdl3 与 SDL3，按[锁定的 SHA-256](gradle/krkrsdl3.properties) 校验。可提前运行 `./gradlew fetchKrkrsdl3Runtime`，详见[离线构建与更新](docs/standards/build-and-release.md#krkrsdl3-运行库)。
+
+Android 17 及以上版本会向系统请求优先使用 ANGLE，由系统决定是否用 Vulkan 执行 GLES。krkrsdl3 默认使用 [wgpu](docs/standards/build-and-release.md#krkrsdl3-渲染器)（Android 10 及以上绑定独立输出图层，启动失败或未绑定时回退软件渲染），可在全局或单游戏设置中选择软件渲染。GLES 舞台画质滤镜暂不适用于该发布内核。
+
+krkrsdl3 通过 [EngineOutput 输出绑定](docs/standards/build-and-release.md#krkrsdl3-渲染器)接入 wgpu；该内核及 SDL3 依赖 Android 9（API 28）的原生符号，Android 8.x 无法加载这组库。
+
 本地打包 APK 或运行 App lint 前，按 [Siglus 运行库说明](engine/patches/siglus/README.md) 准备运行库产物。Android CI 与 Beta 发版在构建时从上游 `main` 编译 Siglus 运行库。
 
 ```bash
@@ -179,9 +185,9 @@ docs/、.archify/                     专题方案、审查记录与可视化
 
 ## 许可证
 
-本项目基于 **GNU General Public License v2.0** 发布（GPL-2.0-only），详见 [LICENSE](LICENSE)。
+本项目基于 **GNU General Public License v3.0 或更新版本** 发布（GPL-3.0-or-later），详见 [LICENSE](LICENSE)。
 
-`engine/` 引擎运行时基于 Tyranor 模拟器逆向重写，上游涉及 Kirikiroid2 / ONScripter 等 GPL-2.0 项目，因此整个项目以 GPL-2.0 分发；衍生作品须遵循 GPL-2.0 条款，并随发行物提供完整源码。Miuix 等第三方依赖按各自许可证引入；代码/资产级第三方声明汇总见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+`engine/` 引擎运行时基于 Tyranor 模拟器逆向重写，上游涉及 Kirikiroid2 / ONScripter 等 GPL-2.0 项目；本项目自身以 GPL-3.0-or-later 分发，衍生作品须遵循 GPL-3.0-or-later 条款，并随发行物提供完整源码。各随包引擎运行库与第三方依赖仍按各自许可证分发，详见下表及 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 | 运行库 | 上游 | 许可证 | 溯源与许可文本 |
 | --- | --- | --- | --- |

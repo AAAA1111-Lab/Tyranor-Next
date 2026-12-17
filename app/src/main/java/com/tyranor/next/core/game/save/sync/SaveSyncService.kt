@@ -1557,6 +1557,7 @@ class SaveSyncService internal constructor(
                 com.tyranor.next.core.game.save.SaveErrorCode.SAVE_DIR_UNAVAILABLE,
                 com.tyranor.next.core.game.save.SaveErrorCode.NO_EXPORTABLE_FILES -> SaveSyncError.SAVE_UNAVAILABLE
                 com.tyranor.next.core.game.save.SaveErrorCode.NO_FILES_IN_ZIP,
+                com.tyranor.next.core.game.save.SaveErrorCode.AGE_HOST_ARCHIVE,
                 com.tyranor.next.core.game.save.SaveErrorCode.DUPLICATE_ZIP_ENTRY,
                 com.tyranor.next.core.game.save.SaveErrorCode.TOO_MANY_ZIP_FILES,
                 com.tyranor.next.core.game.save.SaveErrorCode.ILLEGAL_ZIP_PATH,

@@ -193,6 +193,9 @@ jobs:
       - name: Verify CMVS runtime provenance
         run: python3 tools/cmvs/verify_provenance.py
 
+      - name: Verify packaged krkrsdl3 and SDL3 runtimes
+        run: python3 tools/check-krkrsdl3-runtime.py app/build/outputs/apk/release/*.apk
+
       - name: Verify packaged Siglus runtime
         run: python3 tools/siglus/build_runtime.py verify-apks app/build/outputs/apk/release/*.apk
 

@@ -127,6 +127,7 @@ class TyranorNextApplication : Application(), DefaultLifecycleObserver, Configur
             // 必须在首帧前读到磁盘真值（内存默认值会把已关闭侧栏的用户判成开启）。
             AppSettingsStore.initSideRail(this)
             AppSettingsStore.initNavStyle(this)
+            AppSettingsStore.initFloatingNavPosition(this)
             // 自定义背景图（URI/透明度/模糊）要在首帧前就绪，否则冷启动会先画默认背景再淡入
             AppSettingsStore.initBackgroundImage(this)
             // 启动即预热背景图：解码完成后所有页面同步可用（冷启动首帧可能早于解码完成，

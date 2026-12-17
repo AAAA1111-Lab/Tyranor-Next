@@ -295,6 +295,7 @@ private fun PerGameSettingsView(
     var fbNls by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_FB_NLS)) }
     var fvpNls by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_FVP_NLS)) }
     var ethornellNls by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ETHORNELL_NLS)) }
+    var ethornellTextHidpi by remember { mutableStateOf(PerGameSettingsStore.boolFrom(overrideBlob, PerGameSettingsStore.F_ETHORNELL_TEXT_HIDPI)) }
     var ethornellFont by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_ETHORNELL_FONT)) }
     var cmvsFont by remember { mutableStateOf(PerGameSettingsStore.strFrom(overrideBlob, PerGameSettingsStore.F_CMVS_FONT)) }
     var cmvsProfile by remember(gid) {
@@ -828,7 +829,6 @@ private fun PerGameSettingsView(
     val krVersionMap = krSelectOptionsMap()
     val krKernelMap = krKernelOptionsMap()
     val krPatchOverlayMap = krPatchOverlayOptionsMap()
-    val krRendererMap = krRendererOptionsMap()
     val krSwCompressMap = krSoftwareCompressOptionsMap()
     val krOglCompressMap = krOglCompressOptionsMap()
     val onsEncodingMap = onsEncodingOptionsMap()
@@ -872,8 +872,9 @@ private fun PerGameSettingsView(
         GamePathUtils.safUriToPath(game.uri)?.let(GamePathUtils::isRemovableStoragePath) == true,
     )
     val isSdl3 = effectiveKrKernel == EngineSettingsStore.KERNEL_KRKRSDL3
-    val globalRenderer = configuredGlobalRenderer.ifEmpty {
-        if (isSdl3) EngineSettingsStore.RENDERER_OPENGL else ""
+    val krRendererMap = if (isSdl3) krSdl3RendererOptions().toMap() else krRendererOptionsMap()
+    val globalRenderer = configuredGlobalRenderer.takeIf { it in krRendererMap }.orEmpty().ifEmpty {
+        if (isSdl3) EngineSettingsStore.RENDERER_WGPU else ""
     }
     val effVersion = EffectiveEngineSettings.resolveKrVersion(krVersion, globalKrVersion)
     val krIs134 = effVersion == EngineSettingsStore.KR_134
@@ -888,7 +889,10 @@ private fun PerGameSettingsView(
     val globalFps = EngineSettingsStore.getKrFpsLimit(ctx)
     val globalVCursorScale = EngineSettingsStore.getKrVCursorScale(ctx)
     val globalMenuOpa = EngineSettingsStore.getKrMenuHandlerOpa(ctx)
-    val effRenderer = krRender[PerGameSettingsStore.F_RENDERER]!!.value ?: globalRenderer
+    val rendererOverride = EffectiveEngineSettings.normalizeKrRendererOverride(
+        krRender[PerGameSettingsStore.F_RENDERER]!!.value, effectiveKrKernel,
+    )
+    val effRenderer = rendererOverride ?: globalRenderer
 
     fun save() {
         if (isGodot) {
@@ -927,14 +931,19 @@ private fun PerGameSettingsView(
         PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_DEFAULT_FONT, krFont)
         PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_FORCE_DEFAULT_FONT, krForceFont)
         krRender.forEach { (field, st) ->
-            val v = if (field == PerGameSettingsStore.F_VCURSOR_SCALE) {
-                val raw = st.value
-                when {
-                    raw == null -> null
-                    raw.isEmpty() -> ""
-                    else -> EngineSettingsStore.normalizeVcursorScale(raw)
+            val v = when (field) {
+                PerGameSettingsStore.F_VCURSOR_SCALE -> {
+                    val raw = st.value
+                    when {
+                        raw == null -> null
+                        raw.isEmpty() -> ""
+                        else -> EngineSettingsStore.normalizeVcursorScale(raw)
+                    }
                 }
-            } else st.value
+                PerGameSettingsStore.F_RENDERER ->
+                    EffectiveEngineSettings.normalizeKrRendererOverride(st.value, effectiveKrKernel)
+                else -> st.value
+            }
             PerGameSettingsStore.setStr(ctx, gid, field, v)
         }
         PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_ART_KERNEL, artKernel)
@@ -949,6 +958,7 @@ private fun PerGameSettingsView(
         PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_FB_NLS, fbNls)
         PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_FVP_NLS, fvpNls)
         PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_ETHORNELL_NLS, ethornellNls)
+        PerGameSettingsStore.setBool(ctx, gid, PerGameSettingsStore.F_ETHORNELL_TEXT_HIDPI, ethornellTextHidpi)
         PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_ETHORNELL_FONT, ethornellFont)
         PerGameSettingsStore.setStr(ctx, gid, PerGameSettingsStore.F_CMVS_FONT, cmvsFont)
         if (game.engine == EngineType.CMVS) {
@@ -1355,7 +1365,7 @@ private fun PerGameSettingsView(
                                         }
                                     }
                                 }
-                                OverrideChoice(stringResource(R.string.engine_settings_renderer), krRendererMap, globalRenderer, krRender[PerGameSettingsStore.F_RENDERER]!!.value, emptyLabel = engineDefault) {
+                                OverrideChoice(stringResource(R.string.engine_settings_renderer), krRendererMap, globalRenderer, rendererOverride, emptyLabel = engineDefault) {
                                     krRender[PerGameSettingsStore.F_RENDERER]!!.value = it
                                 }
                                 ExpandVisibility(!isSdl3) {
@@ -1755,6 +1765,7 @@ private fun PerGameSettingsView(
                     EngineType.ETHORNELL -> item {
                         SectionCard("Ethornell / BGI") {
                             OverrideChoice(stringResource(R.string.ethornell_nls_title), ethornellNlsOptions().toMap(), EngineSettingsStore.getEthornellNls(ctx), ethornellNls) { ethornellNls = it }
+                            OverrideSwitch(stringResource(R.string.ethornell_text_hidpi_title), EngineSettingsStore.isEthornellTextHidpi(ctx), ethornellTextHidpi) { ethornellTextHidpi = it }
                             OverrideFontPreference(
                                 label = stringResource(R.string.ethornell_font_title),
                                 globalValue = EngineSettingsStore.getEthornellFont(ctx),
@@ -2508,7 +2519,6 @@ private fun PerGameSettingsView(
                             graphicsFamily, if (graphicsFamily == GraphicsFamily.KR) effectiveKrKernel else effectiveArtKernel,
                             if (graphicsFamily == GraphicsFamily.KR) effVersion
                             else EffectiveEngineSettings.resolveArtVersion(artVersion, globalArtVersion),
-                            effRenderer,
                         ),
                     ) { graphicsOverride = it }
                     }

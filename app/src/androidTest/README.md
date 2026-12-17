@@ -195,7 +195,7 @@ android --sdk=/tmp/androidsdk install --device='adb-AUUEUT3C22008394-f7wkhv._adb
 
 原创 render assets 为 `assets/ethornell-render/system.arc`（1238B，SHA256 `310ea2d2ddac02953354c36ea0be9fd129a2dc3839fb0d764c16bdfbf43c5d93`）及其 `fixture.json`；来源为工具 owner 提供的 `render` profile，内部 BP 125B SHA256 `e3c26eb9a254ea1cfb1603050d9a962f44334337b6f7ec8ef4997e382370da43`，无商业资产。BP 绘制后以 Sys80:5F cooperative yield 循环保持根 VM 存活，测试结束仍走生产 destroy。测试每次校验固定 archive hash 和 manifest，再拷入本轮资源夹具根。走 Activity 的夹具使用其 `savedata` 子目录，直接 JNI 的分离根夹具仍用于独立路径协议回归。
 
-EthornellStartupActivityTest 使用派生 profile `render-close`（1239B，SHA256 `233cd2ec37af3ce195322fb439e023e67034b2edab302e2cd222a433d3171d57`，BP 126B，SHA256 `bfb81d854ecb0bf1f1d375631e9450bbe51a6316c2513736e0a93e1a23d5cf09`）。它保留 render 夹具的图像与绘制程序，仅在顶层 ret 前插入 push_byte(1); Sys80:68 SetNativeCloseMode，不调用 Sys80:69；因此同一次私有宿主会先绘制 checkerboard，再由标准宿主退出 UI 请求关闭并等待 Closed/destroy ACK。fixture.json 固定记录派生自 render profile 的 SHA256、插入字节和无商业素材来源。该 profile 是专用合成启动夹具，不证明商业游戏兼容性。
+EthornellStartupActivityTest 使用派生 profile `render-close`（1242B，SHA256 `f8af5c15f74a11657856b38dd8dbfa32952f0f5fdb88db6b427f91d2a5960735`，BP 129B，SHA256 `d37e311f39ffbf5b7f0c51688285b79ebfd8e2f4b383a28d3f47afb9890b597b`）。它保留 render 夹具的图像与绘制程序，在 Sys80:5F 让出循环前插入 push_byte(1); Sys80:68 SetNativeCloseMode，不调用 Sys80:69；因此同一次私有宿主会先绘制 checkerboard，再由标准宿主退出 UI 请求关闭并等待 Closed/destroy ACK。fixture.json 固定记录派生自 render profile 的 SHA256、插入字节和无商业素材来源。该 profile 是专用合成启动夹具，不证明商业游戏兼容性。
 
 仅在隔离包 `com.tyranor.next.startuptest` 和显式 opt-in 下运行：
 

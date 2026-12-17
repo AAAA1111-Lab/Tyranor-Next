@@ -49,7 +49,7 @@ fun isSideRailLayout(): Boolean {
 }
 
 /**
- * 平板侧栏是否实际渲染：侧栏布局生效且导航样式不是（已停用的）悬浮按钮。
+ * 平板侧栏是否实际渲染：侧栏布局生效且导航样式不是悬浮按钮。
  */
 @Composable
 fun isSideRailRendered(): Boolean =

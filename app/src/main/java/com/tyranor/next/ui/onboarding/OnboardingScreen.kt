@@ -255,7 +255,7 @@ fun OnboardingCoachOverlay(
                 .staggeredEntrance(0, distance = 28.dp)
                 // 换步落点反馈：卡片轻轻压一下再回弹
                 .bounceOnChange(safeStep, depth = 0.05f)
-                .then(if (AppThemeColors.isMilkGlass) Modifier else Modifier.shadow(10.dp, AppComponentShape))
+                .then(if (AppThemeColors.isMilkGlass || AppThemeColors.isFlowGlass) Modifier else Modifier.shadow(10.dp, AppComponentShape))
                 .verticalScroll(rememberScrollState())
                 .background(NavWhite, AppComponentShape)
                 .glassBorder()

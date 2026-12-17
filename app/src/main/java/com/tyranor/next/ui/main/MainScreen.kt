@@ -99,7 +99,7 @@ import com.tyranor.next.core.game.launch.LaunchFailureBus
 import com.tyranor.next.ui.common.LiquidGlassNavigationBar
 import com.tyranor.next.ui.common.NavigationTabIcon
 import com.tyranor.next.ui.common.effectiveNavStyle
-import com.tyranor.next.ui.common.isSideRailLayout
+import com.tyranor.next.ui.common.isSideRailRendered
 import com.tyranor.next.ui.common.toErrorState
 import com.tyranor.next.ui.common.syncErrorResource
 import com.tyranor.next.ui.common.glass.EnhancedLiquidGlassNavigationBar
@@ -210,7 +210,6 @@ fun MainScreen(
     withContext(Dispatchers.IO) { AppSettingsStore.initGameCardStyle(context) }
     withContext(Dispatchers.IO) { AppSettingsStore.initGameCardCorners(context) }
     withContext(Dispatchers.IO) { AppSettingsStore.initHomeStyle(context) }
-    withContext(Dispatchers.IO) { AppSettingsStore.initFloatingNavPosition(context) }
   }
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     // 库刷新（含 xsys35 标题回写的前台补导入，见 MainLibraryViewModel.onForeground）
@@ -278,7 +277,7 @@ fun MainScreen(
   // 平板/大窗口：主导航移到侧边。侧栏按外观风格取「默认导航栏」形态，
   // 液态玻璃两档（尤其透镜）不参与侧栏适配，平板下自动落到主题默认形态。
   val floatingButtonStyle = navStyle == AppSettingsStore.NAV_STYLE_FLOATING_BUTTON
-  val railLayout = isSideRailLayout() && !floatingButtonStyle
+  val railLayout = isSideRailRendered()
   val liquidBottomActive = liquidGlass && !railLayout
   // 悬浮导航在手机、平板共用圆球交互，安全区与扇形尺寸由组件自适应。
   val floatingButtonActive = floatingButtonStyle && !railLayout
@@ -432,13 +431,15 @@ fun MainScreen(
         .then(Modifier.blockAppInteractionKeys(mainOverlayHost.active)),
     ) {
     if (railLayout) {
-      // 平板/大窗口：主导航移到侧边，按外观风格取该主题「默认导航栏」形态
+      // 平板/大窗口：主导航移到侧边；「固定栏」样式在书架卡片风格下贴齐内容区
+      val gameCardStyle by AppSettingsStore.gameCardStyleState.collectSettingAsState()
       Row(Modifier.fillMaxSize()) {
         TabletNavigationRail(
           selectedIndex = selectedNavIndex,
           entries = visibleTabEntries,
           labels = tabLabels,
           gameCount = gameCount,
+          flushWithContent = activeIndex == 1 && gameCardStyle == AppSettingsStore.GAME_CARD_STYLE_SHELF,
           onItemClick = onSelectNavPage,
         )
         Column(Modifier.weight(1f).fillMaxHeight().then(contentLayerModifier)) {
@@ -582,6 +583,7 @@ private fun TabletNavigationRail(
   entries: List<Pair<Int, Tab>>,
   labels: List<String>,
   gameCount: () -> Int,
+  flushWithContent: Boolean,
   onItemClick: (Int) -> Unit,
 ) {
   val items = entries.mapIndexed { index, entry ->
@@ -596,6 +598,7 @@ private fun TabletNavigationRail(
     selectedIndex = selectedIndex,
     items = items,
     onItemClick = onItemClick,
+    flushWithContent = flushWithContent,
   )
 }
 

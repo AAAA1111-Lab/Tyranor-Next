@@ -10,8 +10,10 @@
 | --- | --- | --- |
 | Kirikiroid2 1.3.4 / 1.3.9（现行） | 原始帧滤镜桥接（PLT 拦截 + 宿主脏帧静态复用） | 租借游戏窗口原始纹理，经共用滤镜链处理后租回呈现 |
 | Kirikiroid2 1.2.6（历史条目，已移除） | 公共 Cocos 接口适配（已移除） | 游戏窗口合成后的纹理，在屏幕缩放之前处理 |
-| krkrsdl3 OpenGL | 尺寸限制舞台输出 | 按游戏逻辑像素尺度合成的完整画布，必要时保留舞台外叠加内容 |
-| krkrsdl3 软件渲染 | 不开放滤镜 | 保留原有运行路径和已保存的滤镜设置 |
+| krkrsdl3 OpenGL（历史/内部实验构建） | 尺寸限制舞台输出 | 按游戏逻辑像素尺度合成的完整画布，必要时保留舞台外叠加内容 |
+| krkrsdl3 Vulkan（历史/内部实验构建） | SDL_GPU 直出或单个默认 CAS | 复杂滤镜或性能分析器启用时改用 OpenGL |
+| krkrsdl3 wgpu（当前发布默认） | 不开放滤镜（宿主契约不再提供 GLES 后端） | 保留原有运行路径和已保存的滤镜设置 |
+| krkrsdl3 软件渲染（当前发布可选） | 不开放滤镜 | 保留原有运行路径和已保存的滤镜设置 |
 
 1.2.6 的 `UpdateDrawBuffer` 参数与 1.3.x 不同，且关键绘制调用没有可替换的 PLT 入口，因此不能仅增加库名白名单。适配器需要独立处理其公共绘制接口，并保留现有 1.3.4 / 1.3.9 路径。
 
@@ -19,13 +21,66 @@ krkrsdl3 的窗口纹理使用不透明句柄，当前库没有完整舞台的�
 
 ## 二进制身份
 
+当前随包版本 [tyn-arm64-d81a2b9-5](https://github.com/SIRENA-Core/krsdl3-android/releases/tag/tyn-arm64-d81a2b9-5)（源提交 `d81a2b9`）只向宿主提供 wgpu（默认）与 software 渲染入口，不再开放 GLES 舞台或 SDL_GPU Vulkan 路径，因此本版本的 krkrsdl3 画质滤镜标记为不支持（保留已保存链）。该内核仍导出 `krkrsdl3_register_stage` 与 `Java_org_tvp_wgpu_EngineOutput_{offer,withdraw}`，但宿主契约不提供 GLES 路径，`krkrsdl3_graphics.cpp` 不为该发布库启用舞台适配（`supportedPair` 仅保留历史/内部实验构建）；宿主侧由 `org.tvp.wgpu.{EngineOutput,OutputLayer}` 在 Android 10 及以上绑定独立输出子图层。两库必须成对匹配。
+
+| 文件 | GNU Build ID | SHA-256 |
+| --- | --- | --- |
+| libkrkrsdl3.so | 390000029ad99f34c5791998b80f86429cf949e2 | b96b882d732914b2d39c52d97697ed55fc7aafebdfe96b398dc06ca058fcabf7 |
+| libSDL3.so | 3f0062013f070ff5d549ad874657ccdc654d4f72 | 32347132db053d2191236877c5a7d229c64dd43ce19597e982a7b595f17254e7 |
+
+内核侧同源验证（读档黑屏修复、Emote/Live2D GPU 渲染提速、EngineOutput 绑定与软件回退）见 krsdl3-android 的 Rust 调度与 wgpu 实施记录；TYN 尚未完成对应发布库的真机游戏验收。该组库引用 Android 9 的 libc 符号，不能通过应用 minSdk 推断 Android 8.x 可用。
+
+### 旧版对照（tyn-arm64-a649668-4）
+
+此前版本 [tyn-arm64-a649668-4](https://github.com/SIRENA-Core/krsdl3-android/releases/tag/tyn-arm64-a649668-4) 在 GLES 模式下使用 Stage V1。Vulkan 直出或基础 CAS 由 SDL_GPU 处理。两库必须成对匹配。
+
+| 文件 | GNU Build ID | SHA-256 |
+| --- | --- | --- |
+| libkrkrsdl3.so | 70a72086660ff9e6ac22735b2751923ef6bcb28e | 81df964389a481d048acc3fccb4cc139b4fb94ef8e0f4b056c31f11655c26fc9 |
+| libSDL3.so | 3f0062013f070ff5d549ad874657ccdc654d4f72 | 32347132db053d2191236877c5a7d229c64dd43ce19597e982a7b595f17254e7 |
+
+2026-12-16，联想 TB375FC（Android 16，Mali-G615 MC5）通过 C11 舞台接口契约测试。隔离 Debug APK 解压的内核 SHA-256 与上表一致。自建测试场景分别以 OpenGL 和 Vulkan 启动，两次首帧均获 `PixelCopy.SUCCESS`，三个采样点的 RGB 一致。Vulkan 日志确认 `driver=vulkan filter=cas`。本次发布库未复测商业游戏存档页。
+
+### 旧版对照（tyn-arm64-aa0db6b-1）
+
+此前版本 [tyn-arm64-aa0db6b-1](https://github.com/SIRENA-Core/krsdl3-android/releases/tag/tyn-arm64-aa0db6b-1) 通过 `krkrsdl3_register_stage` 注册 GLES 舞台接口 V1。Debug 和 Release 均按下列 Build ID 成对匹配，未注册时保持引擎直出。新旧库均引用 Android 9 的 libc 符号，不能通过应用 minSdk 推断 Android 8.x 可用。
+
+| 文件 | GNU Build ID | SHA-256 |
+| --- | --- | --- |
+| libkrkrsdl3.so | 542206a72d40bda4bedd5cc470bdc577899c7c1b | 6b2183fc8a64283e099bf6ea2aaaeb235bb40b0ca36c82109b2997519d5fc0f6 |
+| libSDL3.so | dc2906451ec01a6c81c6cfd1a6ab23c0aaa6c354 | 6399c8599f71fb31dac02b25857fd4a371caff218e055fb4487b109ade2795c9 |
+
+2026-12-16，联想 TB375FC（Android 16，Mali-G615 MC5）使用 Gradle 从本次 Release 下载的双库。普通 Debug 和隔离 Debug APK 均通过双库字节校验，隔离宿主直接解压运行库，设备端内核 SHA-256 与上表一致。C11 接口契约测试通过。游戏用例 G1 在标题菜单显示 1280×720 → CAS → 2944×1656，切后台再返回一次，进程与滤镜状态保持。前后各采集 10 秒，分别呈现 490 和 498 帧，P95 帧间隔为 33.39 和 33.36 ms，均无超过 100 ms 的间隔。菜单确认退出后系统记录 EXIT_SELF，状态码 0。未覆盖长时间游玩、其他 GPU 或混淆 APK。
+
+### 旧版对照（tyn-arm64-7ad3642-1）
+
 | 文件 | GNU Build ID | SHA-256 |
 | --- | --- | --- |
 | libgame126.so（历史条目，已随 1.2.6 移除） | aaeecb4392e474ff267639faa0d5689210ca716e | c7d05f84d45deb3906987da7d02af288c1ea3bb949e4d6e5cbe80c09441b2560 |
 | libkrkrsdl3.so | e088c4563fdbc75118564e68acf6e3e70ec83a91 | d5dff5f84b410576415ddbf2afcfdbad112ef9d71851e153584a759065e163ac |
 | libSDL3.so | c6ae4383b991cdf2c14bc5555f7273923e47581a | 9b1ae950c5b90168193f474c3f53dbcf7eba7230729ae025dcdba83f34def790 |
 
-其中现行库 `libkrkrsdl3.so` 与 `libSDL3.so` 均使用现有打包文件（上表 `libgame126.so` 为已移除 1.2.6 内核的历史条目，仅保留供核对历史二进制身份，当前安装包不再随包）。新的宿主桥随项目构建，未重编译或替换引擎库。未知 Build ID、缺失接口或不可信尺寸应安全回退，不能将屏幕尺寸冒充原始帧尺寸。
+旧版的 `libkrkrsdl3.so` 与 `libSDL3.so` 均使用现有打包文件（上表 `libgame126.so` 为已移除 1.2.6 内核的历史条目，仅保留供核对历史二进制身份，当前安装包不再随包）。新的宿主桥随项目构建，未重编译或替换引擎库。未知 Build ID、缺失接口或不可信尺寸应安全回退，不能将屏幕尺寸冒充原始帧尺寸。
+
+## 候选内核验证
+
+下列实验记录使用旧版对照表中的 SDL3，仅 CMake Debug 接受这两组实验产物。当前发布库的身份见上文。
+
+### GLES 舞台接口 V1
+
+实验内核 Build ID 为 `bea27df1fc36ed03655bd95ca05d27c089148c00`，SHA-256 为 `91409f6cc515fddd177fe757d6345f9913fa5fe7255b596c7c2005120f5dcdb6`。头文件从内核 `cpp/core/render/krkrsdl3_stage.h` 同步到 [Engine](../engine/src/main/cpp/krkrsdl3_stage.h)。验证时用 `cmp` 检查两份内容一致。
+
+图形桥检查导出入口 `krkrsdl3_register_stage` 所属镜像和双库身份。注册时传入版本、表大小、GLES 3 后端和 RGBA8 能力。新通路不解析 C++ 虚表或改写 PLT。协商失败直接退出适配，不再尝试安装旧桥。空主图、资源不足或帧缓冲不完整时内核直接显示。已接受的帧在滤镜失败时显示整个未处理画布。关闭时先停用回调再注销。
+
+联想 TB375FC（Android 16，Mali-G615 MC5）实测。隔离包开启 CAS，自建场景前后台恢复后 10 秒呈现 305 帧。游戏用例 G1 的标题菜单显示 1280×720 → CAS → 2944×1656，切后台再返回后进程与滤镜状态保持。前后各采样 10 秒，分别为 510 和 512 帧，P95 为 33.38 和 33.41 ms，均无超过 100 ms 的间隔。点击菜单退出并确认后返回桌面。同 APK 加载原发布库仍能开启 CAS，未知身份的测试库保持直出。未验证滤镜像素精度、其他 GPU 或全部插件。
+
+### 旧图形桥对照
+
+仅 CMake Debug 配置的 `krkrsdl3_graphics_bridge` 额外接受 krsdl3-android 本地提交 `01ccf94` 对应的 arm64 产物。Build ID 为 `43f9561b511dba3d22f122ba60ba25bb768b1197`，SHA-256 为 `6d3180544fea886db1409bf4872b00a2e34b1a191371c51578bc67c35dcce15f`。两种内核均须配对上表的 SDL3。运行时由 `supportedPair` 校验 Build ID，后续仍核对 304 字节的 OpenGL 虚表、帧入口和五处 PLT 重定位。重新编译若改变身份，需重新核对，不能直接套用本记录。
+
+2026-12-15，联想 TB375FC，Android 16，Mali-G615 MC5。按内核仓库 `tests/render/README.md` 构建隔离宿主，在测试包私有目录替换内核，启动时传 `--ez cas true`。发布库和候选库的 640×360 场景均显示 CAS 及输出尺寸，回到桌面再返回后进程未变，浮层恢复，10 秒内呈现 306 帧。使用另一份未列入名单的故障注入库时场景能显示，浮层只有占位值。未做像素级锐化精度比较。
+
+游戏用例 G1 使用独立副本，在候选内核 GLES 标题菜单观察到 1280×720 → CAS → 2944×1656。切到桌面再返回一次，进程未变，菜单和滤镜状态恢复。前后各采集 10 秒 SurfaceFlinger 呈现时间戳，分别为 490 和 499 帧，P95 帧间隔为 33.42 和 33.39 ms，均无超过 100 ms 的间隔。通过菜单确认退出后返回桌面。未验证长时间游玩或其他滤镜链。
 
 ## 参考与范围
 
@@ -42,9 +97,9 @@ krkrsdl3 的窗口纹理使用不透明句柄，当前库没有完整舞台的�
 - **1.2.6 历史记录（已移除）**：曾将承载纹理可能的 POT 填充及两份 RGBA 存储保守计入共享的 256 MiB 整链预算。新尺寸规划前释放旧承载目标；分配失败有限退避，GL 附件、拷贝及恢复失败均不发布无效结果。
 - **1.3.4 / 1.3.9 现行路径**：原生桥跟踪 `drawBufferUpdated` 并传入保守复用标记 `frameDirty` 实现宿主脏帧静态复用——`frameDirty` 是**保守的复用门控标记**，而非精确的引擎纹理写入记录（在新建 GL 上下文首帧，或上一回调返回 `0` 后桥恢复脏标记时，即使未调用 `UpdateDrawBuffer` 也可能为 `true`，因此 `frameDirty=true` 不证明引擎确实写入过纹理；同时仍保持「不经 `UpdateDrawBuffer` hook 的纹理内容变更对此判定不可见」的信任边界，并由 Java 侧 `MAX_CONSECUTIVE_STATIC_REUSES = 60` 有界连续复用上限周期性强制刷新 1 帧，将任何潜在漏报的最坏表现由持续冻结降为偶发刷新）。区分输出缓存未命中与重新规划：`frameDirty=false` 仅是复用的必要条件，仅当输入纹理名、源几何、绑定尺寸、裁剪参数与物理行序也均未变化、命中有效缓存且未达连续复用上限时，`GraphicsFilterPipeline.renderCroppedTexture` 才跳过滤镜绘制直接复用前帧输出（开启性能分析且 GPU 计时器有效时仍可调用 `timer.poll(stats)` 轮询 `GL_GPU_DISJOINT_EXT` 或待收割样本，因此跳过的是滤镜绘制而非保证全无 GL 调用）；若同一纹理内仅将 512×512 裁剪区域平移 1 像素，裁剪 UV 变化会导致输出缓存未命中并重新执行滤镜，但只要管线状态健康且源尺寸、绑定尺寸与裁剪缓冲字节数（`extraOwnedBytes`）保持不变，`prepareGeometry()` 会直接沿用原计划而不重新规划（仅在源尺寸、绑定尺寸、裁剪开关或失败后恢复等情形才重新规划）；即使 `frameDirty=true`，遇到预算超限或目标不可用时 `renderCroppedTexture` 返回 `0`，原生桥继续呈现原纹理。以下为已随 1.2.6 内核一并移除的旧适配的历史行为记录，不属于现行路径：正常暂停在当前 GL 上下文内释放；意外上下文丢失且旧承载仍被保留时，最多放弃一份有界旧资源，并停用本次进程内的 1.2.6 滤镜，避免旧 GL 名称误删新上下文对象。这一保守路径仅适用于已移除的 1.2.6 适配，未经设备验证且不再随包。
 
-### krkrsdl3 OpenGL
+### krkrsdl3 GLES 舞台（历史与内部实验构建）
 
-- 不替换 Live2D 使用的 PrePresent / Underlay / Overlay 回调。仅在已核验的 arm64 引擎、SDL Build ID、导出符号、304 字节 vtable 及重定位匹配时安装宿主适配器；未修改原库的磁盘文件。
+- 不替换 Live2D 使用的 PrePresent / Underlay / Overlay 回调。仅在已核验的 arm64 引擎、SDL Build ID、导出符号、304 字节 vtable 及重定位匹配时安装宿主适配器；未修改原库的磁盘文件。当前发布内核只向宿主提供 wgpu/software，不会触发舞台回调，krkrsdl3 的滤镜能力由 App 侧标记为不支持。
 - 以游戏源像素为尺度建立覆盖完整显示范围的画布，整数 padding 保持主舞台像素中心 1:1。实际 Draw 调用决定当帧裁回主舞台还是处理完整画布，兼容 Underlay 内新加入或改变可见性的叠加层。裁剪前再次核对 UV 能否恢复精确整数矩形。
 - 分析器报告实际处理的主舞台或完整画布尺寸；舞台外叠加内容存在时，输入尺寸可含留白。不能把它误称为引擎内部直接导出的纯游戏纹理。
 - 离屏 RGBA8 与 D24S8 合计按 8 字节/像素预留到共享预算，另计裁剪存储；临时分配失败按 2 / 4 / 8 / 16 / 30 秒退避，尺寸或上下文变化后可重新规划。
@@ -53,7 +108,7 @@ krkrsdl3 的窗口纹理使用不透明句柄，当前库没有完整舞台的�
 
 ### 设置与层次
 
-全局、单游戏预览与实际启动共用能力判断，并传入实际 renderer；SDL3 OpenGL 不借用 Kirikiroid2 的版本选项，software / sw 禁用滤镜请求但不抹掉已保存链。Artemis 自动版本的原有运行时能力判断保留。引擎适配不依赖 App UI 或 Compose，设置页沿用现有 Miuix 组件，本轮没有新增布局或取色实现。
+全局、单游戏预览与实际启动共用能力判断；当前发布 krkrsdl3 内核只提供 wgpu/software 输出，krkrsdl3 的滤镜能力恒为不支持且不下发滤镜请求（已保存链保留）；`krkrsdl3_graphics.cpp` 仍为历史与内部实验 OpenGL 构建保留原桥身份校验，不借用 Kirikiroid2 的版本选项。Artemis 自动版本的原有运行时能力判断保留。引擎适配不依赖 App UI 或 Compose，设置页沿用现有 Miuix 组件，本轮没有新增布局或取色实现。
 
 ## 源分支静态审查记录（2026-10-16）
 

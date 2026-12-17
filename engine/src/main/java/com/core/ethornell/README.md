@@ -3,7 +3,8 @@
 `EthornellActivity` is a fullscreen native game host, not an app management page.
 It consumes `LaunchContract.LAUNCH_MODE_ETHORNELL`, `ROOT_URI` (identity), `PATH`
 (absolute readable resource directory), `ETHORNELL_USER_DATA_DIR` (fixed game-local
-writable directory), `ETHORNELL_NLS` (scenario encoding fallback, `sjis`/`gbk`), optional `ETHORNELL_FONT_PATH`
+writable directory), `ETHORNELL_NLS` (scenario encoding fallback, `sjis`/`gbk`),
+`ETHORNELL_TEXT_HIDPI` (boolean, default false), optional `ETHORNELL_FONT_PATH`
 (imported private `files/fonts` file), and `UI_LANGUAGE_TAG` (host UI only).
 Same payload re-entry resumes the current session; changed payloads are rejected.
 `EthornellPaths.gameUserDataDir(resourceRoot)` defines the active user root:
@@ -17,17 +18,24 @@ App save operations migrate legacy data without replacing existing target files;
 removing a library entry retains game-local saves.
 
 Upstream runtime implements hosted virtual roots and user-data read aliases, including
-Sys81 generic Header loading. Local patches 0001–0003 and 0006–0009 retain the
+Sys81 generic Header loading. Local patches 0001–0003 and 0006–0012 retain the
 game-local save policy, shared-storage writer lock, integer graph-text arguments,
-numeric host failure diagnostics and draw-time font-id fallback, and store BP API
-profile caches as reserved metadata. The upstream Graph91:00
-implementation sets the forced presentation flag for the Amachoco ABI.
+numeric host failure diagnostics, draw-time font-id fallback, cached
+descriptor-scoped directory lookups, BCS label/extension parsing, UTF-8 translated
+BCS string pools and frame-memory preservation, plus differing-extent transition
+compatibility, and store BP API profile caches as reserved metadata. The upstream
+Graph91:00 implementation sets the forced presentation flag for the Amachoco ABI.
 Commercial-game slot save/readback and format compatibility require separate
 acceptance.
 
-The current bundled arm64-v8a runtime uses source revision `f789215`.
+The current bundled arm64-v8a runtime uses source revision `3ec7ebc`.
 The provenance manifest records the exact library bytes and the applied patch chain.
-The Android C ABI remains v1 with 15 exports. Explicit `[game].nls` in game-root
+The Android C ABI remains v1 with 15 exports. The JNI bridge reuses the same
+Application global reference and checks its identity on subsequent creates.
+Only `ETHORNELL_CONFIG_HIDPI_TEXT` (bit 3) is controlled by the HiDPI extra.
+When executable and resource profiles are inconclusive, the runtime validates
+`[game].api-set` against BP scripts. If unset, it uses automatic detection.
+Explicit `[game].nls` in game-root
 `config.toml` takes precedence over the host encoding fallback. `[game].system_nls`
 sets the code page for archive names and system strings. See the [runtime provenance](../../../../jniLibs/arm64-v8a/libethornell.provenance.json).
 

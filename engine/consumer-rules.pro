@@ -5,6 +5,8 @@
 # Keep the full surface: native setup is only one of many callbacks looked up
 # dynamically (including onNativeSoftReturnKey).
 -keep class org.tvp.krkrsdl3.** { *; }
+# libkrkrsdl3.so resolves the wgpu output binding by literal JNI names.
+-keep class org.tvp.wgpu.** { *; }
 -keep class org.libsdl3.app.** { *; }
 -keep class com.yuri.onscripter.** { *; }
 -keep class org.libsdl.app.** { *; }

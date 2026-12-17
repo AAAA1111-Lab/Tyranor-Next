@@ -265,4 +265,22 @@ public final class EngineSurfaceStartupControllerTest {
         assertEquals(0, readyCalls.get());
         controller.dispose();
     }
+
+    /** 附加输出表面提供者仍遵守 probeSurface=false：不创建探针，reveal 是唯一就绪入口。 */
+    @Test
+    public void attachToWithOutputProviderStaysOverlayOnlyWhenProbeDisabled() {
+        AtomicInteger readyCalls = new AtomicInteger();
+        CountingFactory factory = new CountingFactory();
+        EngineSurfaceStartupController controller = controller(readyCalls::incrementAndGet, factory);
+        controller.attachTo(newParent(), holder(), new EngineSurfaceReadyProbe.SurfaceProvider() {
+            @Override public Surface currentSurface() { return null; }
+            @Override public long currentGeneration() { return 0; }
+        });
+        assertTrue(controller.isLoading());
+        controller.reveal();
+        assertEquals(1, readyCalls.get());
+        assertEquals(1, factory.overlay.revealCalls);
+        controller.dispose();
+        assertEquals(1, factory.overlay.disposeCalls);
+    }
 }

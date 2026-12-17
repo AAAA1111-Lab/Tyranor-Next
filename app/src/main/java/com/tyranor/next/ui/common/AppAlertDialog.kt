@@ -58,6 +58,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.tyranor.next.theme.AppThemeColors
 import com.tyranor.next.theme.GlassPanel
+import com.tyranor.next.theme.FlowGlassPanelBackground
 import com.tyranor.next.theme.MilkGlassPanelBackground
 import com.tyranor.next.theme.NavWhite
 import com.tyranor.next.theme.TextColor
@@ -541,10 +542,11 @@ internal fun AppAlertDialog(
                         .glassBorder(),
                     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     colors = CardDefaults.cardColors(
-                        // 复古玻璃用高不透明度深色面板；白雾玻璃用页面底图 + 白纱的面板层
+                        // 复古玻璃用高不透明度深色面板；白雾玻璃用页面底图 + 白纱的面板层；流光玻璃用底图 + 深色压暗膜
                         containerColor = when {
                             AppThemeColors.isGlass -> GlassPanel
                             AppThemeColors.isMilkGlass -> Color.Transparent
+                            AppThemeColors.isFlowGlass -> Color.Transparent
                             else -> NavWhite
                         },
                         contentColor = TextColor,
@@ -554,6 +556,8 @@ internal fun AppAlertDialog(
                     Box(Modifier.fillMaxWidth().clip(AppComponentShape)) {
                         if (AppThemeColors.isMilkGlass) {
                             MilkGlassPanelBackground(Modifier.matchParentSize())
+                        } else if (AppThemeColors.isFlowGlass) {
+                            FlowGlassPanelBackground(Modifier.matchParentSize())
                         }
                         // 仅为弹窗子组件提供取色上下文，使输入框与标签指示器和面板形成反差；
                         // 不把弹窗条目色扩展到页内组件，也不由页面调用方覆盖公共组件颜色。

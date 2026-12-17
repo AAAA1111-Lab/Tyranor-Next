@@ -1,0 +1,337 @@
+--- a/crates/ethornell-app/src/file_policy.rs
++++ b/crates/ethornell-app/src/file_policy.rs
+@@ -66,6 +66,49 @@
+ #[cfg(hosted_files)]
+ pub(crate) type WriterLock = ();
+ 
++#[cfg(fd_policy)]
++#[derive(Debug)]
++struct DirectoryNameCache {
++    entries: std::sync::Mutex<
++        std::collections::HashMap<Vec<u8>, (std::time::Instant, Vec<Vec<u8>>)>,
++    >,
++}
++
++#[cfg(fd_policy)]
++impl Default for DirectoryNameCache {
++    fn default() -> Self {
++        Self {
++            entries: std::sync::Mutex::new(std::collections::HashMap::new()),
++        }
++    }
++}
++
++#[cfg(fd_policy)]
++impl DirectoryNameCache {
++    const TTL: std::time::Duration = std::time::Duration::from_secs(2);
++
++    fn get(&self, key: &[u8]) -> Option<Vec<Vec<u8>>> {
++        let entries = self.entries.lock().ok()?;
++        let (at, names) = entries.get(key)?;
++        (at.elapsed() <= Self::TTL).then(|| names.clone())
++    }
++
++    fn put(&self, key: Vec<u8>, names: Vec<Vec<u8>>) {
++        if let Ok(mut entries) = self.entries.lock() {
++            if entries.len() >= 512 {
++                entries.clear();
++            }
++            entries.insert(key, (std::time::Instant::now(), names));
++        }
++    }
++
++    fn clear(&self) {
++        if let Ok(mut entries) = self.entries.lock() {
++            entries.clear();
++        }
++    }
++}
++
+ #[derive(Clone, Debug)]
+ pub(crate) struct FilePolicy {
+     #[cfg(all(fd_policy, any(feature="nfs",feature="smb")))]
+@@ -78,6 +121,8 @@
+     user_dir: std::sync::Arc<std::fs::File>,
+     #[cfg(fd_policy)]
+     savedata_user_root: bool,
++    #[cfg(fd_policy)]
++    dir_cache: std::sync::Arc<DirectoryNameCache>,
+     #[cfg(hosted_files)]
+     hosted: std::sync::Arc<hosted::HostedRoots>,
+ }
+@@ -368,6 +413,85 @@
+         io::ErrorKind::InvalidData,
+         "directory entry budget exceeded",
+     ));
++}
++
++#[cfg(fd_policy)]
++fn read_directory_names(dir: &std::fs::File) -> io::Result<Vec<Vec<u8>>> {
++    use std::{
++        ffi::{CStr, CString},
++        os::fd::{AsRawFd, FromRawFd, IntoRawFd},
++    };
++    let dot = CString::new(".").unwrap();
++    let fd = unsafe {
++        libc::openat(
++            dir.as_raw_fd(),
++            dot.as_ptr(),
++            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
++        )
++    };
++    if fd < 0 {
++        return Err(io::Error::last_os_error());
++    }
++    let file = unsafe { std::fs::File::from_raw_fd(fd) };
++    let stream = unsafe { libc::fdopendir(file.as_raw_fd()) };
++    if stream.is_null() {
++        return Err(io::Error::last_os_error());
++    }
++    let _ = file.into_raw_fd();
++    struct Close(*mut libc::DIR);
++    impl Drop for Close {
++        fn drop(&mut self) {
++            unsafe {
++                libc::closedir(self.0);
++            }
++        }
++    }
++    let _close = Close(stream);
++    let mut names = Vec::new();
++    for _ in 0..100_001 {
++        let entry = next_dir_entry(stream)?;
++        if entry.is_null() {
++            return Ok(names);
++        }
++        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
++        if name == b"." || name == b".." {
++            continue;
++        }
++        names.push(name.to_vec());
++    }
++    return Err(io::Error::new(
++        io::ErrorKind::InvalidData,
++        "directory entry budget exceeded",
++    ));
++}
++
++#[cfg(fd_policy)]
++fn open_directory_chain(
++    root: &std::fs::File,
++    resolved: &[Vec<u8>],
++) -> io::Result<std::fs::File> {
++    use std::{ffi::CString, os::fd::{AsRawFd, FromRawFd}};
++    let mut dir = root.try_clone()?;
++    for name in resolved {
++        let c = CString::new(name.clone())
++            .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
++        let fd = unsafe {
++            libc::openat(
++                dir.as_raw_fd(),
++                c.as_ptr(),
++                libc::O_RDONLY
++                    | libc::O_DIRECTORY
++                    | libc::O_NOFOLLOW
++                    | libc::O_CLOEXEC
++                    | libc::O_NONBLOCK,
++            )
++        };
++        if fd < 0 {
++            return Err(io::Error::last_os_error());
++        }
++        dir = unsafe { std::fs::File::from_raw_fd(fd) };
++    }
++    Ok(dir)
+ }
+ 
+ #[cfg(fd_policy)]
+@@ -412,6 +536,7 @@
+             }
+             return Err(policy_error(202, error));
+         }
++        self.invalidate_directory_cache();
+         Ok(file)
+     }
+     #[cfg(fd_policy)]
+@@ -467,7 +592,6 @@
+         use std::{
+             ffi::CString,
+             os::fd::{AsRawFd, FromRawFd},
+-            os::unix::ffi::OsStrExt,
+         };
+         let normalized = name.replace('\\', "/");
+         let rel = relative(&normalized)
+@@ -489,13 +613,22 @@
+         if parts.is_empty() {
+             return Err(io::Error::from(io::ErrorKind::InvalidInput));
+         }
+-        for (i, part) in parts.iter().enumerate() {
+-            let c = case_component(&dir, part)?;
++        let root_label = if root.as_raw_fd() == self.resource_dir.as_raw_fd() {
++            b'r'
++        } else {
++            b'u'
++        };
++        let Some(resolved) = self.resolve_cached_components(root_label, root, &parts)? else {
++            return Err(io::Error::from(io::ErrorKind::NotFound));
++        };
++        for (i, name) in resolved.iter().enumerate() {
++            let c = CString::new(name.clone())
++                .map_err(|_| io::Error::from(io::ErrorKind::InvalidData))?;
+             let flags = libc::O_RDONLY
+                 | libc::O_NOFOLLOW
+                 | libc::O_CLOEXEC
+                 | libc::O_NONBLOCK
+-                | if i + 1 < parts.len() || directory {
++                | if i + 1 < resolved.len() || directory {
+                     libc::O_DIRECTORY
+                 } else {
+                     0
+@@ -510,7 +643,64 @@
+             return Err(io::Error::from(io::ErrorKind::InvalidInput));
+         }
+         Ok(dir)
++    }
++    #[cfg(fd_policy)]
++    fn resolve_cached_components(
++        &self,
++        root_label: u8,
++        root: &std::fs::File,
++        parts: &[&std::ffi::OsStr],
++    ) -> io::Result<Option<Vec<Vec<u8>>>> {
++        use std::os::unix::ffi::OsStrExt;
++        let mut resolved: Vec<Vec<u8>> = Vec::with_capacity(parts.len());
++        let mut key = vec![root_label, b':'];
++        for (index, part) in parts.iter().enumerate() {
++            let names = self.directory_names_cached(root, &key, &resolved)?;
++            let requested = part.as_bytes();
++            let mut matched = names.iter().find(|name| name.as_slice() == requested);
++            if matched.is_none() {
++                let mut folded = None;
++                for name in &names {
++                    if name.eq_ignore_ascii_case(requested) {
++                        if folded.is_some() {
++                            return Err(io::Error::new(
++                                io::ErrorKind::InvalidInput,
++                                "ambiguous case-insensitive filename",
++                            ));
++                        }
++                        folded = Some(name);
++                    }
++                }
++                matched = folded;
++            }
++            let Some(name) = matched else { return Ok(None) };
++            resolved.push(name.clone());
++            if index + 1 < parts.len() {
++                key.push(b'/');
++                key.extend(name.iter().map(|byte| byte.to_ascii_lowercase()));
++            }
++        }
++        Ok(Some(resolved))
++    }
++    #[cfg(fd_policy)]
++    fn directory_names_cached(
++        &self,
++        root: &std::fs::File,
++        key: &[u8],
++        resolved: &[Vec<u8>],
++    ) -> io::Result<Vec<Vec<u8>>> {
++        if let Some(names) = self.dir_cache.get(key) {
++            return Ok(names);
++        }
++        let dir = open_directory_chain(root, resolved)?;
++        let names = read_directory_names(&dir)?;
++        self.dir_cache.put(key.to_vec(), names.clone());
++        Ok(names)
+     }
++    #[cfg(fd_policy)]
++    fn invalidate_directory_cache(&self) {
++        self.dir_cache.clear();
++    }
+     #[cfg(all(test, unix))]
+     pub fn open_manager(&self) -> ethornell_core::Result<ethornell_archive::ResourceManager> {
+         self.open_manager_with_encoding(encoding_rs::SHIFT_JIS)
+@@ -692,6 +882,8 @@
+             resource_dir: std::sync::Arc::new(resource_dir),
+             user_dir: std::sync::Arc::new(user_dir),
+             savedata_user_root,
++            #[cfg(fd_policy)]
++            dir_cache: std::sync::Arc::new(DirectoryNameCache::default()),
+         })
+     }
+     /// ResourceManager caches archive descriptors. Reject links before opening
+@@ -907,10 +1099,13 @@
+     pub fn create_directory(&self, name: &str) -> io::Result<()> {
+         use std::os::fd::AsRawFd;
+         let (dir, name) = self.parent(name, false)?;
+-        if unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o700) } < 0 {
+-            return Err(io::Error::last_os_error());
+-        }
+-        dir.sync_all()
++        let result = if unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o700) } < 0 {
++            Err(io::Error::last_os_error())
++        } else {
++            dir.sync_all()
++        };
++        self.invalidate_directory_cache();
++        result
+     }
+     pub fn probe_writable(&self, name: &str) -> io::Result<()> {
+         use std::os::fd::{AsRawFd, FromRawFd};
+@@ -952,6 +1147,7 @@
+                 result = Err(io::Error::last_os_error());
+             }
+         }
++        self.invalidate_directory_cache();
+         result
+     }
+ 
+@@ -994,10 +1190,12 @@
+         {
+             return Err(io::Error::last_os_error());
+         }
+-        from_dir
++        let result = from_dir
+             .sync_all()
+             .and_then(|_| to_dir.sync_all())
+-            .map_err(|e| io::Error::new(e.kind(), "rename committed; durability uncertain"))
++            .map_err(|e| io::Error::new(e.kind(), "rename committed; durability uncertain"));
++        self.invalidate_directory_cache();
++        result
+     }
+     #[cfg(fd_policy)]
+     pub fn delete(&self, name: &str) -> io::Result<()> {
+@@ -1006,7 +1204,9 @@
+         if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) } < 0 {
+             return Err(io::Error::last_os_error());
+         }
+-        dir.sync_all()
++        let result = dir.sync_all();
++        self.invalidate_directory_cache();
++        result
+     }
+     #[cfg(fd_policy)]
+     pub fn read_user(&self, name: &str) -> io::Result<Vec<u8>> {
+@@ -1054,7 +1254,9 @@
+             return Err(policy_error(310, io::Error::new(io::ErrorKind::InvalidData, "save too large")));
+         }
+         let (dir, dest) = self.parent(name, true).map_err(|error| policy_error(311, error))?;
+-        Self::atomic_write_at(&dir, &dest, bytes)
++        let result = Self::atomic_write_at(&dir, &dest, bytes);
++        self.invalidate_directory_cache();
++        result
+     }
+ 
+     #[cfg(fd_policy)]
+@@ -1078,7 +1280,9 @@
+             return Err(io::Error::from(io::ErrorKind::InvalidInput));
+         }
+         let leaf = Self::profile_cache_leaf(name)?;
+-        Self::atomic_write_at(&self.user_dir, &leaf, bytes)
++        let result = Self::atomic_write_at(&self.user_dir, &leaf, bytes);
++        self.invalidate_directory_cache();
++        result
+     }
+ 
+     #[cfg(fd_policy)]

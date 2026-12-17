@@ -35,7 +35,13 @@ internal fun requiresExternalSaveExitConfirmation(
 ): Boolean = engine == EngineType.YURIS ||
     engine == EngineType.EASYRPG ||
     engine == EngineType.QLIE ||
+    engine == EngineType.AGE ||
+    engine == EngineType.SHIINARIO ||
     (engine == EngineType.RENPY && sdkInt >= Build.VERSION_CODES.R)
+
+/** 首次启动可写入旧存档，关闭 WebDAV 也要按实际目录保护外置交接。 */
+internal fun migratesSavesOnExternalLaunch(engine: EngineType): Boolean =
+    engine == EngineType.AGE || engine == EngineType.SHIINARIO
 
 /**
  * Engines whose launches must resolve their save-directory admission key even while WebDAV is

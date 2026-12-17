@@ -30,8 +30,13 @@ public final class NativeEthornell {
         return true;
     }
 
+    public static long create(Context application, String resourceRoot, String userRoot,
+                              String fontPath, int encoding) {
+        return create(application, resourceRoot, userRoot, fontPath, encoding, false);
+    }
+
     public static native long create(Context application, String resourceRoot, String userRoot,
-                                     String fontPath, int encoding);
+                                     String fontPath, int encoding, boolean textHidpi);
     public static native void setSurface(long handle, Surface surface, int width, int height, long generation);
     public static native void detachSurface(long handle, long generation);
     public static native void setPaused(long handle, int reasons);

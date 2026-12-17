@@ -555,8 +555,8 @@ index 8d5b12f..a6cc437 100644
          self.runtime.api.performance_profile.end(changed);
          #[cfg(target_os = "vita")]
          let render_start = Instant::now();
--        renderer.render()?;
-+        diagnostic.track(ORIGIN_RENDERER, renderer.render())?;
+-        renderer.render(self.hidpi_text)?;
++        diagnostic.track(ORIGIN_RENDERER, renderer.render(self.hidpi_text))?;
          #[cfg(target_os = "vita")]
          if update_start.elapsed() >= Duration::from_millis(80)
              && (self.last_slow_frame_log == 0

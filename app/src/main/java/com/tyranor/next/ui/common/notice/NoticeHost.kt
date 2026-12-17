@@ -294,6 +294,7 @@ private fun NoticeSurface(modifier: Modifier, draw: NoticeDrawing, last: Notice)
                         if (AppThemeColors.isGlass) {
                             Modifier.glassBorder(CircleShape, color = border)
                         } else {
+                            // 白雾/默认/流光玻璃：整周 0.5dp 实线发丝边（流光玻璃为 FlowRim）
                             Modifier.glassEdgeStroke(CircleShape, color = border)
                         }
                     } ?: Modifier,

@@ -98,6 +98,7 @@ internal object GameOverridePartitions {
     // FVP 无独立分区：编码/字体开关覆盖同样随 tyrano 分区持久化
     const val KEY_FVP_NLS = "fvp_nls"
     const val KEY_ETHORNELL_NLS = "ethornell_nls"
+    const val KEY_ETHORNELL_TEXT_HIDPI = "ethornell_text_hidpi"
     const val KEY_ETHORNELL_FONT = "ethornell_font"
     const val KEY_CMVS_FONT = "cmvs_font"
     const val KEY_CMVS_PROFILE = "cmvs_profile"
@@ -243,7 +244,7 @@ internal object GameOverridePartitions {
         KEY_RPG_SPEED_UP, KEY_RPG_FONT_SCALE,
         KEY_SIGLUS_LANGUAGE, KEY_SIGLUS_GRAPHICS,
         KEY_FB_NLS,
-        KEY_ETHORNELL_NLS, KEY_ETHORNELL_FONT, KEY_CMVS_FONT, KEY_CMVS_PROFILE,
+        KEY_ETHORNELL_NLS, KEY_ETHORNELL_TEXT_HIDPI, KEY_ETHORNELL_FONT, KEY_CMVS_FONT, KEY_CMVS_PROFILE,
         KEY_FVP_NLS, KEY_FVP_SYSTEM_FONT, KEY_FVP_TEXT_HIDPI, KEY_FVP_FONT,
         KEY_SENA_NLS, KEY_SENA_LANG, KEY_SENA_INTEGER_SCALE, KEY_SENA_DEBUG,
         KEY_XSYS35_SCOPED_SAVE_DIR, KEY_XSYS35_RENDERER,

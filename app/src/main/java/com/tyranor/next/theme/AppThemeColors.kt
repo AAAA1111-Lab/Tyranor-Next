@@ -30,7 +30,7 @@ object AppThemeColors {
      */
     var systemDarkHold: Boolean? = null
 
-    /** 外观风格（默认 / 复古玻璃 / 白雾玻璃）；变化时全 App 重组（背景/容器/文字随之切换）。 */
+    /** 外观风格（默认 / 复古玻璃 / 白雾玻璃 / 流光玻璃）；变化时全 App 重组（背景/容器/文字随之切换）。 */
     var appearanceStyle by mutableStateOf(AppearanceStyle.DEFAULT)
         private set
 
@@ -52,7 +52,11 @@ object AppThemeColors {
     val isMilkGlass: Boolean
         get() = appearanceStyle.isMilkGlass
 
-    /** 页面背景是否为固定深色画面（复古玻璃 / 白雾玻璃），系统栏需浅色图标。 */
+    /** 是否处于流光玻璃外观：重度模糊图片底图 + 白色薄膜条目 + 白色文字。 */
+    val isFlowGlass: Boolean
+        get() = appearanceStyle.isFlowGlass
+
+    /** 页面背景是否为固定深色画面（复古玻璃 / 白雾玻璃 / 流光玻璃），系统栏需浅色图标。 */
     val hasDarkBackdrop: Boolean
         get() = appearanceStyle.hasDarkBackdrop
 
@@ -81,12 +85,13 @@ object AppThemeColors {
     }
 
     /** 从存储重读主题色与外观风格并广播变更（system 模式按系统当前深/浅解析）。
-     *  复古玻璃固定深色；白雾玻璃固定浅色（条目为亮面黑字），两者都禁用深浅色切换。 */
+     *  复古玻璃与流光玻璃固定深色内容；白雾玻璃固定浅色（条目为亮面黑字），三者都禁用深浅色切换。 */
     fun refresh(context: Context) {
         appearanceStyle = AppSettingsStore.getAppearanceStyle(context)
         primary = parseColorHex(AppSettingsStore.getThemeColorHex(context))
         isDark = when {
             appearanceStyle.isGlass -> true
+            appearanceStyle.isFlowGlass -> true
             appearanceStyle.isMilkGlass -> false
             AppSettingsStore.getThemeMode(context) == AppSettingsStore.THEME_MODE_SYSTEM ->
                 // 跟随系统：直接读系统全局配置（始终是最新的，不依赖可能过期的包装 context）；换皮过渡期间保持旧值
@@ -104,18 +109,21 @@ object AppThemeColors {
             cardArgb = when {
                 appearanceStyle.isGlass -> GlassPanel.toArgb()
                 appearanceStyle.isMilkGlass -> MilkSurfaceHigh.toArgb()
+                appearanceStyle.isFlowGlass -> FlowCardSolid.toArgb()
                 isDark -> 0xFF1E1F1F.toInt()
                 else -> 0xFFFFFFFF.toInt()
             },
             textArgb = when {
                 appearanceStyle.isGlass -> GlassText.toArgb()
                 appearanceStyle.isMilkGlass -> MilkText.toArgb()
+                appearanceStyle.isFlowGlass -> FlowText.toArgb()
                 isDark -> 0xFFF0F0F0.toInt()
                 else -> 0xFF14221B.toInt()
             },
             mutedArgb = when {
                 appearanceStyle.isGlass -> GlassTextSecondary.toArgb()
                 appearanceStyle.isMilkGlass -> MilkTextSecondary.toArgb()
+                appearanceStyle.isFlowGlass -> FlowTextSecondary.toArgb()
                 isDark -> 0xFF9A9A9A.toInt()
                 else -> 0xFF82908A.toInt()
             },

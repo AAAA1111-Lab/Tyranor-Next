@@ -3,13 +3,16 @@ package org.tvp.krkrsdl3;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.AssetManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.Surface;
 import android.view.View;
 
 import com.core.engine.KrkrStartupDialogPolicy;
 import org.libsdl3.app.SDLActivity;
+import org.tvp.wgpu.EngineOutput;
 
 import java.util.ArrayList;
 import java.util.Objects;
@@ -21,6 +24,9 @@ public class KRKRActivity extends SDLActivity {
     private ArrayList<String> m_gameargs;
     private boolean skipStartupDialogs;
     private long launchStartElapsedMs = -1L;
+    private volatile Surface engineOutputSurface;
+    private volatile long engineOutputGeneration;
+    private boolean engineOutputBound;
 
     // 引擎主体从运行库包按绝对路径加载；libSDL3.so 体积小且被 SDL 内部依赖，仍随 APK lib/。
     private static volatile String sEngineLibraryPath;
@@ -74,6 +80,70 @@ public class KRKRActivity extends SDLActivity {
         super.onCreate(savedInstanceState);
         setNativeAssetManager(getAssets());
         this.fullscreen();
+        if (shouldBindEngineOutput() && requestsWgpuOutput()) {
+            try {
+                EngineOutput.bind(mSurface, this::onEngineOutputSurface);
+                engineOutputBound = true;
+            } catch (Throwable t) {
+                Log.w(TAG, "wgpu output binding failed", t);
+            }
+        }
+    }
+
+    /** Subclasses that attach EngineOutput themselves can opt out of the automatic binding. */
+    protected boolean shouldBindEngineOutput() {
+        return true;
+    }
+
+    private boolean requestsWgpuOutput() {
+        if (Build.VERSION.SDK_INT < 29 || mSurface == null)
+            return false;
+        if (m_gameargs == null)
+            return true; // No -render option: the arm64 wgpu kernel defaults to wgpu.
+        for (int i = 0; i < m_gameargs.size(); i++) {
+            String arg = m_gameargs.get(i);
+            if (arg == null)
+                continue;
+            if (arg.startsWith("--") && arg.length() > 2)
+                arg = arg.substring(1);
+            if (arg.equals("-render")) {
+                // TVPInitProgramArguments folds `-render value` when the next token is not an
+                // option; bare/option-followed `-render` resolves to "yes" (default wgpu).
+                if (i + 1 < m_gameargs.size()) {
+                    String next = m_gameargs.get(i + 1);
+                    if (next != null && !next.startsWith("-"))
+                        return !isSoftwareRenderer(next);
+                }
+                return true;
+            }
+            if (arg.startsWith("-render="))
+                return !isSoftwareRenderer(arg.substring("-render=".length()));
+        }
+        return true;
+    }
+
+    private static boolean isSoftwareRenderer(String value) {
+        return "software".equals(value) || "sw".equals(value);
+    }
+
+    private void onEngineOutputSurface(Surface surface) {
+        engineOutputSurface = surface;
+        engineOutputGeneration++;
+    }
+
+    /** Latest accepted wgpu output Surface, or null when none is active. */
+    protected final Surface currentEngineOutputSurface() {
+        return engineOutputSurface;
+    }
+
+    /** Monotonic generation of [currentEngineOutputSurface], bumped on every attach/revoke. */
+    protected final long currentEngineOutputGeneration() {
+        return engineOutputGeneration;
+    }
+
+    /** Whether EngineOutput was attached for this activity and can supply a wgpu Surface. */
+    protected final boolean isEngineOutputBound() {
+        return engineOutputBound;
     }
 
     private ArrayList<String> readGameArgs(Intent intent) {

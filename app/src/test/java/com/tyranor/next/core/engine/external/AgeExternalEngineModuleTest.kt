@@ -37,16 +37,16 @@ class AgeExternalEngineModuleTest {
         assertEquals("com.tyranor.next.age.AgeLaunchActivity", AgeHostContract.LAUNCH_ACTIVITY)
         assertEquals("age", AgeHostContract.ENGINE_ID)
         assertEquals(1, AgeHostContract.PROTOCOL_VERSION)
-        assertEquals(1L, module.minimumVersionCode)
-        assertEquals(ExternalEngineErrorCode.PACKAGE_OUTDATED, ExternalEngineLauncher.versionCodeError(0L, module))
-        assertNull(ExternalEngineLauncher.versionCodeError(1L, module))
+        assertEquals(5L, module.minimumVersionCode)
+        assertEquals(ExternalEngineErrorCode.PACKAGE_OUTDATED, ExternalEngineLauncher.versionCodeError(4L, module))
+        assertNull(ExternalEngineLauncher.versionCodeError(5L, module))
         assertEquals(
             "https://github.com/SIRENA-Core/Tyranor-Next-AGE/releases/latest/download/Tyranor-Next-AGE.apk",
             module.installUrl,
         )
         val release = JSONObject("""{"tag_name":"v0.1.0","assets":[{"name":"Tyranor-Next-AGE.apk"}]}""")
         assertEquals("0.1.0", ExternalEngineUpdateChecker.versionFromRelease(module.updateSource, release))
-        assertFalse(GameSaveManager.supportsFileSaves(EngineType.AGE, 36))
+        assertTrue(GameSaveManager.supportsFileSaves(EngineType.AGE, 36))
     }
 
     @Test
@@ -86,6 +86,7 @@ class AgeExternalEngineModuleTest {
         assertTrue(module.isValidGameDirectory("/storage/emulated/0/Android/data/com.tyranor.next.age/files/games/bg0"))
         assertTrue(module.isValidGameDirectory("/storage/emulated/0/Android/data/com.tyranor.next.age"))
         assertFalse(module.isValidGameDirectory(""))
+        assertFalse(module.isValidGameDirectory("/storage/emulated/0/Games/bg0 "))
         assertFalse(module.isValidGameDirectory("content://example/tree/path"))
         assertFalse(module.isValidGameDirectory("/storage/emulated/0/../game"))
         assertFalse(module.isValidGameDirectory("/storage/emulated/0/game\u0000"))

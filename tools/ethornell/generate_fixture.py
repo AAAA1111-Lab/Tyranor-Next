@@ -73,18 +73,16 @@ def _make_render_module(host_close_mode=False):
     graph(0x54, 1)          # show through the real sprite draw gate
     graph(0x00, 1)          # coalesced full redraw request
     if host_close_mode:
-        # Keep the independent normal-exit fixture unchanged: enable the native
-        # close mode, but do not issue SYS_REQUEST_WINDOW_CLOSE ourselves.
+        # Allow the host to close the session without issuing a guest close request.
         code.extend(bytes.fromhex("00 01 80 68"))  # push_byte(1); Sys80:68 SetNativeCloseMode
-        code.extend(bytes.fromhex("10 00 04 21 11 17"))  # base -= 4; top-level ret
-    else:
-        # HostRuntime checks normal root completion before renderer.render.
-        # Keep the root VM alive so the requested redraw reaches a real GPU frame.
-        yield_loop = len(code)
-        code.extend(b"\x80\x5f")  # cooperative yield, one scheduler pass
-        code.extend(b"\x02" + struct.pack("<i", yield_loop))
-        code.append(0x14)         # jump to the code-region offset above
-        code.append(0x17)         # unreachable; parser code/data boundary
+
+    # HostRuntime checks normal root completion before renderer.render.
+    # Keep the root VM alive so the requested redraw reaches a real GPU frame.
+    yield_loop = len(code)
+    code.extend(b"\x80\x5f")  # cooperative yield, one scheduler pass
+    code.extend(b"\x02" + struct.pack("<i", yield_loop))
+    code.append(0x14)         # jump to the code-region offset above
+    code.append(0x17)         # unreachable; parser code/data boundary
     for name in ("system.arc", "checker.png"):
         target = len(code)
         code.extend(name.encode("ascii") + b"\0")
@@ -511,7 +509,7 @@ def generate(output, profile="ret"):
         "profile": profile,
         "origin": (
             "Derived only from the original generated render fixture by inserting the existing "
-            "SetNativeCloseMode opcode before ret; no commercial assets"
+            "SetNativeCloseMode opcode before the yield loop; no commercial assets"
             if profile == "render-close" else
             "Generated solely by tools/ethornell/generate_fixture.py; no commercial assets"),
         "format_evidence": ["ethornell-archive/src/lib.rs::read_packfile_index",
@@ -532,7 +530,7 @@ def generate(output, profile="ret"):
     if profile.startswith("render"):
         manifest["expected"] = (
             "Load checker.png through Graph90:10; create/configure/show a real native Sprite; "
-            "request redraw and ret; expect four colored quadrants on black after an active host tick"
+            "request redraw and yield; expect four colored quadrants on black after an active host tick"
             "; SetNativeCloseMode allows a later standard host requestClose to produce Closed"
             if profile == "render-close" else
             "Load checker.png through Graph90:10; create/configure/show a real native Sprite; request redraw; "
@@ -550,11 +548,13 @@ def generate(output, profile="ret"):
                 "Generation does not certify production host-close ACK; verify through the private Activity test")
             manifest["render_expectation"]["expected_vm"] = (
                 "Render bootstrap completes with four checkerboard quadrants; "
-                "SetNativeCloseMode is enabled before top-level ret so the production host may request normal close later")
+                "SetNativeCloseMode is enabled before the yield loop so the production host may request normal close later")
             manifest["derived_from"] = {
                 "profile": "render",
-                "system_arc_sha256": "f0d1d96ef30135c95bc722414a9d9572ec3f34952fb57ad9a1bfcf6adb8c06d8",
-                "derivation": "Same generated checker.png and render program; insert 00 01 80 68 (push_byte(1), Sys80:68 SetNativeCloseMode) immediately before stack restore and ret. Does not issue Sys80:69.",
+                "system_arc_sha256": hashlib.sha256(make_packfile([
+                    ("ipl._bp", make_bp("render")), ("checker.png", image),
+                ])).hexdigest(),
+                "derivation": "Same generated checker.png and render program; insert 00 01 80 68 (push_byte(1), Sys80:68 SetNativeCloseMode) immediately before the yield loop. Does not issue Sys80:69.",
             }
     elif profile.startswith("user-data-"):
         phase = profile.removeprefix("user-data-")

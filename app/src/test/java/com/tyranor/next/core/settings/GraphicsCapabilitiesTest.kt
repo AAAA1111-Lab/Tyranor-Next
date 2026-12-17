@@ -36,15 +36,14 @@ class GraphicsCapabilitiesTest {
         assertFalse(unknown.runtimeDependent)
     }
 
-    @Test fun sdl3PreviewUsesTheSelectedRendererWithoutBorrowingKirikiroidVersion() {
+    @Test fun sdl3HostContractDoesNotExposeGlesStageFilters() {
         for (version in listOf("1.2.6", "unknown")) {
-            for (renderer in listOf("", "opengl", "software", " SW ")) {
-                val preview = GraphicsCapabilities.forSettings(GraphicsFamily.KR,
-                    EngineSettingsStore.KERNEL_KRKRSDL3, version, renderer)
-                assertEquals(GraphicsCapabilities.forRuntime(GraphicsFamily.KR,
-                    EngineSettingsStore.KERNEL_KRKRSDL3, version, renderer), preview)
-                assertFalse(preview.runtimeDependent)
-            }
+            val preview = GraphicsCapabilities.forSettings(GraphicsFamily.KR,
+                EngineSettingsStore.KERNEL_KRKRSDL3, version)
+            assertEquals(GraphicsCapabilities.forRuntime(GraphicsFamily.KR,
+                EngineSettingsStore.KERNEL_KRKRSDL3, version), preview)
+            assertFalse(preview.supported)
+            assertFalse(preview.runtimeDependent)
         }
     }
 

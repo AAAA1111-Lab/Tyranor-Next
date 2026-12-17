@@ -63,6 +63,42 @@ object EffectiveEngineSettings {
         }
     }
 
+    /**
+     * 单游戏渲染器覆盖按生效内核归一化；null 表示无有效覆盖（跟随全局）。
+     * krkrsdl3 只接受 wgpu/software，旧值与未知值按内核契约落到 wgpu；
+     * Kirikiroid2 只接受 software/opengl，wgpu/vulkan 等按未覆盖处理。
+     */
+    fun normalizeKrRendererOverride(override: String?, kernel: String): String? {
+        if (override == null) return null
+        val value = override.trim().lowercase(java.util.Locale.ROOT)
+        return if (kernel == EngineSettingsStore.KERNEL_KRKRSDL3) {
+            if (value == EngineSettingsStore.RENDERER_SOFTWARE || value == "sw")
+                EngineSettingsStore.RENDERER_SOFTWARE
+            else EngineSettingsStore.RENDERER_WGPU
+        } else {
+            when (value) {
+                EngineSettingsStore.RENDERER_SOFTWARE, EngineSettingsStore.RENDERER_OPENGL -> value
+                else -> null
+            }
+        }
+    }
+
+    /** KR 渲染器三级合并：与 [normalizeKrRendererOverride] 同口径，Kirikiroid2 未知值回退引擎默认。 */
+    fun resolveKrRenderer(override: String?, global: String, kernel: String): String {
+        normalizeKrRendererOverride(override, kernel)?.let { return it }
+        val globalValue = global.trim().lowercase(java.util.Locale.ROOT)
+        return if (kernel == EngineSettingsStore.KERNEL_KRKRSDL3) {
+            if (globalValue == EngineSettingsStore.RENDERER_SOFTWARE || globalValue == "sw")
+                EngineSettingsStore.RENDERER_SOFTWARE
+            else EngineSettingsStore.RENDERER_WGPU
+        } else {
+            when (globalValue) {
+                EngineSettingsStore.RENDERER_SOFTWARE, EngineSettingsStore.RENDERER_OPENGL -> globalValue
+                else -> ""
+            }
+        }
+    }
+
     /** RPG Maker 修改器开关：仅 MV/MZ 生效，单游戏覆盖优先。 */
     fun resolveRpgMakerModEnabled(
         engine: EngineType,

@@ -143,6 +143,7 @@ internal fun AppSettingsScreen() {
     val engineTabs by AppSettingsStore.engineTabsState.collectSettingAsState()
     val engineCardIcon by AppSettingsStore.engineCardIconState.collectSettingAsState()
     val sideRailEnabled by AppSettingsStore.sideRailState.collectSettingAsState()
+    val sideRailStyle by AppSettingsStore.sideRailStyleState.collectSettingAsState()
     val hideCardTitleTag by AppSettingsStore.gameCardTitleTagState.collectSettingAsState()
     val gameCardBadge by AppSettingsStore.gameCardBadgeState.collectSettingAsState()
     val backgroundImages by AppSettingsStore.backgroundImageState.collectSettingAsState()
@@ -427,6 +428,7 @@ internal fun AppSettingsScreen() {
                                         when (style) {
                                             DefaultThemeParticleStyle.RISING_BUBBLES -> R.string.settings_particles_rising_bubbles
                                             DefaultThemeParticleStyle.BUTTON_WATERFALL -> R.string.settings_particles_button_waterfall
+                                            DefaultThemeParticleStyle.SNOW -> R.string.settings_particles_snow
                                         },
                                     )
                                 },
@@ -443,7 +445,7 @@ internal fun AppSettingsScreen() {
                 stagedItem(3, staged) {
                     MiuixCard(modifier = Modifier.pressSquishGroup().staggeredEntrance(3).fillMaxWidth().glassBorder(), cornerRadius = AppComponentCornerRadius) {
                         Column(Modifier.padding(vertical = 4.dp)) {
-                            // 自定义背景图：铺在页面背景之上、主题色粒子之下
+                            // 自定义背景图：铺在页面背景之上、背景粒子之下
                             ArrowPreference(
                                 title = stringResource(R.string.settings_background_image),
                                 summary = if (backgroundImages.isEmpty) {
@@ -570,7 +572,7 @@ internal fun AppSettingsScreen() {
                                     }
                                 },
                             )
-                            // 悬浮按钮支持长按拖动；拖动后可用此项一键回右下角
+                            // 悬浮按钮展开后长按主按钮可拖动；拖动后可用此项一键回右下角
                             ExpandVisibility(visible = navStyle == AppSettingsStore.NAV_STYLE_FLOATING_BUTTON) {
                                 ArrowPreference(
                                     // 落点反馈：点按后整行轻弹一下，表示已复位（不涉及导航栏本身的任何动效）
@@ -665,6 +667,25 @@ internal fun AppSettingsScreen() {
                                 checked = sideRailEnabled,
                                 onCheckedChange = { checked ->
                                     AppSettingsStore.setSideRailEnabled(ctx, checked)
+                                },
+                            )
+                            // 侧栏样式：收缩栏（贴边全高、可折叠，默认）与固定栏（旧版悬浮卡片侧栏）
+                            OverlayDropdownPreference(
+                                title = stringResource(R.string.settings_side_rail_style),
+                                items = listOf(
+                                    stringResource(R.string.settings_side_rail_style_collapsible),
+                                    stringResource(R.string.settings_side_rail_style_fixed),
+                                ),
+                                selectedIndex = if (sideRailStyle == AppSettingsStore.SIDE_RAIL_STYLE_FIXED) 1 else 0,
+                                onSelectedIndexChange = { index ->
+                                    AppSettingsStore.setSideRailStyle(
+                                        ctx,
+                                        if (index == 1) {
+                                            AppSettingsStore.SIDE_RAIL_STYLE_FIXED
+                                        } else {
+                                            AppSettingsStore.SIDE_RAIL_STYLE_COLLAPSIBLE
+                                        },
+                                    )
                                 },
                             )
                         }

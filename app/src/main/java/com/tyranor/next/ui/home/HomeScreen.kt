@@ -108,7 +108,7 @@ import com.tyranor.next.ui.common.AppTopBar
 import com.tyranor.next.ui.common.TopBarIcon
 import com.tyranor.next.ui.common.boxBlurArgb
 import com.tyranor.next.ui.common.glassNavBottomInset
-import com.tyranor.next.ui.common.isSideRailLayout
+import com.tyranor.next.ui.common.isSideRailRendered
 import com.tyranor.next.ui.common.isTabletScreen
 import com.tyranor.next.ui.common.isWideScreen
 import com.tyranor.next.ui.common.motion.BlurCrossfade
@@ -431,7 +431,7 @@ private fun TabletHomeContent(
 ) {
     val recentGames = libraryState.recentGames
     val scrollJelly = rememberScrollJellyState()
-    val bottomInset = if (isSideRailLayout()) {
+    val bottomInset = if (isSideRailRendered()) {
         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     } else {
         glassNavBottomInset()

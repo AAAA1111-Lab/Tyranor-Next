@@ -19,7 +19,7 @@ class ShiinaRioExternalEngineModuleTest {
     val temporaryFolder = TemporaryFolder()
 
     @Test
-    fun registersModuleWithPublishedHostAndRequiresTheStartupFix() {
+    fun registersModuleWithPublishedHostAndRequiresTheGameLocalSaveHost() {
         val module = ShiinaRioExternalEngineModule
         assertSame(module, ExternalEngineModuleRegistry.moduleForEngine(EngineType.SHIINARIO))
         assertSame(module, ExternalEngineModuleRegistry.moduleForAlias("internal.shiinario"))
@@ -27,22 +27,25 @@ class ShiinaRioExternalEngineModuleTest {
         assertEquals("com.tyranor.next.action.LAUNCH_SHIINARIO", module.action)
         assertEquals("com.tyranor.next.shiinario.ShiinaRioLaunchActivity", ShiinaRioHostContract.LAUNCH_ACTIVITY)
         assertEquals(1, ShiinaRioHostContract.PROTOCOL_VERSION)
-        assertEquals(2L, module.minimumVersionCode)
-        assertEquals(ExternalEngineErrorCode.PACKAGE_OUTDATED, ExternalEngineLauncher.versionCodeError(1L, module))
-        assertNull(ExternalEngineLauncher.versionCodeError(2L, module))
+        assertEquals(4L, module.minimumVersionCode)
+        assertEquals(ExternalEngineErrorCode.PACKAGE_OUTDATED, ExternalEngineLauncher.versionCodeError(3L, module))
+        assertNull(ExternalEngineLauncher.versionCodeError(4L, module))
         assertEquals(
             "https://github.com/SIRENA-Core/Tyranor-Next-ShiinaRio/releases/latest/download/Tyranor-Next-ShiinaRio.apk",
             module.installUrl,
         )
-        val release = JSONObject("""{"tag_name":"v0.1.1","assets":[{"name":"Tyranor-Next-ShiinaRio.apk"}]}""")
-        assertEquals("0.1.1", ExternalEngineUpdateChecker.versionFromRelease(module.updateSource, release))
-        assertFalse(GameSaveManager.supportsFileSaves(EngineType.SHIINARIO, 36))
+        val release = JSONObject("""{"tag_name":"v0.1.3","assets":[{"name":"Tyranor-Next-ShiinaRio.apk"}]}""")
+        assertEquals("0.1.3", ExternalEngineUpdateChecker.versionFromRelease(module.updateSource, release))
+        assertTrue(GameSaveManager.supportsFileSaves(EngineType.SHIINARIO, 36))
     }
 
     @Test
     fun validatesSharedAbsolutePathAndRejectsTraversal() {
         val module = ShiinaRioExternalEngineModule
         assertTrue(module.isValidGameDirectory("/storage/emulated/0/Visual Novels/作品"))
+        assertTrue(module.isValidGameDirectory("/games/A/"))
+        assertFalse(module.isValidGameDirectory("/games/A /"))
+        assertFalse(module.isValidGameDirectory("/games/A\\/"))
         assertFalse(module.isValidGameDirectory(""))
         assertFalse(module.isValidGameDirectory("content://example/tree/path"))
         assertFalse(module.isValidGameDirectory("/storage/emulated/0/../game"))

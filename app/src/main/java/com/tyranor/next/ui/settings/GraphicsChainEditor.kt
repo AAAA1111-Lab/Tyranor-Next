@@ -253,7 +253,7 @@ private fun GraphicsNodeAction(icon: Int, label: Int, enabled: Boolean, onClick:
             .then(
                 when {
                     inBook -> Modifier.border(0.85.dp, strokeColor, actionShape)
-                    AppThemeColors.isGlass -> Modifier.glassBorder(actionShape)
+                    AppThemeColors.isGlass || AppThemeColors.isFlowGlass -> Modifier.glassBorder(actionShape)
                     else -> Modifier.border(1.dp, strokeColor, actionShape).glassBorder(actionShape)
                 },
             )

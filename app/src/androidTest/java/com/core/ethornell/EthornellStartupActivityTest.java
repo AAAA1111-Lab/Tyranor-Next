@@ -77,7 +77,7 @@ public final class EthornellStartupActivityTest {
             resourceHash = sha256(Files.readAllBytes(new File(fixture.resource, "system.arc").toPath()));
             appendReport(evidence, "fixture_profile=render-close\n"
                     + "fixture_derived_from_profile=render\n"
-                    + "fixture_derived_from_system_arc_sha256=f0d1d96ef30135c95bc722414a9d9572ec3f34952fb57ad9a1bfcf6adb8c06d8\n"
+                    + "fixture_derived_from_system_arc_sha256=310ea2d2ddac02953354c36ea0be9fd129a2dc3839fb0d764c16bdfbf43c5d93\n"
                     + "fixture_resource=" + fixture.resource.getCanonicalPath()
                     + "\nfixture_system_arc_sha256=" + resourceHash + "\n");
 
@@ -87,7 +87,8 @@ public final class EthornellStartupActivityTest {
                     .putExtra(LaunchContract.PATH, fixture.resource.getPath())
                     .putExtra(LaunchContract.ETHORNELL_USER_DATA_DIR, userRoot.getPath())
                     .putExtra(LaunchContract.ETHORNELL_DISPATCH_TOKEN, dispatch)
-                    .putExtra(LaunchContract.ETHORNELL_NLS, "sjis");
+                    .putExtra(LaunchContract.ETHORNELL_NLS, "sjis")
+                    .putExtra(LaunchContract.ETHORNELL_TEXT_HIDPI, true);
             app.startActivity(intent);
 
             long claimDeadline = SystemClock.elapsedRealtime() + 15_000;

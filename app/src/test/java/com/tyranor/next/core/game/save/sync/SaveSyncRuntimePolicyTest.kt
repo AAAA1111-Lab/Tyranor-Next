@@ -9,7 +9,20 @@ import org.junit.Test
 
 class SaveSyncRuntimePolicyTest {
     @Test
+    fun migratingHostsRequireDirectoryProtectionWithoutWebDav() {
+        assertTrue(migratesSavesOnExternalLaunch(EngineType.SHIINARIO))
+        assertTrue(migratesSavesOnExternalLaunch(EngineType.AGE))
+        assertFalse(migratesSavesOnExternalLaunch(EngineType.EASYRPG))
+    }
+
+    @Test
     fun externalExitConfirmationKeepsYurisAndGatesRenPyAtAndroid11() {
+        for (sdk in listOf(26, 29, 30, 36)) {
+            assertTrue(supportsManagedSave(EngineType.SHIINARIO, sdk))
+            assertTrue(requiresExternalSaveExitConfirmation(EngineType.SHIINARIO, sdk))
+            assertTrue(supportsManagedSave(EngineType.AGE, sdk))
+            assertTrue(requiresExternalSaveExitConfirmation(EngineType.AGE, sdk))
+        }
         assertTrue(requiresExternalSaveExitConfirmation(EngineType.YURIS, sdkInt = 29))
         assertTrue(requiresExternalSaveExitConfirmation(EngineType.YURIS, sdkInt = 30))
         assertTrue(requiresExternalSaveExitConfirmation(EngineType.EASYRPG, sdkInt = 29))

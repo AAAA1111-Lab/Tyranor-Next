@@ -60,6 +60,32 @@ android {
     }
 }
 
+// Only SDL3 is installed in lib/. The app packages the engine separately as a runtime pack.
+abstract class StageSdl3 extends DefaultTask {
+    @InputFile
+    @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getLibraryFile()
+
+    @OutputDirectory
+    abstract DirectoryProperty getJniOutput()
+
+    @TaskAction
+    void stage() {
+        def output = jniOutput.file('arm64-v8a/libSDL3.so').get().asFile.toPath()
+        java.nio.file.Files.createDirectories(output.parent)
+        java.nio.file.Files.copy(libraryFile.get().asFile.toPath(), output,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
+def runtime = rootProject.tasks.named('fetchKrkrsdl3Runtime')
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def stage = tasks.register("stage${variant.name.capitalize()}Sdl3", StageSdl3) {
+        libraryFile.set(runtime.flatMap { it.jniDirectory.file('arm64-v8a/libSDL3.so') })
+    }
+    variant.sources.jniLibs.addGeneratedSourceDirectory(stage, { it.jniOutput })
+}
+
 dependencies {
     implementation libs.appcompat
     implementation libs.androidx.documentfile

@@ -1,6 +1,7 @@
 // Adapter for the pinned SDL3 distribution. No engine objects, instructions,
 // PrePresent/Underlay/Overlay callbacks or renderer choices are replaced.
 #include "krkrsdl3_stage_geometry.h"
+#include "krkrsdl3_stage.h"
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 #include <android/log.h>
@@ -61,6 +62,7 @@ Backend currentBackend = nullptr;
 DestroyContext originalDestroyContext = nullptr;
 std::atomic<uint64_t> contextGeneration{0};
 void** glAddressPoint = nullptr;
+KrStageRegister stageRegistration = nullptr;
 void* engineHandle = nullptr;
 void* sdlHandle = nullptr;
 JavaVM* javaVm = nullptr;
@@ -146,14 +148,39 @@ std::string buildId(const Image& image) {
     }
     return {};
 }
-bool identify(void* handle, const char* anchor, const char* expected, Image& image) {
+bool identify(void* handle, const char* anchor, Image& image) {
     void* symbol = dlsym(handle, anchor);
     Dl_info info{};
     if (!symbol || !dladdr(symbol, &info)) return false;
     image.base = reinterpret_cast<uintptr_t>(info.dli_fbase);
     dl_iterate_phdr(findImage, &image);
-    return image.phdr && image.contains(reinterpret_cast<uintptr_t>(symbol), 4, PF_R | PF_X)
-            && buildId(image) == expected;
+    return image.phdr && image.contains(reinterpret_cast<uintptr_t>(symbol), 4, PF_R | PF_X);
+}
+
+bool supportedPair(const Image& engine, const Image& sdl, bool stageApi) {
+    const auto sdlId = buildId(sdl);
+    const auto id = buildId(engine);
+    // tyn-arm64-a649668-4 supports Vulkan and the GLES Stage V1 bridge.
+    // tyn-arm64-d81a2b9-5 exposes only wgpu/software to hosts and is intentionally not listed.
+    if (sdlId == "3f0062013f070ff5d549ad874657ccdc654d4f72")
+        return stageApi && id == "70a72086660ff9e6ac22735b2751923ef6bcb28e";
+    // tyn-arm64-aa0db6b-1 uses the stage API exclusively. Never mix SDL generations.
+    if (sdlId == "dc2906451ec01a6c81c6cfd1a6ab23c0aaa6c354")
+        return stageApi && id == "542206a72d40bda4bedd5cc470bdc577899c7c1b";
+    if (sdlId != "c6ae4383b991cdf2c14bc5555f7273923e47581a") return false;
+    if (stageApi) {
+#ifdef TYN_KRKRSDL3_DEBUG_CANDIDATE
+        return id == "bea27df1fc36ed03655bd95ca05d27c089148c00";
+#else
+        return false;
+#endif
+    }
+    if (id == "e088c4563fdbc75118564e68acf6e3e70ec83a91") return true;
+#ifdef TYN_KRKRSDL3_DEBUG_CANDIDATE
+    // krsdl3-android 01ccf94, arm64. Same sprite layout, vtable and SDL3.
+    if (id == "43f9561b511dba3d22f122ba60ba25bb768b1197") return true;
+#endif
+    return false;
 }
 
 struct Dynamic {
@@ -496,54 +523,76 @@ void viewport(GLint x, GLint y, GLsizei width, GLsizei height) {
     }
     glViewport(x, y, width, height);
 }
-void drawWindow(void* backend, void* texture, float x, float y, float w, float h, bool premultiplied) {
-    if (frameOwner() && backend == frame.backend) {
-        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) frame.valid = false;
-        // Observe actual draws after Underlay/main/Overlay, so a sprite joined
-        // or made visible during this very frame cannot escape capture.
-        if (texture == frame.mainTexture) {
-            PublicSprite* active = currentSprite();
-            bool geometry = active && active == frame.sprite && active->width == frame.geometry.width
-                    && active->height == frame.geometry.height && frame.geometry.mainDraw(x, y, w, h);
-            frame.mainSeen = true; frame.valid = frame.valid && geometry;
-            if (geometry) {
-                // Exact raw pixel centers, avoiding roundoff from an otherwise
-                // algebraically identity physical-to-stage inverse transform.
-                const auto& g = frame.geometry;
-                originalDraw(backend, texture, g.mainX(), g.mainY(), g.mainW(), g.mainH(), premultiplied); return;
-            }
+void mapStageRect(int32_t mainTexture, float* rect) {
+    const auto& g = frame.geometry;
+    const float x = rect[0], y = rect[1], w = rect[2], h = rect[3];
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) frame.valid = false;
+    if (mainTexture) {
+        frame.mainSeen = true;
+        if (g.mainDraw(x, y, w, h)) {
+            // Snap the main sprite to exact source pixel centers.
+            rect[0] = g.mainX(); rect[1] = g.mainY(); rect[2] = g.mainW(); rect[3] = g.mainH();
+            return;
         }
-        if (!frame.geometry.containsDraw(x, y, w, h)) frame.containedInMain = false;
-        originalDraw(backend, texture, frame.geometry.x(x), frame.geometry.y(y),
-                frame.geometry.w(w), frame.geometry.h(h), premultiplied); return;
+        frame.valid = false;
     }
-    originalDraw(backend, texture, x, y, w, h, premultiplied);
+    if (!g.containsDraw(x, y, w, h)) frame.containedInMain = false;
+    rect[0] = g.x(x); rect[1] = g.y(y); rect[2] = g.w(w); rect[3] = g.h(h);
 }
+
+void drawWindow(void* backend, void* texture, float x, float y, float w, float h, bool premultiplied) {
+    float rect[] = {x, y, w, h};
+    if (frameOwner() && backend == frame.backend) {
+        bool main = texture == frame.mainTexture;
+        if (main) {
+            PublicSprite* active = currentSprite();
+            main = active && active == frame.sprite && active->width == frame.geometry.width
+                    && active->height == frame.geometry.height;
+            if (!main) frame.valid = false;
+        }
+        mapStageRect(main, rect);
+    }
+    originalDraw(backend, texture, rect[0], rect[1], rect[2], rect[3], premultiplied);
+}
+
+bool prepareStage(int width, int height, int screenWidth, int screenHeight) {
+    auto& g = frame.geometry;
+    if (!g.set(width, height, screenWidth, screenHeight) || suspended.matches(g)) {
+        status(SizeUnavailable); return false;
+    }
+    if (!ensureResources(g.canvasWidth, g.canvasHeight)) return false;
+    frame.redirect = true;
+    // Every frame starts with a full color clear, even if a previous
+    // plugin left scissor/color masks enabled.
+    GlState saved;
+    glBindFramebuffer(GL_FRAMEBUFFER, resources.framebuffer);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        saved.restore();
+        resources.release();
+        frame.redirect = false;
+        status(SizeUnavailable);
+        return false;
+    }
+    glDisable(GL_SCISSOR_TEST); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT);
+    glDepthMask(GL_TRUE); glStencilMaskSeparate(GL_FRONT_AND_BACK, ~GLuint{0});
+    glClearBufferfi(GL_DEPTH_STENCIL, 0, 1.0f, 0);
+    saved.restore();
+    return true;
+}
+
 void beginFrame(void* backend, int width, int height) {
     if (allowed.load() && frame.scope && !frame.redirect && std::this_thread::get_id() == installThread) {
         PublicSprite* sprite = currentSprite();
-        bool geometry = sprite && sprite->texture && frame.geometry.set(sprite->width, sprite->height, width, height);
-        bool blocked = geometry && suspended.matches(frame.geometry);
-        if (geometry && !blocked && ensureResources(frame.geometry.canvasWidth, frame.geometry.canvasHeight)) {
+        if (!sprite || !sprite->texture) status(SizeUnavailable);
+        else if (prepareStage(sprite->width, sprite->height, width, height)) {
             frame.backend = backend; frame.sprite = sprite; frame.mainTexture = sprite->texture;
-            frame.redirect = true;
-            // Every frame starts with a full color clear, even if a previous
-            // plugin left scissor/color masks enabled. The original BeginFrame
-            // also clears, and still receives the physical dimensions.
-            GlState saved;
-            glBindFramebuffer(GL_FRAMEBUFFER, resources.framebuffer);
-            glDisable(GL_SCISSOR_TEST); glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-            glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT);
-            glDepthMask(GL_TRUE); glStencilMaskSeparate(GL_FRONT_AND_BACK, ~GLuint{0});
-            glClearBufferfi(GL_DEPTH_STENCIL, 0, 1.0f, 0);
-            saved.restore();
-        } else if (!geometry || blocked) status(SizeUnavailable);
+        }
     }
     originalBegin(backend, width, height);
 }
-void endFrame(void* backend) {
-    originalEnd(backend);
-    if (!frameOwner() || frame.backend != backend) return;
+
+void presentStage() {
     frame.redirect = false;
     const auto& g = frame.geometry;
     GlState saved;
@@ -585,6 +634,36 @@ void endFrame(void* backend) {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     saved.restore(resources.framebuffer, g.screenWidth, g.screenHeight);
 }
+void endFrame(void* backend) {
+    originalEnd(backend);
+    if (frameOwner() && frame.backend == backend) presentStage();
+}
+
+int32_t beginStage(int32_t w, int32_t h, int32_t sw, int32_t sh, KrStageTarget* target) {
+    if (!allowed.load() || std::this_thread::get_id() != installThread || frame.scope) return 0;
+    frame = {};
+    frame.scope = true;
+    if (!prepareStage(w, h, sw, sh)) { frame = {}; return 0; }
+    *target = {resources.framebuffer, frame.geometry.canvasWidth, frame.geometry.canvasHeight};
+    return 1;
+}
+
+void finishStage(int32_t complete) {
+    if (frameOwner()) {
+        if (complete) presentStage();
+        else {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, frame.geometry.screenWidth, frame.geometry.screenHeight);
+        }
+    }
+    frame = {};
+}
+
+void invalidateStage() {
+    contextGeneration.fetch_add(1);
+    frame = {};
+}
+
 void renderOnce(int width, int height) {
     if (!allowed.load() || std::this_thread::get_id() != installThread || frame.scope) {
         originalRender(width, height); return;
@@ -659,6 +738,24 @@ bool collectPlt(const Image& image, const Dynamic& dynamic, std::vector<Change>&
     for (const auto& hook : hooks) if (counts[hook.first] != 1) return false;
     return true;
 }
+bool prepareLegacy(const Image& image, const Image& sdl, std::vector<Change>& changes) {
+    auto function = [&](const char* name) -> void* {
+        void* value = dlsym(engineHandle, name);
+        return image.contains(reinterpret_cast<uintptr_t>(value), 4, PF_R | PF_X) ? value : nullptr;
+    };
+    originalBegin = reinterpret_cast<Begin>(function(kBegin)); originalEnd = reinterpret_cast<End>(function(kEnd));
+    originalDraw = reinterpret_cast<Draw>(function(kDraw)); originalRender = reinterpret_cast<Render>(function(kRender));
+    currentSprite = reinterpret_cast<Sprite>(function(kSprite)); currentBackend = reinterpret_cast<Backend>(function(kBackend));
+    originalDestroyContext = reinterpret_cast<DestroyContext>(dlsym(sdlHandle, "SDL_GL_DestroyContext"));
+    Dynamic dynamic;
+    if (!originalBegin || !originalEnd || !originalDraw || !originalRender || !currentSprite || !currentBackend
+            || !sdl.contains(reinterpret_cast<uintptr_t>(originalDestroyContext), 4, PF_R | PF_X)
+            || !dynamic.read(image) || !collectVtable(image, dynamic, changes) || !collectPlt(image, dynamic, changes)) {
+        return false;
+    }
+    return true;
+}
+
 void clearSession(JNIEnv* env) {
     if (callback) env->DeleteGlobalRef(callback);
     callback = nullptr;
@@ -695,23 +792,15 @@ Java_com_core_krkrsdl3_Krkrsdl3Graphics_nativeInstall(JNIEnv* env, jobject owner
     sdlHandle = dlopen(sdlLibrary.empty() ? "libSDL3.so" : sdlLibrary.c_str(),
             RTLD_NOW | RTLD_NOLOAD);
     Image image, sdl;
+    constexpr auto entry = "krkrsdl3_register_stage";
+    auto stage = engineHandle ? reinterpret_cast<KrStageRegister>(dlsym(engineHandle, entry)) : nullptr;
     bool identity = engineHandle && sdlHandle
-            && identify(engineHandle, kBegin, "e088c4563fdbc75118564e68acf6e3e70ec83a91", image)
-            && identify(sdlHandle, "SDL_GL_SwapWindow", "c6ae4383b991cdf2c14bc5555f7273923e47581a", sdl);
+            && identify(engineHandle, stage ? entry : kBegin, image)
+            && identify(sdlHandle, "SDL_GL_SwapWindow", sdl)
+            && supportedPair(image, sdl, stage != nullptr);
     if (!identity) { clearSession(env); return JNI_FALSE; }
-    auto function = [&](const char* name) -> void* {
-        void* value = dlsym(engineHandle, name);
-        return image.contains(reinterpret_cast<uintptr_t>(value), 4, PF_R | PF_X) ? value : nullptr;
-    };
-    originalBegin = reinterpret_cast<Begin>(function(kBegin)); originalEnd = reinterpret_cast<End>(function(kEnd));
-    originalDraw = reinterpret_cast<Draw>(function(kDraw)); originalRender = reinterpret_cast<Render>(function(kRender));
-    currentSprite = reinterpret_cast<Sprite>(function(kSprite)); currentBackend = reinterpret_cast<Backend>(function(kBackend));
-    originalDestroyContext = reinterpret_cast<DestroyContext>(dlsym(sdlHandle, "SDL_GL_DestroyContext"));
-    Dynamic dynamic;
     std::vector<Change> changes;
-    if (!originalBegin || !originalEnd || !originalDraw || !originalRender || !currentSprite || !currentBackend
-            || !sdl.contains(reinterpret_cast<uintptr_t>(originalDestroyContext), 4, PF_R | PF_X)
-            || !dynamic.read(image) || !collectVtable(image, dynamic, changes) || !collectPlt(image, dynamic, changes)) {
+    if (!stage && !prepareLegacy(image, sdl, changes)) {
         clearSession(env); return JNI_FALSE;
     }
     jclass cls = env->GetObjectClass(owner);
@@ -732,7 +821,12 @@ Java_com_core_krkrsdl3_Krkrsdl3Graphics_nativeInstall(JNIEnv* env, jobject owner
     if (env->ExceptionCheck() || !callback) { env->ExceptionClear(); clearSession(env); return JNI_FALSE; }
     installThread = std::this_thread::get_id();
     suspended = {}; resourceRetry = {};
-    if (!transact(changes, false)) {
+    if (stage) {
+        const KrStageHost host{KR_STAGE_V1, sizeof(KrStageHost), KR_STAGE_GLES3, KR_STAGE_RGBA8,
+                               beginStage, mapStageRect, finishStage, invalidateStage};
+        if (!stage(&host)) { clearSession(env); return JNI_FALSE; }
+        stageRegistration = stage;
+    } else if (!transact(changes, false)) {
         // Keep the adapter and engine alive if an OS permission failure made
         // rollback unprovable. Wrappers remain pass-through with allowed=false.
         bool allOriginal = true;
@@ -759,6 +853,8 @@ Java_com_core_krkrsdl3_Krkrsdl3Graphics_nativeClose(JNIEnv* env, jobject owner) 
     std::lock_guard<std::mutex> lock(lifecycle);
     if (!callback || !env->IsSameObject(callback, owner) || std::this_thread::get_id() != installThread) return;
     allowed.store(false, std::memory_order_release);
+    if (stageRegistration && !stageRegistration(nullptr)) { status(NativeFailed); return; }
+    stageRegistration = nullptr;
     frame = {};
     bool abandoned = resources.context == EGL_NO_CONTEXT || resources.context != eglGetCurrentContext()
             || resources.generation != contextGeneration.load();

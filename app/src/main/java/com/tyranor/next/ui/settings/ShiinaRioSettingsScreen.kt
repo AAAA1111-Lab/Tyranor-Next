@@ -85,6 +85,7 @@ internal fun ShiinaRioSettingsScreen() {
                             title = stringResource(
                                 if (moduleReady) R.string.engine_module_installed else R.string.engine_module_install_or_update,
                             ),
+                            summary = stringResource(R.string.engine_settings_shiinario_module_description),
                             enabled = !moduleReady,
                             onClick = {
                                 if (!ExternalEngineLauncher.openInstallPage(context, ShiinaRioExternalEngineModule)) {

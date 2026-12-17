@@ -1,11 +1,12 @@
 package com.tyranor.next.core.settings
 
 /**
- * 应用设置「外观主题」三档：
+ * 应用设置「外观主题」四档：
  * - [DEFAULT]：默认（现有主题）；
  * - [RETRO_GLASS]：复古玻璃（原「玻璃」——黑灰渐变背景 + 主题色环境光 + 半透明毛玻璃容器）；
  * - [MILK_GLASS]：白雾玻璃（深色图片底图 + 70% 白纱亮面条目 + 深色正文）。
  *   显示名由「乳白玻璃」更名；枚举名与持久化值 `milk_glass` 为兼容存量数据保留，不随显示名变化。
+ * - [FLOW_GLASS]：流光玻璃（重度模糊图片底图 + 深色压暗膜 + 约 13% 白色薄膜条目 + 上下缘发丝高光 + 白色文字）。
  *
  * [storageValue] 为持久化取值，**已发布值不得更改**（改了等于一次静默数据迁移，
  * 存量用户的外观风格会丢失）；单测 `AppearanceStyleTest` 已钉住。
@@ -15,6 +16,7 @@ enum class AppearanceStyle(val storageValue: String) {
     DEFAULT("default"),
     RETRO_GLASS("glass"),
     MILK_GLASS("milk_glass"),
+    FLOW_GLASS("flow_glass"),
     ;
 
     /** 是否为复古玻璃外观：深色玻璃面、白色文字、禁用外观模式等规则均按此判定。 */
@@ -23,13 +25,16 @@ enum class AppearanceStyle(val storageValue: String) {
     /** 是否为白雾玻璃外观：图片底图 + 高明度白雾条目 + 深色正文。 */
     val isMilkGlass: Boolean get() = this == MILK_GLASS
 
+    /** 是否为流光玻璃外观：重度模糊图片底图 + 白色薄膜条目 + 白色文字。 */
+    val isFlowGlass: Boolean get() = this == FLOW_GLASS
+
     /**
-     * 页面背景是否为固定深色画面（复古玻璃 / 白雾玻璃）：
+     * 页面背景是否为固定深色画面（复古玻璃 / 白雾玻璃 / 流光玻璃）：
      * 系统栏恒用浅色图标，顶栏文字使用页面前景色而非条目正文色。
      */
-    val hasDarkBackdrop: Boolean get() = isGlass || isMilkGlass
+    val hasDarkBackdrop: Boolean get() = isGlass || isMilkGlass || isFlowGlass
 
-    /** 是否使用与外观模式无关的固定配色（复古玻璃 / 白雾玻璃）：设置页禁用深浅色切换。 */
+    /** 是否使用与外观模式无关的固定配色（复古玻璃 / 白雾玻璃 / 流光玻璃）：设置页禁用深浅色切换。 */
     val hasFixedContentPalette: Boolean get() = hasDarkBackdrop
 
     companion object {

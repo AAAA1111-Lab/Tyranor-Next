@@ -9,14 +9,15 @@ Payload required by engine host (all keys use shared LaunchContract constants):
 |---|---|---|
 | LAUNCH_MODE_ETHORNELL | `internal.ethornell` | LAUNCH_MODE value |
 | ETHORNELL_NLS | `ETHORNELL_NLS` | `sjis` or `gbk` only |
+| ETHORNELL_TEXT_HIDPI | `ETHORNELL_TEXT_HIDPI` | Boolean, defaults to false. Per-game override takes precedence on next launch. |
 | ETHORNELL_FONT_PATH | `ETHORNELL_FONT_PATH` | Empty or validated app-private imported font |
-| ETHORNELL_USER_DATA_DIR | `ETHORNELL_USER_DATA_DIR` | Absolute private writable root |
+| ETHORNELL_USER_DATA_DIR | `ETHORNELL_USER_DATA_DIR` | Absolute game-local `savedata` directory |
 | PATH / GAME_PATH | existing constants | Canonical real readable resource root |
 | ROOT_URI | existing constant | Stable library game identity |
 | UI_LANGUAGE_TAG | existing constant, `uiLanguageTag` | Explicit application locale |
 
-User root is `filesDir/ethornell/userdata/<SHA-256(ROOT_URI UTF-8)>`, full lowercase digest.
-The app `EthornellPaths` facade delegates `userDataDir` / `validateUserDataDir` to
+User root is `<canonical game directory>/savedata`. The previous `filesDir/ethornell/userdata/<SHA-256(ROOT_URI UTF-8)>` directory is a migration source only.
+The app `EthornellPaths` facade delegates `gameUserDataDir` / `validateGameUserDataDir` to
 `com.core.ethornell.EthornellPaths`, the engine-owned single derivation/validation implementation.
 No basename or 32-bit hash.
 Host must validate the supplied directory and isolate all user operations from resource reads.
@@ -56,7 +57,7 @@ does not mean native initialization, dialog support or game compatibility succee
 Save management was enabled after device acceptance of the actual runtime user-data protocol, flush
 barrier, cross-process active-session exclusion, the 64 MiB per-file boundary, and native global
 user-data write/read/empty negative. `DEVICE_SAVE_IO_VERIFIED=true` and
-`HOST_DISPATCH_PROTOCOL_VERIFIED=true`, so `available=true`. Scope is App-private user-root
+`HOST_DISPATCH_PROTOCOL_VERIFIED=true`, so `available=true`. Scope is game-local user-root
 backup/restore/delete only; the ZIP budget is 1 GiB but the native atomic-write ceiling remains
 64 MiB per file. No whole-root mirror or presumed `save/` fallback is installed, resource-root
 `UserData` is never imported automatically, and PC save interoperability or commercial in-game
@@ -108,8 +109,11 @@ reach EOF below the read budget use that physical length to reject truncated arc
 - **Implementation:** Explicit component with a fixed class name; only the known local external-storage
   documents provider may map to a native path, canonical containment is checked, other providers return
   typed `GameDirUnresolved`. Font paths must be imported into the private `fonts` directory. User data
-  always goes to its own private identity-scoped root. Native host must revalidate on both cold and warm
+  goes to the validated game-local savedata directory. Native host must revalidate on both cold and warm
   entry; single-instance reentry is not permission evidence.
+- **HiDPI launch check:** The explicit, non-exported host reads one boolean on cold and warm entry.
+  A changed value cannot replace a live session. JNI maps this boolean to bit 3 without passing
+  arbitrary flags or enabling trace. The old five-argument entry point keeps the flag off.
 - **Diff excerpt:**
 
 ```diff
@@ -117,7 +121,7 @@ reach EOF below the read budget use that physical length to reject truncated arc
 + if (!file.canonicalFile.toPath().startsWith(allowed.canonicalFile.toPath())) return null
 + Intent().setClassName(context, "com.core.ethornell.EthornellActivity")
 + putExtra(LaunchContract.ROOT_URI, game.uri)
-+ putExtra(LaunchContract.ETHORNELL_USER_DATA_DIR, EthornellPaths.userDataDir(context.filesDir, game.uri).absolutePath)
++ putExtra(LaunchContract.ETHORNELL_USER_DATA_DIR, EthornellPaths.gameUserDataDir(File(path)).absolutePath)
 ```
 
 - **Verification:** JVM tests cover both archive formats, bounded and short reads, adapter parity,

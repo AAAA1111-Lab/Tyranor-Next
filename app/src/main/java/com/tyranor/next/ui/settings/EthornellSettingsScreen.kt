@@ -27,6 +27,7 @@ import com.tyranor.next.core.settings.EngineSettingsStore
 import com.tyranor.next.theme.PageTextColor
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.ui.common.AppSecondaryTopBar
+import com.tyranor.next.ui.common.SwitchPreference
 import com.tyranor.next.ui.common.TopBarIcon
 import com.tyranor.next.ui.common.motion.skipEntranceOnDrag
 import com.tyranor.next.ui.common.motion.staggeredEntrance
@@ -43,13 +44,14 @@ internal fun ethornellNlsOptions(): List<Pair<String, String>> = listOf(
 )
 
 /**
- * 编辑 Ethornell 编码与字体，顶栏保存时统一写入偏好；字体文件先导入应用私有目录。
+ * 编辑 Ethornell 编码、文本渲染与字体，顶栏保存时统一写入偏好；字体文件先导入应用私有目录。
  * 导入在途禁用字体入口，并在结束或取消时恢复；用户开始拖动页面即停止未完成的入场。
  */
 @Composable
 internal fun EthornellSettingsScreen() {
     val context = LocalContext.current
     var nls by remember { mutableStateOf(EngineSettingsStore.getEthornellNls(context)) }
+    var textHidpi by remember { mutableStateOf(EngineSettingsStore.isEthornellTextHidpi(context)) }
     var font by remember { mutableStateOf(EngineSettingsStore.getEthornellFont(context)) }
     var importingFont by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -77,6 +79,7 @@ internal fun EthornellSettingsScreen() {
                     trailing = {
                         TopBarIcon(painterResource(R.drawable.ic_save), stringResource(R.string.engine_settings_save_content_description), MiuixTheme.colorScheme.primary) {
                             EngineSettingsStore.setEthornellNls(context, nls)
+                            EngineSettingsStore.setEthornellTextHidpi(context, textHidpi)
                             EngineSettingsStore.setEthornellFont(context, font)
                             AppNotice.makeText(context, R.string.engine_settings_saved, Toast.LENGTH_SHORT).show()
                         }
@@ -93,6 +96,12 @@ internal fun EthornellSettingsScreen() {
                     Box(Modifier.staggeredEntrance(0)) {
                     EngineCard("Ethornell / BGI") {
                         DropdownRow(stringResource(R.string.ethornell_nls_title), ethornellNlsOptions(), nls) { nls = it }
+                        SwitchPreference(
+                            title = stringResource(R.string.ethornell_text_hidpi_title),
+                            summary = stringResource(R.string.ethornell_text_hidpi_summary),
+                            checked = textHidpi,
+                            onCheckedChange = { textHidpi = it },
+                        )
                         FontPreference(
                             label = stringResource(R.string.ethornell_font_title),
                             value = font.substringAfterLast('/').ifBlank { stringResource(R.string.ethornell_font_default) },

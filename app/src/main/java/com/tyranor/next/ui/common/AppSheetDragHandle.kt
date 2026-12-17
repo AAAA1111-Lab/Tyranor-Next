@@ -21,7 +21,7 @@ import com.tyranor.next.theme.PageSecondaryTextColor
  * `ModalBottomSheet` 抽屉的顶部装饰把手（所有抽屉共用）。
  *
  * 抽屉已禁用拖拽手势，故用紧凑内边距替代 M3 默认把手的 22dp 垂直留白：
- * 默认外观/白雾玻璃为 32×4dp 圆角条；[showGlassTopBorder] 为 true 时，复古玻璃在
+ * 默认外观/白雾玻璃/流光玻璃为 32×4dp 圆角条；[showGlassTopBorder] 为 true 时，复古玻璃在
  * 抽屉真实顶边补 0.5dp 发丝描边（不能挂到 Surface 外层 modifier，否则会按未偏移的
  * 布局位置落到背景里形成白线）。
  */

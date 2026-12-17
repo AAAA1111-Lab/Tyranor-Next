@@ -45,7 +45,7 @@ fun String.asBuildConfigString(): String =
  * 应用版本名：发版唯一需要手改的版本字段（issue #79）。
  * versionCode 由它推导，杜绝“只改 versionName、忘记递增 versionCode”。
  */
-val appVersionName = "1.80"
+val appVersionName = "1.84"
 
 /**
  * versionName -> versionCode 映射：major*1_000_000 + minor*1_000 + patch。
@@ -214,7 +214,12 @@ val packageBundledNativePlugins by tasks.registering {
 }
 
 val engineRuntimePackDirectories = bundledEngineRuntimePacks.keys.associateWith { packId ->
-    if (packId == "siglus") siglusRuntimeDirectory else providers.provider { engineRuntimeLibraryDir }
+    when (packId) {
+        "siglus" -> siglusRuntimeDirectory
+        "krkrsdl3" -> rootProject.tasks.named<buildlogic.FetchKrkrsdl3Runtime>("fetchKrkrsdl3Runtime")
+            .flatMap { it.jniDirectory.dir("arm64-v8a") }
+        else -> providers.provider { engineRuntimeLibraryDir }
+    }
 }
 
 // 先校验列出的 .so 确实存在于对应的输入目录，再让暂存任务打包。

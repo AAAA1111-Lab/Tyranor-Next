@@ -82,7 +82,7 @@ intent.putExtra("darkMode", darkMode)
 | 配置 | 方法 | 作用 | 当前状态 | TyranorNext 建议 |
 | --- | --- | --- | --- | --- |
 | 游戏入口 | `gameargs[0] = launchEntry` | 决定 `TVPNativeProjectData`、项目目录、启动脚本或归档 | 已生效 | 保持；扫描器需继续优先传最明确的启动入口 |
-| 渲染器 | `-render=software` / `-render=opengl` | 选择软件渲染或 OpenGL 后端 | 已生效 | 默认 `software`；`opengl` 标为实验项 |
+| 渲染器 | `-render=wgpu` / `-render=software` | 选择 wgpu（默认）或软件渲染后端；旧 `opengl`/`vulkan` 已不再对宿主开放 | 已生效 | 默认 `wgpu`；`software` 可选 |
 | 归档分隔符 | `-arcdelim=<char>` | 改变 xp3/目录内路径分隔符 | 内核支持，壳未暴露 | 高级调试项，不建议普通 UI 暴露 |
 | 图形缓存上限 | `-gclim=<MB>` / `-gclim=auto` | 限制图形缓存内存 | 内核支持，壳未暴露 | 可作为后续“内存占用”实现底层之一 |
 | 自动书签 | `-autosave=yes` | 开启自动书签 | 内核支持，壳未暴露 | 暂不放入核心配置页 |
@@ -119,13 +119,13 @@ intent.putExtra("darkMode", darkMode)
 保留：
 
 - 引擎内核选择：Kirikiroid2 / krkrsdl3。
-- krkrsdl3 渲染器：`software`、`opengl`。
+- krkrsdl3 渲染器：`wgpu`（默认）、`software`。
 - 独立存档目录：保留开关，但在内核补齐前显示“待内核支持”或仅在 debug 版开放。
 
 调整：
 
-- 当内核选择为 krkrsdl3 时，默认渲染器强制落到 `software`。
-- `opengl` 选项旁增加实验提示：当前已能启动，但部分机型/游戏画面不完整。
+- 当内核选择为 krkrsdl3 时默认渲染器为 `wgpu`（未传 `-render` 或旧值由内核落到默认）；Android 10 以下或启动失败由内核回退 `software`。
+- 不再提供 `opengl`/`vulkan` 选项；krkrsdl3 的画质滤镜当前不提供。
 - 对 krkrsdl3 不生效的 KR2 项增加 capability 判断，不要让用户误以为已经生效。
 
 建议暂时隐藏或灰显：

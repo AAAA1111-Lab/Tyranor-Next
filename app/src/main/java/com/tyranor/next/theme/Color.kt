@@ -86,6 +86,7 @@ data class NoticeCapsuleStyle(
  * 按外观主题与深浅色解析顶部提示胶囊的组件材质：
  * - 复古玻璃：80% 深色半透玻璃面 + 浅色正文 + 0.5dp 玻璃描边 + 高斯投影（无视 [isDark]）；
  * - 白雾玻璃：70% 白纱亮面 + 深色正文 + 高对比深红错误色，无描边无投影（无视 [isDark]）；
+ * - 流光玻璃：82% 深暖玻璃面 + 近白正文 + 0.5dp 白色发丝边 + 高斯投影（无视 [isDark]）；
  * - 默认深/浅色：与页面卡片 [NavWhite] / [TextColor] 同材质；API < 28 无高斯投影时补 0.5dp 中性发丝边。
  */
 fun noticeCapsuleStyle(
@@ -108,6 +109,14 @@ fun noticeCapsuleStyle(
         glow = NoticeMilkCapsuleGlow,
         shadow = null,
         border = null,
+    )
+    AppearanceStyle.FLOW_GLASS -> NoticeCapsuleStyle(
+        container = FlowCapsuleSurface,
+        content = FlowText,
+        failure = NoticeDarkCapsuleFailure,
+        glow = NoticeFlowCapsuleGlow,
+        shadow = if (supportsBlurShadow) GlassOpticalBlack else null,
+        border = FlowRim,
     )
     AppearanceStyle.DEFAULT -> if (isDark) {
         NoticeCapsuleStyle(
@@ -227,6 +236,56 @@ val MilkPageSecondary = Color(0xB3F4F2F3)
 /** 白雾玻璃分割线：条目/面板上的 8% 黑。 */
 val MilkDivider = Color(0x14000000)
 
+// ===== 流光玻璃外观风格色板（重度模糊图片底图 + 深色压暗膜 + 低透明度白膜条目 + 白色文字） =====
+
+/** 流光玻璃页面底图的压暗膜：约 72% 深暖色，把模糊底图压到深色区间，保证白字在 13% 白膜上仍有足够对比度。 */
+val FlowBackdropScrim = Color(0xB8141012)
+
+/** 流光玻璃弹窗/抽屉面板的压暗膜：约 77% 深暖色，比页面更深一档，保证浮层内白字可读。 */
+val FlowPanelScrim = Color(0xC4141012)
+
+/** 流光玻璃卡片/条目：约 13% 白色薄膜（参考通知卡片：底图色彩透出，不遮死背景）。 */
+val FlowSurface = Color(0x22FFFFFF)
+
+/** 流光玻璃高亮条目/输入框/选中面：约 20% 白色薄膜。 */
+val FlowSurfaceHigh = Color(0x33FFFFFF)
+
+/** 流光玻璃小面积强覆盖层（封面底部信息条等）：70% 深暖色膜，保证压在任意封面上的白字可读。 */
+val FlowOverlaySurface = Color(0xB31C1718)
+
+/** 流光玻璃卡片上下缘发丝高光：约 50% 白（对齐参考通知卡片上下边缘的白色亮线）。 */
+val FlowRim = Color(0x80FFFFFF)
+
+/** 流光玻璃分割线/细轮廓：约 14% 白。 */
+val FlowDivider = Color(0x24FFFFFF)
+
+/** 流光玻璃主文字：近白。 */
+val FlowText = Color(0xFFF7F5F5)
+
+/** 流光玻璃次要文字/应用名层级：约 72% 白。 */
+val FlowTextSecondary = Color(0xB8FFFFFF)
+
+/** 流光玻璃未选中导航图标/文字：约 62% 白。 */
+val FlowUnselected = Color(0x9EFFFFFF)
+
+/** 流光玻璃提示胶囊按住时的内发光色（约 8% 白，深玻璃底上克制提亮）。 */
+val NoticeFlowCapsuleGlow = Color(0x14FFFFFF)
+
+/** 流光玻璃提示胶囊容器：约 82% 深暖玻璃面，浮在任意内容上仍保证白字与错误图标对比度。 */
+val FlowCapsuleSurface = Color(0xD11E191A)
+
+/** 流光玻璃页面背景浮动光晕：暖红（呼应底图红叶）。 */
+val FlowGlowWarm = Color(0xFFFF9E7A)
+
+/** 流光玻璃页面背景浮动光晕：冷白（呼应底图天空亮斑）。 */
+val FlowGlowCool = Color(0xFFD9E6FF)
+
+/**
+ * 流光玻璃扁平化卡片底：不透明深暖灰，取 20% 白膜叠在深色压暗膜上的近似合成色。
+ * 供无法模糊/透明的壳层（如注入内置引擎弹窗的主题快照）使用，保证白字与白膜材质的观感一致。
+ */
+val FlowCardSolid = Color(0xFF4A4243)
+
 // ===== 悬浮按钮导航固定色（只随外观模式深浅取档，不随外观风格变化） =====
 
 /**
@@ -256,7 +315,7 @@ val GlassOpticalBlack = Color(0xFF000000)
 // 页面背景：随深色模式取深/浅；玻璃系风格透明（露出根部背景）
 val PageGrey: Color
     get() = when {
-        AppThemeColors.isGlass || AppThemeColors.isMilkGlass -> Color.Transparent
+        AppThemeColors.hasDarkBackdrop -> Color.Transparent
         AppThemeColors.isDark -> DarkGrey
         else -> GreyLight
     }
@@ -272,27 +331,30 @@ internal val ScreenRotationFill: Color
         }
     }
 
-// 卡片/导航栏背景：随深色模式取深/浅；复古玻璃为半透明深色玻璃面，白雾玻璃为半透明白纱
+// 卡片/导航栏背景：随深色模式取深/浅；复古玻璃为半透明深色玻璃面，白雾玻璃为半透明白纱，流光玻璃为低透明度白色薄膜
 val NavWhite: Color
     get() = when {
         AppThemeColors.isGlass -> GlassSurface
         AppThemeColors.isMilkGlass -> MilkSurface
+        AppThemeColors.isFlowGlass -> FlowSurface
         AppThemeColors.isDark -> LighterDark
         else -> WhiteLight
     }
-// 正文/标题文字色：随深色模式取深/浅；复古玻璃恒浅色，白雾玻璃恒深色
+// 正文/标题文字色：随深色模式取深/浅；复古玻璃、流光玻璃恒近白，白雾玻璃恒深色
 val TextColor: Color
     get() = when {
         AppThemeColors.isGlass -> GlassText
         AppThemeColors.isMilkGlass -> MilkText
+        AppThemeColors.isFlowGlass -> FlowText
         AppThemeColors.isDark -> TextColorDark
         else -> TextColorLight
     }
-// 导航栏未选中图标/文字色：随深色模式取深/浅；复古玻璃固定浅灰，白雾玻璃用中灰
+// 导航栏未选中图标/文字色：随深色模式取深/浅；复古玻璃固定浅灰，白雾玻璃用中灰，流光玻璃用半透明白
 val UnselectedGrey: Color
     get() = when {
         AppThemeColors.isGlass -> GlassUnselected
         AppThemeColors.isMilkGlass -> MilkTextSecondary
+        AppThemeColors.isFlowGlass -> FlowUnselected
         AppThemeColors.isDark -> UnselectedGreyDark
         else -> UnselectedGreyLight
     }
@@ -305,6 +367,7 @@ val PageTextColor: Color
     get() = when {
         AppThemeColors.isMilkGlass -> MilkPageText
         AppThemeColors.isGlass -> GlassText
+        AppThemeColors.isFlowGlass -> FlowText
         AppThemeColors.isDark -> TextColorDark
         else -> TextColorLight
     }
@@ -314,6 +377,7 @@ val PageSecondaryTextColor: Color
     get() = when {
         AppThemeColors.isMilkGlass -> MilkPageSecondary
         AppThemeColors.isGlass -> GlassTextSecondary
+        AppThemeColors.isFlowGlass -> FlowTextSecondary
         AppThemeColors.isDark -> TextColorDark.copy(alpha = 0.72f)
         else -> TextColorLight.copy(alpha = 0.6f)
     }
@@ -327,6 +391,7 @@ val SecondaryTextColor: Color
     get() = when {
         AppThemeColors.isMilkGlass -> MilkTextSecondary
         AppThemeColors.isGlass -> GlassTextSecondary
+        AppThemeColors.isFlowGlass -> FlowTextSecondary
         AppThemeColors.isDark -> TextColorDark.copy(alpha = 0.72f)
         else -> TextColorLight.copy(alpha = 0.6f)
     }
@@ -337,6 +402,7 @@ val SheetScrimColor: Color
         alpha = when {
             AppThemeColors.isGlass -> 0.6f
             AppThemeColors.isMilkGlass -> 0.45f
+            AppThemeColors.isFlowGlass -> 0.5f
             else -> 0.32f
         },
     )
@@ -352,6 +418,7 @@ val ItemChevronColor: Color
     get() = when {
         AppThemeColors.isGlass -> GlassTextSecondary.copy(alpha = 0.6f)
         AppThemeColors.isMilkGlass -> MilkText.copy(alpha = 0.45f)
+        AppThemeColors.isFlowGlass -> FlowTextSecondary.copy(alpha = 0.6f)
         AppThemeColors.isDark -> Color(0x66FFFFFF)
         else -> Color(0x66000000)
     }
@@ -360,6 +427,7 @@ val DialogItemSurface: Color
     get() = when {
         AppThemeColors.isGlass -> GlassSurfaceHigh
         AppThemeColors.isMilkGlass -> MilkItemOnPanel
+        AppThemeColors.isFlowGlass -> FlowSurface
         else -> PageGrey
     }
 
@@ -368,14 +436,16 @@ val NavRailSelectedSurface: Color
     get() = when {
         AppThemeColors.isGlass -> GlassSurfaceHigh
         AppThemeColors.isMilkGlass -> MilkSurfaceStrong
+        AppThemeColors.isFlowGlass -> FlowSurfaceHigh
         else -> TextColor.copy(alpha = 0.08f)
     }
 
-/** 封面底部信息条等小面积覆盖：白雾玻璃用更实的白纱，避免深色封面把文字吃掉。 */
+/** 封面底部信息条等小面积覆盖：白雾玻璃用更实的白纱，避免深色封面把文字吃掉；流光玻璃用深暖色膜托住白字。 */
 val NavWhiteOverlay: Color
     get() = when {
         AppThemeColors.isMilkGlass -> MilkSurfaceStrong
         AppThemeColors.isGlass -> GlassSurface.copy(alpha = 0.9f)
+        AppThemeColors.isFlowGlass -> FlowOverlaySurface
         AppThemeColors.isDark -> LighterDark.copy(alpha = 0.9f)
         else -> WhiteLight.copy(alpha = 0.9f)
     }
@@ -501,6 +571,7 @@ val ShelfPlaySurface: Color
     get() = when {
         AppThemeColors.isMilkGlass -> NavWhite.copy(alpha = PLAY_SURFACE_ALPHA_LIGHT)
         AppThemeColors.isGlass -> NavWhite.copy(alpha = PLAY_SURFACE_ALPHA_DARK)
+        AppThemeColors.isFlowGlass -> FlowOverlaySurface
         // 默认外观：透明度与两种玻璃外观对齐——深色档同复古玻璃，浅色档同白雾玻璃（底色仍是各自的卡片色）
         AppThemeColors.isDark -> NavWhite.copy(alpha = PLAY_SURFACE_ALPHA_DARK)
         else -> NavWhite.copy(alpha = PLAY_SURFACE_ALPHA_LIGHT)
@@ -904,11 +975,12 @@ val ShelfBackdropAlpha: Float
 
 // ===== 书架全景「藏书阁」色板（随四套外观主题动态分档） =====
 
-/** 藏书阁全景底色：柔和沉静，白雾玻璃交由 `MilkGlassPanelBackground` 叠加轻微暖雾纱。 */
+/** 藏书阁全景底色：柔和沉静，白雾玻璃交由 `MilkGlassPanelBackground` 叠加轻微暖雾纱，流光玻璃交由 `FlowGlassPanelBackground` 叠底图与压暗膜。 */
 val ShelfCatalogBackdrop: Color
     get() = when {
         AppThemeColors.isMilkGlass -> Color(0x5218171C)
         AppThemeColors.isGlass -> GlassBgMid.copy(alpha = 0.94f)
+        AppThemeColors.isFlowGlass -> FlowPanelScrim
         AppThemeColors.isDark -> DarkGrey
         else -> GreyLight
     }
@@ -918,6 +990,7 @@ val ShelfCatalogHeaderSurface: Color
     get() = when {
         AppThemeColors.isMilkGlass -> MilkSurface
         AppThemeColors.isGlass -> GlassSurface.copy(alpha = 0.88f)
+        AppThemeColors.isFlowGlass -> FlowSurface
         AppThemeColors.isDark -> LighterDark.copy(alpha = 0.94f)
         else -> WhiteLight.copy(alpha = 0.92f)
     }

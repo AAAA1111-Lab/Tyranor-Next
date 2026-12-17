@@ -406,14 +406,15 @@ class FixtureTests(unittest.TestCase):
             code = entries["ipl._bp"][16:]
 
             self.assertEqual(hashlib.sha256(archive).hexdigest(),
-                             "233cd2ec37af3ce195322fb439e023e67034b2edab302e2cd222a433d3171d57")
+                             "f8af5c15f74a11657856b38dd8dbfa32952f0f5fdb88db6b427f91d2a5960735")
             self.assertEqual(entries["ipl._bp"], fixture.make_bp("render-close"))
             self.assertEqual(entries["checker.png"], fixture.make_checker_png(256))
-            self.assertIn(bytes.fromhex("00018068100004211117"), code)
+            loop = code.index(bytes.fromhex("00018068805f")) + 4
+            self.assertEqual(code[loop:loop + 9], b"\x80\x5f\x02" + struct.pack("<i", loop) + b"\x14\x17")
             self.assertNotIn(bytes.fromhex("8069"), code)
             self.assertEqual(manifest["derived_from"]["profile"], "render")
             self.assertEqual(manifest["derived_from"]["system_arc_sha256"],
-                             "f0d1d96ef30135c95bc722414a9d9572ec3f34952fb57ad9a1bfcf6adb8c06d8")
+                             "310ea2d2ddac02953354c36ea0be9fd129a2dc3839fb0d764c16bdfbf43c5d93")
             self.assertIn("Sys80:68 SetNativeCloseMode", manifest["derived_from"]["derivation"])
             self.assertIn("host-close ACK", " ".join(manifest["limitations"]))
 

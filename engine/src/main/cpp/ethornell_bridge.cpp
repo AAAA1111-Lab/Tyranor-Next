@@ -208,19 +208,25 @@ jstring javaText(JNIEnv* env, const uint8_t* data, uint32_t length) {
     env->DeleteLocalRef(bytes);
     return result;
 }
-jlong create(JNIEnv* env, jclass, jobject context, jstring root, jstring user, jstring font, jint encoding) {
+jlong create(JNIEnv* env, jclass, jobject context, jstring root, jstring user, jstring font, jint encoding, jboolean textHidpi) {
     std::lock_guard<std::mutex> guard(mutex);
     if (!context || (encoding != 0 && encoding != 1) || !load(env)) return 0;
     if (nextToken == std::numeric_limits<uint64_t>::max()) { fail(env, "Ethornell handle budget exhausted"); return 0; }
     std::string r, u, f;
     if (!utf8(env, root, r, true) || !utf8(env, user, u, true) || !utf8(env, font, f, false)) return 0;
-    if (!appContext) {
-        // Java sends Application, never Activity. Verify independently at this trust boundary.
-        jclass contextClass = env->GetObjectClass(context);
-        jmethodID getApp = contextClass ? env->GetMethodID(contextClass, "getApplicationContext", "()Landroid/content/Context;") : nullptr;
-        jobject application = getApp ? env->CallObjectMethod(context, getApp) : nullptr;
-        if (contextClass) env->DeleteLocalRef(contextClass);
-        if (env->ExceptionCheck() || !application) return 0;
+    // ABI v1 borrows one Application for the lifetime of the engine process.
+    jclass contextClass = env->GetObjectClass(context);
+    if (!contextClass) return 0;
+    jmethodID getApp = env->GetMethodID(contextClass, "getApplicationContext", "()Landroid/content/Context;");
+    env->DeleteLocalRef(contextClass);
+    if (!getApp) return 0;
+    jobject application = env->CallObjectMethod(context, getApp);
+    if (env->ExceptionCheck() || !application) return 0;
+    if (appContext) {
+        bool same = env->IsSameObject(application, appContext);
+        env->DeleteLocalRef(application);
+        if (!same) { fail(env, "Ethornell Application changed"); return 0; }
+    } else {
         appContext = env->NewGlobalRef(application);
         env->DeleteLocalRef(application);
         if (!appContext) return 0;
@@ -232,6 +238,7 @@ jlong create(JNIEnv* env, jclass, jobject context, jstring root, jstring user, j
     config.struct_size = sizeof(config); config.abi_version = ETHORNELL_ANDROID_ABI_VERSION;
     config.resource_root = slice(r); config.user_root = slice(u); config.font_path = slice(f);
     config.text_encoding = static_cast<uint32_t>(encoding);
+    if (textHidpi == JNI_TRUE) config.flags |= ETHORNELL_CONFIG_HIDPI_TEXT;
     // Only owner-created private metadata in native Debug builds; never an Intent/game knob.
     if (approvedInputTrace(env)) config.flags |= 2u;
     if (env->ExceptionCheck()) return 0;
@@ -382,7 +389,7 @@ struct Guard<Function> {
 };
 #define METHOD(name, signature, function) {const_cast<char*>(name), const_cast<char*>(signature), reinterpret_cast<void*>(Guard<function>::call)}
 JNINativeMethod methods[] = {
-    METHOD("create", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;I)J", create),
+    METHOD("create", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IZ)J", create),
     METHOD("setSurface", "(JLandroid/view/Surface;IIJ)V", attach),
     METHOD("detachSurface", "(JJ)V", detach), METHOD("setPaused", "(JI)V", pause),
     METHOD("input", "(JIIFFF)V", input), METHOD("step", "(JJ)V", step),

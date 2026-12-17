@@ -116,6 +116,7 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
 
     private static final class Payload {
         final String identity, identityHash, root, user, font, nls;
+        final boolean textHidpi;
         Payload(Intent intent) throws IOException {
             if (intent == null || !LaunchContract.LAUNCH_MODE_ETHORNELL.equals(intent.getStringExtra(LaunchContract.LAUNCH_MODE)))
                 throw new IllegalArgumentException("mode");
@@ -126,6 +127,7 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
             EthornellPaths.validateGameUserDataDir(new File(root), user);
             String selected = intent.getStringExtra(LaunchContract.ETHORNELL_NLS);
             nls = selected == null ? "sjis" : selected;
+            textHidpi = intent.getBooleanExtra(LaunchContract.ETHORNELL_TEXT_HIDPI, false);
             if (!nls.equals("sjis") && !nls.equals("gbk")) throw new IllegalArgumentException("encoding");
             String selectedFont = intent.getStringExtra(LaunchContract.ETHORNELL_FONT_PATH);
             font = selectedFont == null ? "" : selectedFont;
@@ -139,7 +141,7 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
         }
         boolean same(Payload other) {
             return identity.equals(other.identity) && root.equals(other.root) && user.equals(other.user)
-                    && font.equals(other.font) && nls.equals(other.nls);
+                    && font.equals(other.font) && nls.equals(other.nls) && textHidpi == other.textHidpi;
         }
     }
     private volatile DiagnosticTermination diagnosticTermination;
@@ -301,7 +303,8 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
                 }
                 if (!NativeEthornell.prepareEngineLibrary(application)) throw new IOException("ethornell runtime pack");
                 NativeEthornell.load();
-                long handle = NativeEthornell.create(application, resource.getPath(), user.getPath(), font, config.nls.equals("gbk") ? 1 : 0);
+                long handle = NativeEthornell.create(application, resource.getPath(), user.getPath(), font,
+                        config.nls.equals("gbk") ? 1 : 0, config.textHidpi);
                 if (handle != 0) EngineSessionRegistry.record(application, EngineSessionRegistry.HOST_ETHORNELL, config.identity);
                 return handle;
             }

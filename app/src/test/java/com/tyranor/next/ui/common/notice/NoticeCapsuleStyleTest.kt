@@ -5,6 +5,9 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import com.tyranor.next.core.settings.AppearanceStyle
 import com.tyranor.next.theme.DangerFill
+import com.tyranor.next.theme.FlowCapsuleSurface
+import com.tyranor.next.theme.FlowRim
+import com.tyranor.next.theme.FlowText
 import com.tyranor.next.theme.GlassBorder
 import com.tyranor.next.theme.GlassEdgeStrokeAlpha
 import com.tyranor.next.theme.GlassOpticalBlack
@@ -15,6 +18,7 @@ import com.tyranor.next.theme.MilkSurface
 import com.tyranor.next.theme.MilkText
 import com.tyranor.next.theme.NoticeDarkCapsuleFailure
 import com.tyranor.next.theme.NoticeDarkCapsuleGlow
+import com.tyranor.next.theme.NoticeFlowCapsuleGlow
 import com.tyranor.next.theme.NoticeGlassCapsuleGlow
 import com.tyranor.next.theme.NoticeLightCapsuleFailure
 import com.tyranor.next.theme.NoticeLightCapsuleGlow
@@ -99,6 +103,27 @@ class NoticeCapsuleStyleTest {
                 assertNull(style.shadow)
                 assertNull(style.border)
             }
+        }
+    }
+
+    @Test
+    fun flowGlassUsesDeepGlassCapsuleWithFlowTextAndHairlineBorderRegardlessOfIsDark() {
+        for (isDark in listOf(false, true)) {
+            val withShadow = noticeCapsuleStyle(AppearanceStyle.FLOW_GLASS, isDark = isDark, supportsBlurShadow = true)
+            assertEquals(FlowCapsuleSurface, withShadow.container)
+            assertEquals(FlowText, withShadow.content)
+            assertEquals(NoticeDarkCapsuleFailure, withShadow.failure)
+            assertEquals(NoticeFlowCapsuleGlow, withShadow.glow)
+            assertEquals(GlassOpticalBlack, withShadow.shadow)
+            assertEquals(FlowRim, withShadow.border)
+
+            val withoutShadow = noticeCapsuleStyle(AppearanceStyle.FLOW_GLASS, isDark = isDark, supportsBlurShadow = false)
+            assertEquals(FlowCapsuleSurface, withoutShadow.container)
+            assertEquals(FlowText, withoutShadow.content)
+            assertEquals(NoticeDarkCapsuleFailure, withoutShadow.failure)
+            assertEquals(NoticeFlowCapsuleGlow, withoutShadow.glow)
+            assertNull(withoutShadow.shadow)
+            assertEquals(FlowRim, withoutShadow.border)
         }
     }
 

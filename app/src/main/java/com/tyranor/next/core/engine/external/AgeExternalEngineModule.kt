@@ -87,7 +87,8 @@ object AgeExternalEngineModule : ExternalEngineModule {
     }
 
     internal fun isValidGameDirectory(folder: String): Boolean {
-        if (folder.isEmpty() || folder.any { it == '\u0000' || it.isISOControl() }) return false
+        // 宿主会 trim() 启动路径，不能把末尾带空格的游戏交给同名的另一个目录。
+        if (folder.isEmpty() || folder.endsWith(' ') || folder.any { it == '\u0000' || it.isISOControl() }) return false
         val isAbsoluteUnix = folder.startsWith('/')
         val isAbsoluteWindows = folder.length >= 3 &&
             folder[0].isLetter() &&
@@ -138,7 +139,8 @@ internal object AgeHostContract {
     const val ACTION_LAUNCH = "com.tyranor.next.action.LAUNCH_AGE"
     const val ENGINE_ID = "age"
     const val PROTOCOL_VERSION = 1
-    const val VERSION_CODE = 1L
+    // v1.2.0 起才将存档写入游戏目录，并在首次启动时迁移旧宿主私有数据。
+    const val VERSION_CODE = 5L
 
     const val EXTRA_PROTOCOL_VERSION = "com.tyranor.next.extra.PROTOCOL_VERSION"
     const val EXTRA_ENGINE = "com.tyranor.next.extra.ENGINE"

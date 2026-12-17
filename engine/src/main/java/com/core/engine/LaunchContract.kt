@@ -204,11 +204,12 @@ object LaunchContract {
 
     // ---------- Ethornell / BGI ----------
 
-    /** Graphics text encoding only: sjis (default) or gbk. ROOT_URI is identity; PATH is a real directory. */
+    /** Scenario encoding fallback: sjis (default) or gbk. ROOT_URI is identity; PATH is a real directory. */
     const val ETHORNELL_NLS = "ETHORNELL_NLS"
+    const val ETHORNELL_TEXT_HIDPI = "ETHORNELL_TEXT_HIDPI"
     /** Optional imported font inside the app-private files/fonts directory. */
     const val ETHORNELL_FONT_PATH = "ETHORNELL_FONT_PATH"
-    /** Explicit private writable user root, separate from the read-only game resource root. */
+    /** Canonical game-local savedata directory, excluded from ordinary resource reads. */
     const val ETHORNELL_USER_DATA_DIR = "ETHORNELL_USER_DATA_DIR"
     /** Durable one-shot launch dispatch lease; issued/claimed through EthornellDispatchRegistry. */
     const val ETHORNELL_DISPATCH_TOKEN = "ETHORNELL_DISPATCH_TOKEN"

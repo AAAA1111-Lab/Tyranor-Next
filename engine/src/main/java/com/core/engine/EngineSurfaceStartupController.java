@@ -35,6 +35,8 @@ public final class EngineSurfaceStartupController implements SurfaceHolder.Callb
     private SurfaceHolder callbackHolder;
     private Overlay overlay;
     private EngineSurfaceReadyProbe probe;
+    private EngineSurfaceReadyProbe.SurfaceProvider outputProvider;
+    private EngineSurfaceReadyProbe outputProbe;
     private boolean resumed;
     private boolean focused;
     private boolean disposed;
@@ -67,6 +69,16 @@ public final class EngineSurfaceStartupController implements SurfaceHolder.Callb
 
     /** Attaches above regular content and tracks the supplied SurfaceHolder lifecycle. */
     public void attachTo(ViewGroup parent, SurfaceHolder holder) {
+        attachTo(parent, holder, null);
+    }
+
+    /**
+     * Attaches above regular content and probes both the supplied SurfaceHolder and an optional
+     * separate output surface (for engines that present through their own output layer). Either
+     * surface becoming copyable counts as ready; the holder probe still covers software fallback.
+     */
+    public void attachTo(ViewGroup parent, SurfaceHolder holder,
+                         EngineSurfaceReadyProbe.SurfaceProvider outputProvider) {
         if (disposed || parent == null || holder == null) return;
         detachHolderCallback();
         surfaceHolder = holder;
@@ -74,6 +86,8 @@ public final class EngineSurfaceStartupController implements SurfaceHolder.Callb
         focused = activity.hasWindowFocus();
         if (holder.getSurface() != null && holder.getSurface().isValid()) surfaceGeneration++;
         holder.addCallback(this);
+        if (this.outputProvider != outputProvider) releaseOutputProbe();
+        this.outputProvider = outputProvider;
         start(parent, false);
     }
 
@@ -89,6 +103,7 @@ public final class EngineSurfaceStartupController implements SurfaceHolder.Callb
         if (disposed || parent == null) return;
         detachHolderCallback();
         surfaceHolder = null;
+        outputProvider = null;
         // 先回收可能存在的探针，否则先 attachTo 再 attachOverlayOnly 的宿主会留下
         // 一个恒 NO_DATA 的探针，120s 后把已揭开的界面重新判成失败。
         releaseProbe();
@@ -120,25 +135,40 @@ public final class EngineSurfaceStartupController implements SurfaceHolder.Callb
                     return surface != null && surface.isValid() ? surface : null;
                 }
                 @Override public long currentGeneration() { return surfaceGeneration; }
-            }, new EngineSurfaceReadyProbe.Listener() {
-                @Override public void onReady(long generation) {
-                    if (overlay != null && overlay.isLoading()) overlay.reveal();
-                    if (onReady != null) {
-                        try { onReady.run(); }
-                        catch (RuntimeException failure) {
-                            Log.w("EngineStartup", "host ready callback failed", failure);
-                        }
-                    }
-                }
-                @Override public void onFailure(EngineSurfaceReadyProbe.Failure failure) {
-                    Log.w("EngineStartup", "surface startup failed host="
-                            + activity.getClass().getSimpleName() + " reason=" + failure);
-                    if (overlay == null || !overlay.isLoading()) return;
-                    overlay.fail("", EngineHostDiagnostic.surfaceFailure(failure));
-                }
-            });
+            }, probeListener());
+        }
+        if (attachProbe && outputProvider != null && outputProbe == null) {
+            outputProbe = new EngineSurfaceReadyProbe(activity, outputProvider, probeListener());
         }
         updateProbeState();
+    }
+
+    private EngineSurfaceReadyProbe.Listener probeListener() {
+        return new EngineSurfaceReadyProbe.Listener() {
+            @Override public void onReady(long generation) {
+                try {
+                    boolean loading = overlay != null && overlay.isLoading();
+                    if (loading) overlay.reveal();
+                    if (!loading || onReady == null) return;
+                    try { onReady.run(); }
+                    catch (RuntimeException failure) {
+                        Log.w("EngineStartup", "host ready callback failed", failure);
+                    }
+                } finally {
+                    updateProbeState();
+                }
+            }
+            @Override public void onFailure(EngineSurfaceReadyProbe.Failure failure) {
+                Log.w("EngineStartup", "surface startup failed host="
+                        + activity.getClass().getSimpleName() + " reason=" + failure);
+                try {
+                    if (overlay == null || !overlay.isLoading()) return;
+                    overlay.fail("", EngineHostDiagnostic.surfaceFailure(failure));
+                } finally {
+                    updateProbeState();
+                }
+            }
+        };
     }
 
     /** NativeActivity callback forwarders: call these after the matching superclass callback. */
@@ -205,6 +235,7 @@ public final class EngineSurfaceStartupController implements SurfaceHolder.Callb
         detachHolderCallback();
         surfaceGeneration++;
         surfaceHolder = null;
+        outputProvider = null;
         if (overlay != null) {
             overlay.dispose();
             overlay = null;
@@ -216,6 +247,14 @@ public final class EngineSurfaceStartupController implements SurfaceHolder.Callb
             probe.dispose();
             probe = null;
         }
+        releaseOutputProbe();
+    }
+
+    private void releaseOutputProbe() {
+        if (outputProbe != null) {
+            outputProbe.dispose();
+            outputProbe = null;
+        }
     }
 
     private void detachHolderCallback() {
@@ -224,9 +263,14 @@ public final class EngineSurfaceStartupController implements SurfaceHolder.Callb
     }
 
     private void updateProbeState() {
-        if (probe == null || disposed) return;
-        if (resumed && focused && overlay != null && overlay.isLoading()) probe.start();
-        else probe.stop();
+        if (disposed) return;
+        boolean active = resumed && focused && overlay != null && overlay.isLoading();
+        if (probe != null) {
+            if (active) probe.start(); else probe.stop();
+        }
+        if (outputProbe != null) {
+            if (active) outputProbe.start(); else outputProbe.stop();
+        }
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {

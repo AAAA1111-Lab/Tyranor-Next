@@ -1,0 +1,350 @@
+diff --git a/crates/ethornell-script/src/bcs.rs b/crates/ethornell-script/src/bcs.rs
+index c1cc4d0..7a1b60a 100644
+--- a/crates/ethornell-script/src/bcs.rs
++++ b/crates/ethornell-script/src/bcs.rs
+@@ -97,6 +97,15 @@ pub fn parse_bcs_with_encoding(
+     })
+ }
+ 
++fn is_label_name(name: &str) -> bool {
++    let mut bytes = name.bytes();
++    let Some(first) = bytes.next() else {
++        return false;
++    };
++    (first.is_ascii_alphabetic() || first == b'_')
++        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
++}
++
+ /// New-format scenario files keep label relocations in an opcode-shaped table
+ /// after the executable entry block. Each F7 record pairs a relative code
+ /// offset with a string; F9/F4 terminates the table. The final record is the
+@@ -139,7 +148,7 @@ fn parse_resolver_table(buf: &[u8], body_start: usize, encoding: &'static Encodi
+             let Some((name, _)) = read_string_z(buf, string_offset, encoding) else {
+                 break;
+             };
+-            if name.starts_with("__") {
++            if name.starts_with("__") || is_label_name(&name) {
+                 symbols.push(BcsSymbol {
+                     name,
+                     addr: relative_addr.saturating_add(0x1c),
+@@ -294,7 +303,7 @@ fn parse_command_chunk(
+     while pos + 4 <= data_start {
+         let file_offset = pos;
+         let opcode = read_u32(buf, pos).unwrap_or_default();
+-        if opcode > 0x3ff {
++        if opcode > 0x40f {
+             warnings.push(format!(
+                 "opcode 0x{opcode:08X} outside BCS dispatch range at 0x{file_offset:08X}"
+             ));
+@@ -703,6 +712,28 @@ mod tests {
+         assert_eq!(program.commands[1].args, vec![BcsValue::Int(2)]);
+     }
+ 
++    #[test]
++    fn parses_the_1_678_extension_opcode_range_without_inline_operands() {
++        let bytes = fixture(
++            &[
++                0x00, 20, 0x408, 0x409, 0x40a, 0x40b, 0x40c, 0x40d, 0x40e, 0x40f, 0x1b,
++            ],
++            &[],
++        );
++        let program = parse_bcs(&bytes).expect("BCS fixture");
++
++        assert!(program.warnings.is_empty(), "{:?}", program.warnings);
++        assert_eq!(
++            program
++                .commands
++                .iter()
++                .map(|command| command.opcode)
++                .collect::<Vec<_>>(),
++            vec![0x00, 0x408, 0x409, 0x40a, 0x40b, 0x40c, 0x40d, 0x40e, 0x40f, 0x1b]
++        );
++        assert_eq!(program.commands[0].args, vec![BcsValue::Int(20)]);
++    }
++
+     #[test]
+     fn follows_a_jump_across_embedded_data_without_extending_entry_code() {
+         let bytes = fixture(
+diff --git a/crates/ethornell-vm/src/compact_bp.rs b/crates/ethornell-vm/src/compact_bp.rs
+index 66bbea2..153e79d 100644
+--- a/crates/ethornell-vm/src/compact_bp.rs
++++ b/crates/ethornell-vm/src/compact_bp.rs
+@@ -78,16 +78,7 @@ impl Vm {
+                         )
+                     })?;
+                 // Native 0x488370 directly changes SP without initializing memory.
+-                // The portable runtime deliberately initializes newly exposed
+-                // frame bytes, consistently with store_base; malformed changes
+-                // fail before touching SP or another thread's reservation.
+-                if next > self.mem_ptr {
+-                    let ptr = FRAME_SEGMENT | self.mem_ptr;
+-                    let size = (next - self.mem_ptr) as usize;
+-                    let range = self.resolve_write_range(ptr, size)?;
+-                    self.memory[range].fill(0);
+-                    self.clear_shadow_values(ptr, size);
+-                }
++                // Malformed changes fail before touching SP or another thread's reservation.
+                 self.mem_ptr = next;
+             }
+             0x0f => {
+@@ -210,6 +201,16 @@ mod tests {
+         assert_eq!(vm.mem_ptr, 0);
+     }
+ 
++    #[test]
++    fn compact_frame_growth_preserves_reused_bytes() {
++        let mut vm = Vm::new();
++        vm.mem_ptr = 0x100;
++        vm.write_int(FRAME_SEGMENT | 0x108, 2, 0x1234_5678).unwrap();
++        exec(&mut vm, &[0x12, 0x10]).unwrap();
++        assert_eq!(vm.mem_ptr, 0x110);
++        assert_eq!(vm.read_int(FRAME_SEGMENT | 0x108, 2).unwrap(), 0x1234_5678);
++    }
++
+     #[test]
+     fn compact_bp_immediate_arithmetic_and_faults() {
+         let mut vm = Vm::new();
+diff --git a/crates/ethornell-vm/src/lib.rs b/crates/ethornell-vm/src/lib.rs
+index 98b73c1..7da54e6 100644
+--- a/crates/ethornell-vm/src/lib.rs
++++ b/crates/ethornell-vm/src/lib.rs
+@@ -3435,17 +3435,9 @@ impl Vm {
+                     )));
+                 }
+                 if next > previous {
+-                    // The target leaves the new frame untouched (sub_4738A0).
+-                    // Clearing it is kept on purpose: some scripts read frame
+-                    // slots that the original had filled by a step the
+-                    // portable runtime does not reproduce yet (the save-slot
+-                    // excerpt line), and stale bytes there decode as garbage
+-                    // text. See src/README.md "Open fidelity items".
+-                    let size = (next - previous) as usize;
+-                    let ptr = FRAME_SEGMENT | previous;
+-                    let range = self.resolve_write_range(ptr, size)?;
+-                    self.memory[range].fill(0);
+-                    self.clear_shadow_values(ptr, size);
++                    // The target leaves the new frame untouched (sub_4738A0);
++                    // reusing caller/callee memory must preserve returned
++                    // buffers such as route names written by a callee.
+                 }
+                 tracing::trace!(
+                     target: "vm_frames",
+@@ -17222,9 +17214,9 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn expanding_the_local_base_zeroes_a_reused_frame() {
++    fn expanding_the_local_base_preserves_a_reused_frame() {
+         let program = BpProgram {
+-            script_name: Some("zero-reused-frame".into()),
++            script_name: Some("reused-frame".into()),
+             functions: std::sync::Arc::new(Vec::new()),
+             strings: std::sync::Arc::new(Vec::new()),
+             instructions: std::sync::Arc::new(vec![
+@@ -17252,8 +17244,7 @@ mod tests {
+         let report = vm.run_loaded(&mut api, &VmRunOptions::default());
+ 
+         assert_eq!(report.stop_reason, VmStopReason::Completed);
+-        assert_eq!(vm.read_int(0x0800_0118, 2).unwrap(), 0);
+-        assert!(!vm.mem_values.contains_key(&vm.value_key(0x0800_0118)));
++        assert_eq!(vm.read_int(0x0800_0118, 2).unwrap(), 0x1000_1234);
+     }
+ 
+     #[test]
+diff --git a/crates/ethornell-vm/src/scenario.rs b/crates/ethornell-vm/src/scenario.rs
+index 4eaf602..a827933 100644
+--- a/crates/ethornell-vm/src/scenario.rs
++++ b/crates/ethornell-vm/src/scenario.rs
+@@ -1,4 +1,5 @@
+ use crate::{Value, Vm, VmResult};
++use encoding_rs::Encoding;
+ use ethornell_script::bcs::{BcsCommand, BcsProgram, BcsValue, parse_bcs_with_encoding};
+ 
+ const BCS_MAGIC: &[u8] = b"BurikoCompiledScriptVer1.00\0";
+@@ -24,12 +25,13 @@ impl Vm {
+         base: u32,
+         bytes: &[u8],
+     ) -> VmResult<()> {
+-        let Some(program) = self.parse_scenario(bytes) else {
++        let Some((program, encoding)) = self.parse_scenario(bytes) else {
+             return Ok(());
+         };
+ 
+         self.remember_loaded_bcs_range(script_name, base, bytes.len(), &program);
+-        let direct_strings = self.shadow_bcs_string_refs(base, bytes.as_ref(), &program.commands);
++        let direct_strings =
++            self.shadow_bcs_string_refs(base, bytes.as_ref(), &program.commands, encoding);
+         let (sound_strings, text_strings, visual_strings) =
+             self.shadow_bcs_command_refs(base, &program.commands);
+         let registered_subs = self.register_bcs_subs(base, &program)?;
+@@ -65,7 +67,7 @@ impl Vm {
+             );
+             return Ok(());
+         };
+-        let Some(program) = self.parse_scenario(&bytes) else {
++        let Some((program, encoding)) = self.parse_scenario(&bytes) else {
+             tracing::warn!(
+                 script_name,
+                 body_length,
+@@ -76,7 +78,8 @@ impl Vm {
+         };
+ 
+         self.remember_loaded_bcs_range(script_name, base, bytes.len(), &program);
+-        let direct_strings = self.shadow_bcs_string_refs(base, bytes.as_ref(), &program.commands);
++        let direct_strings =
++            self.shadow_bcs_string_refs(base, bytes.as_ref(), &program.commands, encoding);
+         let (sound_strings, text_strings, visual_strings) =
+             self.shadow_bcs_command_refs(base, &program.commands);
+         let registered_subs = self.register_bcs_subs(base, &program)?;
+@@ -190,8 +193,17 @@ impl Vm {
+         (sound_strings, text_strings, visual_strings)
+     }
+ 
+-    fn parse_scenario(&self, bytes: &[u8]) -> Option<BcsProgram> {
+-        parse_bcs_with_encoding(bytes, self.system_encoding(), self.scenario_encoding())
++    fn parse_scenario(&self, bytes: &[u8]) -> Option<(BcsProgram, &'static Encoding)> {
++        let configured = self.scenario_encoding();
++        let program = parse_bcs_with_encoding(bytes, self.system_encoding(), configured)?;
++        if configured == encoding_rs::UTF_8
++            || !self.native_utf8_enabled()
++            || !bcs_string_pool_is_utf8(bytes, &program.commands)
++        {
++            return Some((program, configured));
++        }
++        parse_bcs_with_encoding(bytes, self.system_encoding(), encoding_rs::UTF_8)
++            .map(|program| (program, encoding_rs::UTF_8))
+     }
+ 
+     fn shadow_bcs_string_refs(
+@@ -199,6 +211,7 @@ impl Vm {
+         bcs_base: u32,
+         bytes: &[u8],
+         commands: &[BcsCommand],
++        encoding: &'static Encoding,
+     ) -> usize {
+         let mut written = 0usize;
+         for command in commands {
+@@ -208,7 +221,7 @@ impl Vm {
+                     .get(string_ref.offset as usize..)
+                     .and_then(|tail| tail.iter().position(|byte| *byte == 0))
+                 {
+-                    self.remember_guest_string(addr, len + 1, self.scenario_encoding());
++                    self.remember_guest_string(addr, len + 1, encoding);
+                 }
+                 if !string_ref.text.is_empty() {
+                     self.mem_values
+@@ -236,7 +249,7 @@ impl Vm {
+             let total_len = body_start.checked_add(body_length)?;
+             if start.checked_add(total_len)? <= self.memory.len() {
+                 let bytes = self.memory[start..start + total_len].to_vec();
+-                if let Some(program) = self.parse_scenario(&bytes) {
++                if let Some((program, _)) = self.parse_scenario(&bytes) {
+                     fallback = Some((start as u32, bytes.clone()));
+                     if bcs_matches_script_name(&program, script_name) {
+                         matched = Some((start as u32, bytes));
+@@ -330,6 +343,29 @@ impl Vm {
+     }
+ }
+ 
++fn bcs_string_pool_is_utf8(bytes: &[u8], commands: &[BcsCommand]) -> bool {
++    let mut saw_non_ascii = false;
++    for command in commands {
++        for string_ref in &command.string_refs {
++            let Some(tail) = bytes.get(string_ref.offset as usize..) else {
++                return false;
++            };
++            let Some(len) = tail.iter().position(|byte| *byte == 0) else {
++                return false;
++            };
++            let raw = &tail[..len];
++            if raw.is_ascii() {
++                continue;
++            }
++            saw_non_ascii = true;
++            if std::str::from_utf8(raw).is_err() {
++                return false;
++            }
++        }
++    }
++    saw_non_ascii
++}
++
+ fn bcs_matches_script_name(program: &ethornell_script::bcs::BcsProgram, script_name: &str) -> bool {
+     let wanted = normalized_script_stem(script_name);
+     program.commands.iter().any(|command| {
+@@ -370,6 +406,57 @@ fn read_u32(buf: &[u8], offset: usize) -> Option<u32> {
+ mod tests {
+     use super::*;
+ 
++    fn scenario_fixture(text: &[u8]) -> Vec<u8> {
++        let mut bytes = b"BurikoCompiledScriptVer1.00\0".to_vec();
++        bytes.extend_from_slice(&12u32.to_le_bytes());
++        bytes.extend_from_slice(&0u32.to_le_bytes());
++        bytes.extend_from_slice(&0u32.to_le_bytes());
++        bytes.extend_from_slice(&3u32.to_le_bytes());
++        bytes.extend_from_slice(&12u32.to_le_bytes());
++        bytes.extend_from_slice(&0x1bu32.to_le_bytes());
++        bytes.extend_from_slice(text);
++        bytes.push(0);
++        bytes.resize(bytes.len().max(68), 0);
++        bytes
++    }
++
++    #[test]
++    fn utf8_translated_bcs_text_overrides_the_configured_legacy_encoding() {
++        let bytes = scenario_fixture("中文测试".as_bytes());
++        for legacy in [encoding_rs::SHIFT_JIS, encoding_rs::GBK] {
++            let mut vm = Vm::new();
++            vm.set_native_abi_profile(crate::NativeAbiProfile::Amachoco);
++            vm.set_game_encodings(legacy, legacy);
++            let (program, encoding) = vm.parse_scenario(&bytes).expect("parse scenario");
++            assert_eq!(encoding, encoding_rs::UTF_8);
++            assert!(matches!(
++                program.commands[0].args.as_slice(),
++                [BcsValue::Str(text)] if text == "中文测试"
++            ));
++        }
++    }
++
++    #[test]
++    fn utf8_pool_detection_requires_native_utf8_mode() {
++        let bytes = scenario_fixture("中文测试".as_bytes());
++        let vm = Vm::new();
++        let (_, encoding) = vm.parse_scenario(&bytes).expect("parse scenario");
++        assert_eq!(encoding, encoding_rs::SHIFT_JIS);
++    }
++
++    #[test]
++    fn shift_jis_bcs_text_keeps_the_configured_encoding() {
++        let encoded = encoding_rs::SHIFT_JIS.encode("日本語テスト");
++        let bytes = scenario_fixture(&encoded.0);
++        let vm = Vm::new();
++        let (program, encoding) = vm.parse_scenario(&bytes).expect("parse scenario");
++        assert_eq!(encoding, encoding_rs::SHIFT_JIS);
++        assert!(matches!(
++            program.commands[0].args.as_slice(),
++            [BcsValue::Str(text)] if text == "日本語テスト"
++        ));
++    }
++
+     #[test]
+     fn guarded_fetch_returns_ret_even_after_the_loaded_file_boundary() {
+         let mut vm = Vm::new();
+diff --git a/src/README.md b/src/README.md
+index 83b3acc..18ff2c6 100644
+--- a/src/README.md
++++ b/src/README.md
+@@ -52,8 +52,9 @@ are enforced on `native_thread::CThread` instead:
+ 
+ ## Open fidelity items
+ 
+-* `store_base` zero-fills new frames; the target does not (`sub_4738A0`).
+-  Removing the fill makes the save-slot excerpt line (usdtwnd.\_bp, the
+-  shrink-to-two-lines loop at 0x1CA6) show stale bytes, so some earlier step
+-  that fills that buffer in the original is not reproduced yet.
++* `store_base` / `adjust_frame_compact` leave newly exposed frame memory
++  untouched, matching `sub_4738A0`; reused caller/callee buffers such as
++  returned route names must survive frame growth. The former zero-fill masked
++  uninitialized reads such as the save-slot excerpt line (usdtwnd.\_bp, the
++  shrink-to-two-lines loop at 0x1CA6), which still needs separate validation.
+ * Blit modes 4 (ARGB source), 5-9, 0xC0/0xC1, 0xFF keep a float approximation.

@@ -77,6 +77,7 @@ import com.tyranor.next.core.game.shortcut.releaseBackgroundImage
 import com.tyranor.next.core.game.shortcut.writeCropBitmap
 import com.tyranor.next.theme.AppThemeColors
 import com.tyranor.next.theme.GlassPanel
+import com.tyranor.next.theme.FlowGlassPanelBackground
 import com.tyranor.next.theme.MilkGlassPanelBackground
 import com.tyranor.next.theme.NavWhite
 import com.tyranor.next.theme.SecondaryTextColor
@@ -406,6 +407,7 @@ private fun CropDialogCard(
             containerColor = when {
                 AppThemeColors.isGlass -> GlassPanel
                 AppThemeColors.isMilkGlass -> Color.Transparent
+                AppThemeColors.isFlowGlass -> Color.Transparent
                 else -> NavWhite
             },
             contentColor = TextColor,
@@ -415,6 +417,8 @@ private fun CropDialogCard(
         Box(Modifier.fillMaxWidth().clip(AppComponentShape)) {
             if (AppThemeColors.isMilkGlass) {
                 MilkGlassPanelBackground(Modifier.matchParentSize())
+            } else if (AppThemeColors.isFlowGlass) {
+                FlowGlassPanelBackground(Modifier.matchParentSize())
             }
             // 卡片内部编排：标题 → 说明 → 裁剪区 → 按钮依次升起（与统一弹窗同一节拍）
             ProvideEntrance {

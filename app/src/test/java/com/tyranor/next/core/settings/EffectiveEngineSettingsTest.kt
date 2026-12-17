@@ -3,6 +3,7 @@ package com.tyranor.next.core.settings
 import com.tyranor.next.core.engine.EngineType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -448,6 +449,25 @@ class EffectiveEngineSettingsTest {
         assertTrue(GraphicsCapabilities.forSettings(GraphicsFamily.KR, kernel, version).supported)
         assertEquals(GraphicsCapabilities.forRuntime(GraphicsFamily.KR, kernel, version),
             GraphicsCapabilities.forSettings(GraphicsFamily.KR, kernel, version))
+    }
+
+    @Test fun krRendererSelectionFollowsKernelContractAndLegacyValues() {
+        val sd3 = EngineSettingsStore.KERNEL_KRKRSDL3
+        val kr2 = EngineSettingsStore.KERNEL_KIRIKIRI2
+        for (legacy in listOf("", "opengl", "vulkan", "wgpu", "other")) {
+            assertEquals("wgpu", EffectiveEngineSettings.normalizeKrRendererOverride(legacy, sd3))
+            assertEquals("wgpu", EffectiveEngineSettings.resolveKrRenderer(legacy, "software", sd3))
+        }
+        assertEquals("software", EffectiveEngineSettings.normalizeKrRendererOverride(" SW ", sd3))
+        assertEquals("software", EffectiveEngineSettings.resolveKrRenderer(null, "software", sd3))
+        assertEquals("wgpu", EffectiveEngineSettings.resolveKrRenderer(null, "opengl", sd3))
+        assertEquals("opengl", EffectiveEngineSettings.resolveKrRenderer("opengl", "software", kr2))
+        assertEquals("software", EffectiveEngineSettings.resolveKrRenderer("software", "opengl", kr2))
+        assertNull(EffectiveEngineSettings.normalizeKrRendererOverride("wgpu", kr2))
+        assertNull(EffectiveEngineSettings.normalizeKrRendererOverride("vulkan", kr2))
+        assertEquals("software", EffectiveEngineSettings.resolveKrRenderer("wgpu", "software", kr2))
+        assertEquals("", EffectiveEngineSettings.resolveKrRenderer(null, "wgpu", kr2))
+        assertEquals("opengl", EffectiveEngineSettings.resolveKrRenderer(null, "opengl", kr2))
     }
 
 }

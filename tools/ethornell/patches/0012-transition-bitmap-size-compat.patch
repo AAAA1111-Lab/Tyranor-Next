@@ -1,0 +1,50 @@
+diff --git a/crates/ethornell-app/src/lib.rs b/crates/ethornell-app/src/lib.rs
+index 07be7d2..a5f626c 100644
+--- a/crates/ethornell-app/src/lib.rs
++++ b/crates/ethornell-app/src/lib.rs
+@@ -8645,9 +8645,8 @@ impl RuntimeTraceApi {
+                     node,
+                     primary = ?(primary.width, primary.height),
+                     secondary = ?(secondary.width, secondary.height),
+-                    "sprite mode-1 source dimensions do not match"
++                    "sprite mode-1 source dimensions do not match; using minimum extent"
+                 );
+-                return None;
+             }
+             static TRACE_GAPS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+             if !matches!(transition.blend_selector, -1..=3)
+diff --git a/crates/ethornell-app/src/native_graph.rs b/crates/ethornell-app/src/native_graph.rs
+index 3973664..ac57c6f 100644
+--- a/crates/ethornell-app/src/native_graph.rs
++++ b/crates/ethornell-app/src/native_graph.rs
+@@ -3602,9 +3602,10 @@ impl RuntimeTraceApi {
+             (0x90, 0x58) => {
+                 let args = Self::graph90_source_args(stack, 9);
+                 // sub_47C470: bitmap handles < 0x4000, transition and value
+-                // <= 256, priority < 0x10000; sub_462390 then fails on a
+-                // missing sprite (255), a missing bitmap (1) and bitmaps of
+-                // different sizes (2) -- all script errors.
++                // <= 256, priority < 0x10000; sub_462390 fails on a missing
++                // sprite (255) or a missing bitmap (1). Bitmaps with differing
++                // extents are accepted for BGI 1.678 compatibility and blended
++                // on their minimum shared extent.
+                 if args.len() != 9 {
+                     return Some(Err(ethornell_vm::VmError::Runtime(
+                         "Graph90:58 expected nine arguments".into(),
+@@ -3635,10 +3636,12 @@ impl RuntimeTraceApi {
+                     ));
+                 }
+                 if sizes[0] != sizes[1] {
+-                    return fail(format!(
+-                        "ビットマップ [ {} , {} ] のサイズが一致しません",
+-                        args[3], args[4]
+-                    ));
++                    tracing::warn!(
++                        primary = args[3],
++                        secondary = args[4],
++                        ?sizes,
++                        "Graph90:58 allows differing bitmap extents for compatibility"
++                    );
+                 }
+                 {
+                     self.graph90_begin_sprite_configuration(args[0], 1);

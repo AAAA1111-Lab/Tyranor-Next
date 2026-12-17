@@ -44,6 +44,7 @@ class PerGameSettingsSnapshotTest {
         PerGameSettingsStore.F_FB_NLS,
         PerGameSettingsStore.F_FVP_NLS,
         PerGameSettingsStore.F_ETHORNELL_NLS,
+        PerGameSettingsStore.F_ETHORNELL_TEXT_HIDPI,
         PerGameSettingsStore.F_ETHORNELL_FONT,
         PerGameSettingsStore.F_CMVS_FONT,
         PerGameSettingsStore.F_CMVS_PROFILE,
