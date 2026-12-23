@@ -21,13 +21,13 @@ krkrwgpu3 的窗口纹理使用不透明句柄，当前库没有完整舞台的�
 
 ## 二进制身份
 
-当前随包版本 [native-arm64-3dbe709-9](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-3dbe709-9)（源提交 `3dbe709`）是无 SDL3 的原生单库，只向宿主提供 wgpu（默认）与 software 渲染入口，不再开放 GLES 舞台或 SDL_GPU Vulkan 路径，因此 krkrwgpu3 画质滤镜标记为不支持（保留已保存链）。TYN 使用 `org.tvp.nativehost.NativeEngineActivity` JNI 桥、`org.tvp.wgpu.{EngineOutput,OutputLayer,SoftwareOutput}` 与 `RendererArgs`；GLES 图形桥和 `krkrwgpu3_graphics.cpp` 已从构建中移除，`krkrwgpu3_stage.h` 仅作为历史实验接口保留。最低要求 Android 10（API 29），更低版本应使用 Kirikiroid2。
+当前随包版本 [native-arm64-0c8aa82-10](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-0c8aa82-10)（源提交 `0c8aa82`）是无 SDL3 的原生单库，只向宿主提供 wgpu（默认）与 software 渲染入口，不再开放 GLES 舞台或 SDL_GPU Vulkan 路径，因此 krkrwgpu3 画质滤镜标记为不支持（保留已保存链）。TYN 使用 `org.tvp.nativehost.NativeEngineActivity` JNI 桥、`org.tvp.wgpu.{EngineOutput,OutputLayer,SoftwareOutput}` 与 `RendererArgs`；GLES 图形桥和 `krkrwgpu3_graphics.cpp` 已从构建中移除，`krkrwgpu3_stage.h` 仅作为历史实验接口保留。最低要求 Android 10（API 29），更低版本应使用 Kirikiroid2。
 
 | 文件 | GNU Build ID | SHA-256 |
 | --- | --- | --- |
-| libkrkrwgpu3.so | 72365484fddc883d21b26125b2a6d3fb059db92a | a264ddda5067aad45f3cad60a02d272ae74e39bf53f97665ca90275f065f9aa0 |
+| libkrkrwgpu3.so | 369fa1c9e384f0fc0a9d9dd949a7cd2bb44a78a1 | 6cc7e4988c2049e9e91be028e40e8240170ad81e21a8a9c26adfa7684d85608a |
 
-内核侧同源验证（旧版 msdfrender.dll SDF/MSDF 图集字形解码修复《天使的骚乱》功能界面文字块状重影变形、layerExAlpha.dll 图层 alpha 扩展修复《小粥姐妹的黏膜游戏》KAGEX `alphaeffect` 的 `MaskRect` 缺失、PackinOne v1 跨块 LZ4 边界修复《天使的骚乱》立绘解析、标题动画批量渲染、存档缩略图兼容、AutoPath 回退边界、读档黑屏修复、Emote/Live2D GPU 渲染提速、EngineOutput 绑定与软件回退）见 [krkrwgpu3-android](https://github.com/SIRENA-Core/krkrwgpu3-android) 的实施与阶段记录；本次发布同时将项目、仓库、CMake 目标/产物、Java 包与 JNI 符号由旧名迁移为 `krkrwgpu3`。TYN 侧完成源码/包名/运行库锁同步、JVM 单元测试及 Debug APK 运行库校验，未重新执行真机回归。
+内核侧同源验证（wgpu 2D 图层 GPU 合成与零回读上屏、motionplayer 网格 Y 轴朝向修正修复《千恋＊万花》标题立绘与标志倒置、图像加载保留相对名修复《猫娘乐园》嵌套归档资源 `Unknown graphic format`、RGBA/RGB 软件源纹理进入 GPU 矩形合成消除《千恋＊万花》开场 `Copy` CPU 回退、GPU 图层懒分配 CPU 影子与后台 compact 回收降低内存，以及旧版 msdfrender.dll / layerExAlpha.dll 兼容层、PackinOne v1、Emote/Live2D 等既有能力）见 [krkrwgpu3-android](https://github.com/SIRENA-Core/krkrwgpu3-android) 的实施与阶段记录；本次发布已在联想 TB375FC 真机复验上述四项问题修复。TYN 侧完成运行库锁与文档指向同步、`fetchKrkrWgpu3Runtime` 校验及运行库身份检查，未重新执行真机回归。
 
 ### 旧版对照（tyn-arm64-d81a2b9-5，双库）
 

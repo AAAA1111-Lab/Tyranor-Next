@@ -158,7 +158,7 @@ SoftPAL、Ethornell / BGI、FVP 支持在引擎设置和单游戏设置中启用
 
 ## 构建
 
-Gradle 首次打包时自动从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-3dbe709-9) 下载 arm64-v8a 的 `libkrkrwgpu3.so`，按[锁定的 SHA-256](gradle/krkrwgpu3.properties) 校验。可提前运行 `./gradlew fetchKrkrWgpu3Runtime`，详见[离线构建与更新](docs/standards/build-and-release.md#krkrwgpu3-运行库)。
+Gradle 首次打包时自动从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-0c8aa82-10) 下载 arm64-v8a 的 `libkrkrwgpu3.so`，按[锁定的 SHA-256](gradle/krkrwgpu3.properties) 校验。可提前运行 `./gradlew fetchKrkrWgpu3Runtime`，详见[离线构建与更新](docs/standards/build-and-release.md#krkrwgpu3-运行库)。
 
 SystemNNN 运行库按固定版本从 [SystemNNN-Emberfall Release](https://github.com/SIRENA-Core/SystemNNN-Emberfall/releases/tag/native-arm64-810a494-3) 下载 arm64-v8a 单库 `libsystemnnn.so`，按[锁定的 SHA-256](gradle/systemnnn.properties) 校验。可提前运行 `./gradlew fetchSystemNnnRuntime`，详见 [SystemNNN 运行库](docs/standards/build-and-release.md#systemnnn-运行库)。
 

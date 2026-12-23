@@ -10,7 +10,7 @@
 
 ## krkrwgpu3 运行库
 
-本地、Android CI 和 Beta 发版共用 `fetchKrkrWgpu3Runtime`。Gradle 从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-3dbe709-9) 匿名下载 arm64-v8a 的 `libkrkrwgpu3.so`。[内核工作流](https://github.com/SIRENA-Core/krkrwgpu3-android/actions/runs/50779046132)从[源码 3dbe709](https://github.com/SIRENA-Core/krkrwgpu3-android/tree/3dbe709c0557731db8a50ded71ddeef01832f219)以 NDK 28.0.13004108、CMake 3.31.1 和构建平台 API 28 构建 C 组单库（运行最低 API 29）。许可见[引擎](https://github.com/SIRENA-Core/krkrwgpu3-android/blob/3dbe709/LICENSE)和 [Cubism Core](https://github.com/SIRENA-Core/krkrwgpu3-android/blob/3dbe709/third_party/CubismCore/LICENSE.md)。
+本地、Android CI 和 Beta 发版共用 `fetchKrkrWgpu3Runtime`。Gradle 从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-0c8aa82-10) 匿名下载 arm64-v8a 的 `libkrkrwgpu3.so`。[内核工作流](https://github.com/SIRENA-Core/krkrwgpu3-android/actions/runs/51358631283)从[源码 0c8aa82](https://github.com/SIRENA-Core/krkrwgpu3-android/tree/0c8aa825aed8d804a6a29c658290f168f93b1cde)以 NDK 28.0.13004108、CMake 3.31.1 和构建平台 API 28 构建 C 组单库（运行最低 API 29）。许可见[引擎](https://github.com/SIRENA-Core/krkrwgpu3-android/blob/0c8aa82/LICENSE)和 [Cubism Core](https://github.com/SIRENA-Core/krkrwgpu3-android/blob/0c8aa82/third_party/CubismCore/LICENSE.md)。
 
 运行 `./gradlew fetchKrkrWgpu3Runtime` 可提前准备内核。每次执行都按 [gradle/krkrwgpu3.properties](../../gradle/krkrwgpu3.properties) 校验 `build/krkrwgpu3-runtime/arm64-v8a/`，命中时无需联网。缺失或损坏时重新下载，校验通过后替换；`--offline` 时直接失败。APK 的 `assets/engine-runtime/krkrwgpu3.zip.xz` 仅包含内核单库。启动准备时按同一 SHA-256 复核解压缓存，切换运行库后重建。游戏启动无需下载。
 
