@@ -21,13 +21,13 @@ krkrwgpu3 的窗口纹理使用不透明句柄，当前库没有完整舞台的�
 
 ## 二进制身份
 
-当前随包版本 [native-arm64-0c8aa82-10](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-0c8aa82-10)（源提交 `0c8aa82`）是无 SDL3 的原生单库，只向宿主提供 wgpu（默认）与 software 渲染入口，不再开放 GLES 舞台或 SDL_GPU Vulkan 路径，因此 krkrwgpu3 画质滤镜标记为不支持（保留已保存链）。TYN 使用 `org.tvp.nativehost.NativeEngineActivity` JNI 桥、`org.tvp.wgpu.{EngineOutput,OutputLayer,SoftwareOutput}` 与 `RendererArgs`；GLES 图形桥和 `krkrwgpu3_graphics.cpp` 已从构建中移除，`krkrwgpu3_stage.h` 仅作为历史实验接口保留。最低要求 Android 10（API 29），更低版本应使用 Kirikiroid2。
+当前随包版本 [native-arm64-f0f97bd-11](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-f0f97bd-11)（源提交 `f0f97bd`）是无 SDL3 的原生单库，只向宿主提供 wgpu（默认）与 software 渲染入口，不再开放 GLES 舞台或 SDL_GPU Vulkan 路径，因此 krkrwgpu3 画质滤镜标记为不支持（保留已保存链）。TYN 使用 `org.tvp.nativehost.NativeEngineActivity` JNI 桥、`org.tvp.wgpu.{EngineOutput,OutputLayer,SoftwareOutput}` 与 `RendererArgs`；GLES 图形桥和 `krkrwgpu3_graphics.cpp` 已从构建中移除，`krkrwgpu3_stage.h` 仅作为历史实验接口保留。最低要求 Android 10（API 29），更低版本应使用 Kirikiroid2。
 
 | 文件 | GNU Build ID | SHA-256 |
 | --- | --- | --- |
-| libkrkrwgpu3.so | 369fa1c9e384f0fc0a9d9dd949a7cd2bb44a78a1 | 6cc7e4988c2049e9e91be028e40e8240170ad81e21a8a9c26adfa7684d85608a |
+| libkrkrwgpu3.so | db6926f713f9403cb0750ec462f2516cc9387cf9 | f088a1938346ec3fe147c6a75ca75ec51db184b31f2a9ddae8f06580aac993ec |
 
-内核侧同源验证（wgpu 2D 图层 GPU 合成与零回读上屏、motionplayer 网格 Y 轴朝向修正修复《千恋＊万花》标题立绘与标志倒置、图像加载保留相对名修复《猫娘乐园》嵌套归档资源 `Unknown graphic format`、RGBA/RGB 软件源纹理进入 GPU 矩形合成消除《千恋＊万花》开场 `Copy` CPU 回退、GPU 图层懒分配 CPU 影子与后台 compact 回收降低内存，以及旧版 msdfrender.dll / layerExAlpha.dll 兼容层、PackinOne v1、Emote/Live2D 等既有能力）见 [krkrwgpu3-android](https://github.com/SIRENA-Core/krkrwgpu3-android) 的实施与阶段记录；本次发布已在联想 TB375FC 真机复验上述四项问题修复。TYN 侧完成运行库锁与文档指向同步、`fetchKrkrWgpu3Runtime` 校验及运行库身份检查，未重新执行真机回归。
+内核侧同源验证（移除 D3D EmoteTarget 过期的 V 轴翻转修复《NEKOPARA After》E-mote 立绘倒置、AutoPath 允许 `./` 相对名命中嵌套归档条目修复《NEKOPARA After》除根级资源外的动态立绘缺失，以及 wgpu 2D 图层 GPU 合成与零回读上屏、motionplayer 网格 Y 轴朝向修正、图像加载保留相对名、RGBA/RGB 软件源纹理进入 GPU 矩形合成、GPU 图层懒分配 CPU 影子与后台 compact 回收降低内存、旧版 msdfrender.dll / layerExAlpha.dll 兼容层、PackinOne v1、Emote/Live2D 等既有能力）见 [krkrwgpu3-android](https://github.com/SIRENA-Core/krkrwgpu3-android) 的实施与阶段记录；本次发布已在联想 TB375FC 真机复验《NEKOPARA After》多角色立绘显示与朝向修复。TYN 侧完成运行库锁与文档指向同步、`fetchKrkrWgpu3Runtime` 校验及运行库身份检查，未重新执行真机回归。
 
 ### 旧版对照（tyn-arm64-d81a2b9-5，双库）
 

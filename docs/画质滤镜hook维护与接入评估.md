@@ -1,6 +1,6 @@
 # 画质滤镜 Hook 维护指南与引擎接入评估
 
-> **迁移状态（2026-12-23）**：TYN 已切换到无 SDL3 的原生单库 `native-arm64-0c8aa82-10`，删除 `krkrwgpu3_graphics.cpp` 与随之使用的 GLES 舞台桥；本文的 krkrwgpu3 软件渲染/Stage V1 hook 章节仅为历史实验记录，不再代表当前发布路径。当前 krkrwgpu3 只提供 wgpu/software 输出，滤镜能力恒为不支持并保留已保存链。
+> **迁移状态（2026-12-24）**：TYN 已切换到无 SDL3 的原生单库 `native-arm64-f0f97bd-11`，删除 `krkrwgpu3_graphics.cpp` 与随之使用的 GLES 舞台桥；本文的 krkrwgpu3 软件渲染/Stage V1 hook 章节仅为历史实验记录，不再代表当前发布路径。当前 krkrwgpu3 只提供 wgpu/software 输出，滤镜能力恒为不支持并保留已保存链。
 
 
 本文面向维护者，整合共用画质滤镜链在各引擎宿主下的接入与维护技术资料，分为两大主体部分：
