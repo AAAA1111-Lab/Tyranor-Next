@@ -12,6 +12,7 @@ import com.tyranor.next.core.game.dossier.DossierField
 import com.tyranor.next.core.game.dossier.DossierMatch
 import com.tyranor.next.core.game.dossier.DossierResult
 import com.tyranor.next.core.game.dossier.GameDossier
+import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.i18n.AppLocaleController
 import com.tyranor.next.ui.common.formatCompactPlaytime
 import com.tyranor.next.ui.common.notice.AppNotice
@@ -95,3 +96,6 @@ internal fun matchesDossierQuery(query: String, vararg names: String?): Boolean 
     val needle = query.trim()
     return needle.isEmpty() || names.any { it?.contains(needle, ignoreCase = true) == true }
 }
+
+internal fun ScanGame.matchesDossierQuery(query: String): Boolean =
+    matchesDossierQuery(query, title, metadataTitle) || titles.aliases.any { it.contains(query.trim(), ignoreCase = true) }

@@ -117,7 +117,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tyranor.next.R
-import com.tyranor.next.core.game.model.GameTitleTags
+import com.tyranor.next.ui.common.libraryTitle
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.model.ScanGameIntents
 import com.tyranor.next.core.game.notes.CoverFrame
@@ -244,9 +244,8 @@ internal fun rememberNotesShareLauncher(reader: ShelfBookReader, motion: ShelfBo
     return remember(reader, motion, context, owner) {
         {
             val game = reader.game
-            val title = GameTitleTags.stripAll(game.title).trim().ifEmpty { game.title }
-            val original = game.metadataTitle?.trim()?.takeIf { it.isNotEmpty() && it != title && it != game.title }
-                ?: (reader.work as? ReaderLoad.Ready)?.value?.title?.original?.value?.takeIf { it.isNotBlank() && it != title }
+            // 只传条目原名；副标题须在分享页按当时的显示语言计算。
+            val original = (reader.work as? ReaderLoad.Ready)?.value?.title?.original?.value
             motion.stayDuringNavigation(owner)
             startActivityWithPageTransition(context, NotesShareActivity.createIntent(context, game, original))
         }
@@ -282,8 +281,12 @@ internal fun copyNotesText(context: Context, text: String) {
     }
 }
 
+internal fun ScanGame.shareSubtitle(displayTitle: String, workOriginal: String?): String? =
+    originalSubtitle(displayTitle, hideTags = true)
+        ?: workOriginal?.trim()?.takeIf { it.isNotEmpty() && it != displayTitle.trim() }
+
 @Composable
-private fun NotesShareScreen(game: ScanGame, original: String?, openTime: Long) {
+private fun NotesShareScreen(game: ScanGame, workOriginal: String?, openTime: Long) {
     RefreshRuntimeModulePlaytime(game)
     val context = LocalContext.current
     val focus = LocalFocusManager.current
@@ -327,11 +330,13 @@ private fun NotesShareScreen(game: ScanGame, original: String?, openTime: Long) 
     val text = notes?.text.orEmpty()
     val notesIsSample = notes?.text?.isBlank()
     val sampleNotesBody = stringResource(R.string.game_book_share_sample_notes_body)
-    val content by remember(game, original, openTime) {
+    val displayTitle = game.libraryTitle(hideTags = true)
+    val original = game.shareSubtitle(displayTitle, workOriginal)
+    val content by remember(game, original, openTime, displayTitle) {
         derivedStateOf(structuralEqualityPolicy()) {
             val entry = notes
             NotesCardContent(
-                title = GameTitleTags.stripAll(game.title).trim().ifEmpty { game.title },
+                title = displayTitle,
                 original = original,
                 engine = game.engine.displayName,
                 text = entry?.text.orEmpty(),
@@ -344,7 +349,7 @@ private fun NotesShareScreen(game: ScanGame, original: String?, openTime: Long) 
             )
         }
     }
-    val notesContentState = remember(game, original, openTime, sampleNotesBody) {
+    val notesContentState = remember(game, original, openTime, sampleNotesBody, displayTitle) {
         derivedStateOf(structuralEqualityPolicy()) {
             when {
                 notes == null -> null
@@ -389,6 +394,7 @@ private fun NotesShareScreen(game: ScanGame, original: String?, openTime: Long) 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var page by remember { mutableIntStateOf(0) }
     var previewWidthPx by remember { mutableFloatStateOf(0f) }
+    val latestContent by rememberUpdatedState(content)
     val latestNotesContent by rememberUpdatedState(notesContentState)
     val latestStrings by rememberUpdatedState(strings)
     val latestPlayStrings by rememberUpdatedState(playStrings)
@@ -399,11 +405,11 @@ private fun NotesShareScreen(game: ScanGame, original: String?, openTime: Long) 
         val width = previewWidthPx.takeIf { it > 0f } ?: return null
         return if (shown == 0) {
             val input = latestNotesContent.value ?: return null
-            PreviewRequest.Notes(coverAssets, input, latestStrings, options, latestLocale, page, width, content.text.isBlank())
+            PreviewRequest.Notes(coverAssets, input, latestStrings, options, latestLocale, page, width, latestContent.text.isBlank())
         } else {
             val data = effectiveSummary ?: return null
             PreviewRequest.Play(
-                coverAssets, content, latestStrings, options, latestLocale, width,
+                coverAssets, latestContent, latestStrings, options, latestLocale, width,
                 latestPlayStrings, play, data, month, summary?.isEmpty == true,
             )
         }

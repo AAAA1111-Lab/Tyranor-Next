@@ -45,6 +45,9 @@ import com.tyranor.next.core.game.dossier.GameDossier
 import com.tyranor.next.core.game.dossier.GameDossierDetails
 import com.tyranor.next.core.game.dossier.GameDossiers
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.game.model.displayTitle
+import com.tyranor.next.ui.common.LocalTitleLanguage
+import com.tyranor.next.ui.common.libraryTitle
 import com.tyranor.next.core.game.storage.GameLibraryFacade
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.theme.PageSecondaryTextColor
@@ -84,10 +87,11 @@ class GameDossierActivity : AppScreenActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setAppScreenContent {
+            val preference = LocalTitleLanguage.current
             GameDossierScreen(model) { dossier ->
                 model.exportTarget = dossier.id
                 try {
-                    saveZip.launch(exportFileName(dossier.game.title))
+                    saveZip.launch(exportFileName(dossier.game.displayTitle(preference)))
                 } catch (_: ActivityNotFoundException) {
                     model.exportUnavailable()
                 }
@@ -225,7 +229,7 @@ private fun GameDossierScreen(model: GameDossierViewModel, onExport: (GameDossie
     var target by remember { mutableStateOf<ScanGame?>(null) }
     val filter = DossierFilter.entries[filterIndex]
     val shown = state.dossiers.orEmpty().filter {
-        filter.accepts(it) && matchesDossierQuery(query, it.game.title, it.game.metadataTitle)
+        filter.accepts(it) && it.game.matchesDossierQuery(query)
     }
     val message = when {
         state.failed -> R.string.dossier_load_failed
@@ -289,7 +293,7 @@ private fun GameDossierScreen(model: GameDossierViewModel, onExport: (GameDossie
                     items(shown, key = { it.id }) { dossier ->
                         AppNavItem(
                             modifier = Modifier.then(listItemMotion()).padding(top = 8.dp),
-                            title = dossier.game.title,
+                            title = dossier.game.libraryTitle(),
                             titleMaxLines = 2,
                             summary = dossierSummary(dossier, dossier.id in state.missing),
                             leadingIcon = R.drawable.ic_font_bookmark,
@@ -327,7 +331,7 @@ private fun GameDossierScreen(model: GameDossierViewModel, onExport: (GameDossie
         }
         DossierStep.UNLINK -> DossierConfirmDialog(
             title = R.string.dossier_unlink,
-            message = stringResource(R.string.dossier_unlink_message, selected.game.title),
+            message = stringResource(R.string.dossier_unlink_message, selected.game.libraryTitle()),
             onDismiss = { step = DossierStep.DETAILS },
         ) {
             model.unlink(selected.id)
@@ -335,7 +339,7 @@ private fun GameDossierScreen(model: GameDossierViewModel, onExport: (GameDossie
         }
         DossierStep.DELETE -> DossierConfirmDialog(
             title = R.string.dossier_delete,
-            message = stringResource(R.string.dossier_delete_message, selected.game.title),
+            message = stringResource(R.string.dossier_delete_message, selected.game.libraryTitle()),
             onDismiss = { step = DossierStep.DETAILS },
         ) {
             model.delete(selected.id)
@@ -374,7 +378,7 @@ private fun DossierDetailsDialog(
     LaunchedEffect(context, dossier) { details = GameDossiers.details(context, dossier.id) }
     AppAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(dossier.game.title, style = MaterialTheme.typography.titleMedium) },
+        title = { Text(dossier.game.libraryTitle(), style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 DossierText(dossierSummary(dossier, missing), SecondaryTextColor)

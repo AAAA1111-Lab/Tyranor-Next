@@ -1,5 +1,7 @@
 package com.tyranor.next.ui.settings
 
+import com.tyranor.next.ui.common.libraryTitle
+
 import android.content.Context
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -2628,7 +2630,7 @@ private fun PerGameSettingsView(
                 contentWindowInsets = WindowInsets(0.dp),
                 topBar = {
                     AppSecondaryTopBar(
-                        title = game.title,
+                        title = game.libraryTitle(),
                         background = ComposeColor.Transparent,
                         contentColor = TopBarContentColor,
                         trailing = {

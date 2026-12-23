@@ -11,7 +11,7 @@
 
 ## 游戏操作与「游戏盒」翻开的书（强制）
 
-游戏的操作（启动文件、搜索封面、游玩状态、存档管理、在线补丁、引擎设置……与「启动游戏」）有两个宿主：其它卡片风格与首页用底部操作抽屉（`GameActionsSheet`），「游戏盒」风格轻点正中那一盒时书从书架上飞出、翻开，书页就是操作面板（`ui/game/ShelfBook.kt` 的 `ShelfOpenBook`，运动在 `ShelfBookMotion.kt`）。两者是同一套操作的两种摆法，约束如下：
+游戏的操作（启动文件、数据刮削、游玩状态、存档管理、在线补丁、引擎设置……与「启动游戏」）有两个宿主：其它卡片风格与首页用底部操作抽屉（`GameActionsSheet`），「游戏盒」风格轻点正中那一盒时书从书架上飞出、翻开，书页就是操作面板（`ui/game/ShelfBook.kt` 的 `ShelfOpenBook`，运动在 `ShelfBookMotion.kt`）。两者是同一套操作的两种摆法，约束如下：
 
 - **操作只定义一处，详情路由结构化进书**：条目、显示条件、弹窗与启动流程全部写在 `GameScreen.kt` 的 `GameActions` 里（`GameActionItem` + `GameActionsUi`），抽屉与书只负责摆放。**新增 / 修改选项只改 `GameActions`**，书和抽屉自动同时生效；不得在 `ShelfBook.kt` 或抽屉里单独加条目、复制点击逻辑或另写显示条件。宿主差异经 `GameActionsHost`（`interact` / `leaving` / `presentsDetailsInLeaf` / `openDetail` / `onGameLaunched` / `close`）表达；`GameActionItem` 以 `kind`（`Dialog` / `Detail` / `Inline`）声明交互类型，不再在各个条目里各自写 `LocalAppDialogHost` 分支或传开放式 `openDetails(() -> Unit)`。
 - **翻开的书里所有界面都必须开成书页（默认约束，不复用全局 Activity/弹窗/抽屉）**：
@@ -19,7 +19,7 @@
   - 需要展开的二级界面（存档管理 `SaveManagementDialog`、Kirikiri 在线补丁 `KrkrOnlinePatchDialog`、单游戏与运行时模块引擎设置 `PerGameSettingsDialog` / `RuntimeModuleSettingsDialog` 及嵌套的 Winlator 全局设置 `WinlatorGlobalSettingsDialog` 等）全部枚举进 `GameDetailDestination`，并走 `host.openDetail(destination)`。在书的宿主 `ShelfBookHost` 中，所有 `GameDetailDestination` **结构性强制打开为书页**（`ShelfBookLeaf`），目录隐藏行尾箭头（`showArrow(detailsInLeaf = true)` 为 `false`），书打开期间禁止拉起全局 `Activity` 或 `startActivityWithPageTransition`；只有操作抽屉宿主 `GameSheetNavigation` 才映射为全局 Activity。
   - 若未来新增需要在书内进入的新详情/选项界面：在 `GameDetailDestination` 增加枚举项，编译器即要求 `ShelfBookHost` / `ShelfOpenBook` 补全书页分支（以 `AppAlertDialog` + 复用 core 层逻辑的书页内容承载）；不要在页面里写死全局 `DialogItemSurface` / `NavWhite` / `MiuixCard` / `Card` / Material 按钮。书页宿主 `ShelfBookLeafPage` 已通过 `ShelfBookLeafTheme` 提供 `LocalShelfBookLeaf = true`、宋体排版与 `MiuixSettingsTheme` 纸墨色板覆盖，页面直接使用公共组件（`AppSectionCard`、`AppNavItem`、`ArrowPreference`、`OverlayDropdownPreference`、`SwitchPreference` / `Switch`、`Slider` / `DialogMiuixSlider`、`AppSearchField`、`NoRippleButton`、`DialogActionButton`、`NoRippleTextButton`、`AppCheckbox`、`AppRadioRow`、`SlidingTabRow`、`appDialogSurfaceColor`）即可自动适配书内纸墨外观。**CI 门禁实际检查范围**（`tools/check-shelf-book-boundaries.py`，请与上述完整书页规范区分）：脚本只覆盖已登记在 `BOOK_ONLY_FILES` / `BOOK_SHARED_FUNCTIONS` 中的文件与函数切片，在这些切片里拦截 `startActivity*`、`AppBottomSheet`/`ModalBottomSheet`、原始 `Dialog()`（允许白名单 `HOSTED_RAW_DIALOG_FALLBACKS` 中先由非空 `LocalAppDialogHost.current` 接管并 `return` 后的自绘窗口 fallback）以及直接写死全局卡片底色/Material 按钮，并校验 `ShelfBook.kt` 覆盖全部 `GameDetailDestination`；**仅在 `GameActions` 中禁止直接引用 `LocalAppDialogHost`**，不会在所有书页函数中拦截手写宿主分支。因此脚本通过并不代表未登记的新文件/新书页已自动受这些规则保护，新增书页文件或共享切片须同步登记进该脚本。
   - 必须自绘窗口适配的界面（目前是 `CoverSearchDialog`）自己检查 `LocalAppDialogHost`：有宿主时把标题 / 正文 / 按钮交给 `AppDialogSpec`，窗口版与书页版共用同一份逻辑；底部用 `actions: List<DialogActionButton>`，取消类默认先退场，搜索、返回上一级等保持页面打开的动作使用 `closeBeforeClick = false`，正文内需要先退场的操作使用 `LocalDialogBodyExit`，等待中不可关闭用 `dismissEnabled = false`，书页里的「二级先回一级」或「未保存关闭确认」注册在 `BackHandler` 与 `onDismissRequest`，正文需要占满剩余高度时 `textScrollEnabled = false`。
-  - 撤掉一页的同时打开新的一页（如选好封面来源 → 搜索封面）由书自动处理成「往前翻页」，调用方照常改状态即可。
+  - 撤掉一页的同时打开新的一页（如数据刮削中选好来源 → 搜索游戏条目）由书自动处理成「往前翻页」，调用方照常改状态即可。
   - 提示一律 `AppNotice`（书的窗口里有 `NoticeHost`，提示画在书上面）。
 
 ### 书页翻动、读本与纸墨

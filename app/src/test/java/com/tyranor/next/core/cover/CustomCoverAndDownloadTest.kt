@@ -42,7 +42,7 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * 覆盖 Gap：
- * 1. `VndbCoverService.saveCustomCoverFromStream`：原子写临时文件 + 内容哈希命名 + 同名覆盖刷新 URI 并删除旧图 +
+ * 1. `VndbCoverService.saveCustomCoverFromStream`：原子写临时文件 + 独占命名 + 同名覆盖刷新 URI 并删除旧图 +
  *    失败/取消/空流不破坏既有封面 + 不在库兜底；
  * 2. `CoverImageCache.download`：真实 HTTP 字节流读取（含 `read == 0` 分片与超限 `MAX_COVER_BYTES` 拦截）、
  *    缓存命中与无残留 `.tmp`；
@@ -75,7 +75,7 @@ class CustomCoverAndDownloadTest {
     }
 
     @Test
-    fun saveCustomCoverWritesHashedUriAndReplacesSameExtensionWithoutDeletingExistingOnFailure() {
+    fun saveCustomCoverWritesUniqueUriAndReplacesSameExtensionWithoutDeletingExistingOnFailure() {
         val baseGame = ScanGame(
             title = "CustomGame",
             uri = "content://games/custom_one",
@@ -148,7 +148,7 @@ class CustomCoverAndDownloadTest {
         }
         assertTrue(firstFile.exists())
 
-        // 同扩展名（.jpg）更换另一张图：生成不同内容哈希的新 URI（刷新缓存键），更新派生缓存并删除旧图
+        // 同扩展名（.jpg）更换另一张图：生成独立 URI（刷新缓存键），更新派生缓存并删除旧图
         // 同时验证 InputStream.read(buffer, off, len) 返回 0 分片的续读处理
         val secondBytes = byteArrayOf(9, 8, 7, 6, 5, 4)
         val secondSaved = VndbCoverService.saveCustomCoverFromStream(
@@ -209,6 +209,71 @@ class CustomCoverAndDownloadTest {
         assertEquals(AppSettingsStore.COVER_SOURCE_CUSTOM, saved!!.coverSource)
         assertFalse(oldFile.exists())
         assertTrue(File(java.net.URI(saved.coverUri!!).path).exists())
+    }
+
+    @Test
+    fun sameImageSavedTwiceCannotShareAnUncommittedPath() {
+        val game = ScanGame("Game", "content://games/identical", EngineType.ONS, "0.txt")
+        val bytes = byteArrayOf(1, 2, 3)
+        fun copy() = requireNotNull(VndbCoverService.saveCustomCoverFromStream(
+            context, game, "png", openStream = { ByteArrayInputStream(bytes) }, toUriString = { it.toURI().toString() },
+        )?.coverUri)
+        val old = File(java.net.URI(copy()))
+        val pending = File(java.net.URI(copy()))
+        assertTrue(old.delete())
+        assertArrayEquals(bytes, pending.readBytes())
+    }
+
+    @Test
+    fun customImageCopiedDuringRelinkDoesNotReplaceNewDossierCover() {
+        val game = ScanGame("game", "content://games/relinked", EngineType.ONS, "0.txt")
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+        val linked = game.copy(coverUri = "content://new-cover")
+        val result = VndbCoverService.saveCustomCoverFromStream(
+            context, game, "png",
+            openStream = {
+                GameLibraryFacade.applyDossierProfile(linked)
+                ByteArrayInputStream(byteArrayOf(1, 2, 3))
+            },
+            toUriString = { it.toURI().toString() },
+        )
+        assertNull(result)
+        assertEquals(linked, GameLibraryFacade.loadGames(context).single())
+        assertTrue(persistentCoverDir(context).listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun rejectingOneBindingCannotDeleteAnotherPendingCopyOfTheSameUrl() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val payload = byteArrayOf(7, 9, 11)
+        server.createContext("/cover") { exchange ->
+            exchange.sendResponseHeaders(200, payload.size.toLong())
+            exchange.responseBody.use { it.write(payload) }
+        }
+        server.start()
+        try {
+            val game = ScanGame("Game", "content://games/same", EngineType.ONS, "0.txt")
+            val source = AppSettingsStore.COVER_SOURCE_NEXTMOE
+            val url = "http://127.0.0.1:${server.address.port}/cover"
+            fun download() = requireNotNull(CoverImageCache.downloadForBinding(context, url, game.uri, source) {
+                it.toURI().toString()
+            })
+            GameLibraryFacade.updateGames(context) { listOf(game) }
+            val stale = download()
+            GameLibraryFacade.removeGame(context, game.uri)
+            GameLibraryFacade.updateGames(context) { listOf(game) }
+            val pending = download()
+            // 新任务已拿到文件但还没提交引用，旧任务在此刻清理自己的文件。
+            discardUncommittedCover(context, stale, null)
+            assertFalse(File(java.net.URI(stale)).exists())
+            val saved = GameLibraryFacade.commitCoverUpdate(context, game.uri) {
+                it.copy(coverUri = pending, coverSource = source)
+            }
+            assertEquals(pending, saved.game?.coverUri)
+            assertArrayEquals(payload, File(java.net.URI(pending)).readBytes())
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

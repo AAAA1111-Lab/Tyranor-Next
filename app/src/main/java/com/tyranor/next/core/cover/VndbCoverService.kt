@@ -19,7 +19,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
+import java.util.UUID
 
 data class VndbCandidate(
     val id: String,
@@ -31,6 +31,7 @@ data class VndbCandidate(
     val coverUrl: String,
     /** 始终为缩略图（image.thumbnail），供搜索预览省流量使用。 */
     val thumbnailUrl: String,
+    val names: TitleNames = emptyMap(),
 )
 
 object VndbCoverService {
@@ -38,26 +39,6 @@ object VndbCoverService {
     private const val ENDPOINT = "https://api.vndb.org/kana/vn"
     private const val FIELDS =
         "title,alttitle,titles.lang,titles.title,titles.latin,titles.official,titles.main,released,image.url,image.thumbnail,developers.name,developers.original"
-    private val customCoverFileLock = Any()
-
-    fun fetchBestCover(context: Context, game: ScanGame): ScanGame? {
-        if (!game.coverUri.isNullOrBlank()) return game
-        val candidate = searchCandidates(context, game.title, 1).firstOrNull() ?: return null
-        val cover = CoverImageCache.download(
-            context,
-            candidate.coverUrl,
-            "vndb_${stableKey(game.uri)}",
-            source = AppSettingsStore.COVER_SOURCE_VNDB,
-        ) ?: return null
-        return game.copy(
-            coverUri = cover,
-            coverSource = AppSettingsStore.COVER_SOURCE_VNDB,
-            // 已有绑定优先：搜索首条命中可能与手工绑定不是同一条目，覆盖会让状态写入打到错误条目
-            vndbId = game.vndbId?.takeIf { it.isNotBlank() } ?: candidate.id.takeIf { it.isNotBlank() },
-            metadataTitle = game.metadataTitle?.takeIf { it.isNotBlank() }
-                ?: candidate.displayTitle().takeIf { it.isNotBlank() },
-        )
-    }
 
     internal fun parseSearchResults(text: String, preferLarge: Boolean): List<VndbCandidate> {
         val results = JSONObject(text).optJSONArray("results") ?: return emptyList()
@@ -70,11 +51,6 @@ object VndbCoverService {
         }
     }
 
-    /**
-     * 将用户从相册选择的图片保存为该游戏的自定义封面，返回更新后的游戏（失败返回 null）。
-     * 先写入临时文件并计算内容短哈希（`custom_<gameKey>_<hash>.<ext>`），校验非空后再原子替换，
-     * 同名不同图也获得新 URI 以刷新缓存与列表；失败/取消仅清理本次新建文件，绝不破坏已有封面。
-     */
     internal fun customCoverExtension(mimeType: String?): String =
         when (mimeType?.trim()?.lowercase()?.substringAfterLast('/')) {
             "png" -> "png"
@@ -83,13 +59,20 @@ object VndbCoverService {
             else -> "jpg"
         }
 
-    fun saveCustomCover(context: Context, game: ScanGame, pickedUri: Uri): ScanGame? {
+    /** 相册图片校验后原子移入本次保存独占的路径；旧请求清理时不能删除另一次提交的图片。 */
+    fun saveCustomCover(
+        context: Context,
+        game: ScanGame,
+        pickedUri: Uri,
+        expectedGeneration: Long? = null,
+    ): ScanGame? {
         val ext = customCoverExtension(context.contentResolver.getType(pickedUri))
         return saveCustomCoverFromStream(
             context = context,
             game = game,
             ext = ext,
             openStream = { context.contentResolver.openInputStream(pickedUri) },
+            expectedGeneration = expectedGeneration,
         )
     }
 
@@ -99,18 +82,18 @@ object VndbCoverService {
         ext: String,
         openStream: () -> InputStream?,
         toUriString: (File) -> String = { Uri.fromFile(it).toString() },
+        expectedGeneration: Long? = null,
     ): ScanGame? {
         val dir = persistentCoverDir(context)
         if (!dir.exists() && !dir.mkdirs()) return null
         val gameKey = stableKey(game.uri)
-        val wasInLibrary = GameLibraryFacade.loadGames(context).any { it.uri == game.uri }
+        val generation = expectedGeneration ?: GameLibraryFacade.bindingRevision(game.uri).entryGeneration
+        val wasInLibrary = expectedGeneration != null || GameLibraryFacade.loadGames(context).any { it.uri == game.uri }
         var tmpFile: File? = null
-        var createdTarget: File? = null
-        var targetUriForCleanup: String? = null
+        var createdTarget: String? = null
         return try {
             val tempFile = File.createTempFile("custom_${gameKey}_", ".$ext.tmp", dir)
             tmpFile = tempFile
-            val digest = MessageDigest.getInstance("SHA-1")
             var total = 0L
             openStream()?.use { input ->
                 FileOutputStream(tempFile).use { output ->
@@ -121,99 +104,51 @@ object VndbCoverService {
                         if (read == 0) continue
                         total += read
                         if (total > CoverImageCache.MAX_COVER_BYTES) return null
-                        digest.update(buffer, 0, read)
                         output.write(buffer, 0, read)
                     }
                 }
             } ?: return null
             if (total <= 0L) return null
-            val contentHash = digest.digest().take(6).joinToString("") { "%02x".format(it) }
-            val target = File(dir, "custom_${gameKey}_$contentHash.$ext")
+            val target = File(dir, "custom_${gameKey}_${UUID.randomUUID()}.$ext")
             val targetUri = toUriString(target)
-            targetUriForCleanup = targetUri
-            synchronized(customCoverFileLock) {
-                val existedBefore = target.isFile && target.length() > 0L
-                if (!existedBefore) {
-                    CoverImageCache.moveTempCover(tempFile, target)
-                    createdTarget = target
-                }
+            CoverImageCache.moveTempCover(tempFile, target)
+            createdTarget = targetUri
+            if (!wasInLibrary) {
+                // 未入库条目的独立调用只生成副本，不能修改复制期间刚入库的同路径游戏。
+                CoverImageCache.deleteCachedCover(context, game.coverUri, exceptUri = targetUri)
+                createdTarget = null
+                return game.copy(coverUri = targetUri, coverSource = AppSettingsStore.COVER_SOURCE_CUSTOM)
             }
-            fun cleanupCreatedTargetIfUnreferenced() {
-                val file = createdTarget ?: return
-                synchronized(customCoverFileLock) {
-                    if (GameLibraryFacade.loadGames(context).none { it.coverUri == targetUri }) {
-                        file.delete()
-                    }
-                }
+            var replacedCoverUri: String? = null
+            val commit = GameLibraryFacade.commitCoverUpdate(context, game.uri, generation, confirmUnchanged = true) { current ->
+                replacedCoverUri = current.coverUri
+                current.copy(coverUri = targetUri, coverSource = AppSettingsStore.COVER_SOURCE_CUSTOM)
             }
-            persistCustomCover(context, game, targetUri, wasInLibrary) ?: run {
-                cleanupCreatedTargetIfUnreferenced()
-                null
-            }
+            if (commit.committedCoverUri == targetUri) createdTarget = null
+            val persisted = commit.game ?: return null
+            GameLibraryFacade.notifyGamesChanged()
+            CoverImageCache.deleteCachedCover(context, replacedCoverUri, exceptUri = targetUri)
+            persisted
         } catch (e: CancellationException) {
-            createdTarget?.let { file ->
-                val uri = targetUriForCleanup
-                synchronized(customCoverFileLock) {
-                    if (uri == null || GameLibraryFacade.loadGames(context).none { it.coverUri == uri }) {
-                        file.delete()
-                    }
-                }
-            }
             throw e
         } catch (_: Exception) {
-            createdTarget?.let { file ->
-                val uri = targetUriForCleanup
-                synchronized(customCoverFileLock) {
-                    if (uri == null || GameLibraryFacade.loadGames(context).none { it.coverUri == uri }) {
-                        file.delete()
-                    }
-                }
-            }
             null
         } finally {
             tmpFile?.delete()
+            createdTarget?.let { discardUncommittedCover(context, it, game.coverUri) }
         }
     }
 
-    private fun persistCustomCover(
-        context: Context,
-        game: ScanGame,
-        targetUri: String,
-        wasInLibrary: Boolean,
-    ): ScanGame? {
-        var replacedCoverUri: String? = game.coverUri
-        val persisted = GameLibraryFacade.updateGameCoverMetadata(context, game.uri) { current ->
-            replacedCoverUri = current.coverUri
-            current.copy(coverUri = targetUri, coverSource = AppSettingsStore.COVER_SOURCE_CUSTOM)
-        }
-        if (persisted != null) {
-            // 通知游戏库变更：即使用户旋转屏幕取消了 UI 协程，MainLibraryViewModel 也会从 Room 同步最新封面字段
-            GameLibraryFacade.notifyGamesChanged()
-            CoverImageCache.deleteCachedCover(context, replacedCoverUri, exceptUri = persisted.coverUri)
-            return persisted
-        }
-        val current = GameLibraryFacade.loadGames(context).firstOrNull { it.uri == game.uri }
-        if (current == null) {
-            // 拷贝期间游戏已被并发删除：不再返回伪成功副本，交由调用方回收新建封面
-            if (wasInLibrary) return null
-            // 独立调用（未入库/测试桩）：退回纯内存结果（既有返回语义），照常回收被替换的旧图
-            CoverImageCache.deleteCachedCover(context, game.coverUri, exceptUri = targetUri)
-            return game.copy(coverUri = targetUri, coverSource = AppSettingsStore.COVER_SOURCE_CUSTOM)
-        }
-        // 幂等：并发写已把行更新为同一目标态（重复保存同一文件）；照常回收被替换的旧图
-        CoverImageCache.deleteCachedCover(context, replacedCoverUri, exceptUri = current.coverUri)
-        return current
-    }
-
-    fun searchCandidates(context: Context, keyword: String, limit: Int): List<VndbCandidate> {
+    fun searchCandidates(context: Context, keyword: String, limit: Int, boundId: String? = null): List<VndbCandidate> {
         val query = cleanTitle(keyword)
-        if (query.isBlank()) return emptyList()
+        if (query.isBlank() && boundId.isNullOrBlank()) return emptyList()
 
         val body = JSONObject()
-            .put("filters", JSONArray().put("search").put("=").put(query))
+            .put("filters", if (boundId.isNullOrBlank()) JSONArray().put("search").put("=").put(query)
+                else JSONArray().put("id").put("=").put(boundId))
             .put("fields", FIELDS)
-            .put("sort", "searchrank")
             .put("results", limit.coerceIn(1, 10))
+        if (boundId.isNullOrBlank()) body.put("sort", "searchrank")
 
         vndbThrottle.await()
 
@@ -286,9 +221,8 @@ object VndbCoverService {
             released = o.optNonBlankString("released").orEmpty(),
             coverUrl = if (preferLarge) firstNonEmpty(largeUrl, thumbnailUrl) else thumbnailUrl,
             thumbnailUrl = thumbnailUrl,
+            names = LocalizedTitleResolver.vndb(o.optJSONArray("titles")),
         )
     }
 
-    private fun VndbCandidate.displayTitle(): String =
-        firstNonEmpty(title, originalTitle).trim()
 }

@@ -1,6 +1,9 @@
 package com.tyranor.next.core.game.scan
 
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.game.model.GameLocalizedTitle
+import com.tyranor.next.core.game.model.GameTitleLanguage
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +52,22 @@ class Xs4RescanMigrationTest {
         assertEquals(EngineType.XSYS4, updated.engine)
         assertEquals("DIR", updated.launchTarget)
         assertEquals("Rance VI", updated.title)
+    }
+
+    @Test
+    fun verifiedGameNameReleasesOnlyAutomaticallyClassifiedOldTitles() {
+        val en = GameTitleLanguage.ENGLISH
+        val ja = GameTitleLanguage.JAPANESE
+        val old = GameTitles(legacy = "Rance VI", localized = mapOf(
+            en to GameLocalizedTitle(scraped = "New title", manual = "Rance VI", migrated = true),
+            ja to GameLocalizedTitle(manual = "Rance VI"),
+        ))
+        val game = game(EngineType.XSYS35).copy(titles = old)
+        val updated = Xs4RescanMigration.applyDetection(game, system4Detection(), "Rance6")
+        assertEquals(null, updated.titles.legacy)
+        assertEquals("New title", updated.titles.localized[en]?.value)
+        assertEquals("Rance VI", updated.titles.localized[ja]?.manual)
+        assertEquals(old, Xs4RescanMigration.applyDetection(game, system4Detection(" "), "Rance6").titles)
     }
 
     @Test

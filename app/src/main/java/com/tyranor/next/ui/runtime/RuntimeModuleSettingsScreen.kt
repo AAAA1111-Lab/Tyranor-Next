@@ -1,5 +1,7 @@
 package com.tyranor.next.ui.runtime
 
+import com.tyranor.next.ui.common.libraryTitle
+
 import com.tyranor.next.ui.common.DialogActionButton
 import com.tyranor.next.ui.common.DialogActionRole
 import android.widget.Toast
@@ -531,7 +533,7 @@ private fun RuntimeModuleSettingsView(
                     contentWindowInsets = WindowInsets(0.dp),
                     topBar = {
                         AppSecondaryTopBar(
-                            title = game.title,
+                            title = game.libraryTitle(),
                             background = Color.Transparent,
                             contentColor = TopBarContentColor,
                             trailing = {

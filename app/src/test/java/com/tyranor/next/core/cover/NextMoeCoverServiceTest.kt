@@ -209,7 +209,7 @@ class NextMoeCoverServiceTest {
     }
 
     @Test
-    fun fetchBestCoverUsesIdsThenSearchFallbackAndPreservesExistingBindings() {
+    fun missingBoundWorkNeverUsesAnotherWorkButUnboundSearchCanTryMultipleCovers() {
         val urls = mutableListOf<String>()
         NextMoeCoverService.testHttpRoundTrip = { url, _ ->
             urls.add(url)
@@ -250,14 +250,16 @@ class NextMoeCoverServiceTest {
             nextmoeId = "207379",
             metadataTitle = "手工绑定标题",
         )
-        val updated = NextMoeCoverService.fetchBestCover(context, game)
+        assertNull(NextMoeCoverService.fetchBestCover(context, game))
+        assertTrue(urls.single().contains("ids=207379"))
+        val updated = NextMoeCoverService.fetchBestCover(context, game.copy(nextmoeId = null))
         assertNotNull(updated)
         assertEquals("file:///cached/nextmoe_win.jpg", updated!!.coverUri)
         assertEquals(AppSettingsStore.COVER_SOURCE_NEXTMOE, updated.coverSource)
         assertEquals("v562", updated.vndbId)
-        assertEquals("207379", updated.nextmoeId)
+        assertEquals("300002", updated.nextmoeId)
         assertEquals("手工绑定标题", updated.metadataTitle)
-        assertTrue(urls.any { it.contains("ids=207379") })
+        assertTrue(urls.last().contains("refs=vndb"))
     }
 
     @Test

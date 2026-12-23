@@ -139,6 +139,7 @@ class AppSettingsActivity : AppScreenActivity() {
 @Composable
 internal fun AppSettingsScreen() {
     val ctx = LocalContext.current
+    MissingGameTitlesPrompt()
     val settingsScope = rememberCoroutineScope()
     val navStyle = effectiveNavStyle()
     val engineTabs by AppSettingsStore.engineTabsState.collectSettingAsState()
@@ -315,6 +316,7 @@ internal fun AppSettingsScreen() {
                                     }
                                 },
                             )
+                            GameTitleLanguagePreference()
                         }
                     }
                 }

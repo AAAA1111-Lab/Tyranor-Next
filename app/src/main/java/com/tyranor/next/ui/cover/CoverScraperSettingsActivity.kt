@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.tyranor.next.R
 import androidx.compose.ui.graphics.Color
 import com.tyranor.next.core.cover.CoverScrapeTaskManager
+import com.tyranor.next.core.cover.ScrapeMode
 import com.tyranor.next.core.auth.BangumiAuthError
 import com.tyranor.next.core.auth.BangumiAuthService
 import com.tyranor.next.core.auth.BangumiAuthStatus
@@ -157,6 +158,8 @@ internal fun CoverScraperSettingsScreen() {
     val scrapeTaskState by CoverScrapeTaskManager.state.collectAsStateWithLifecycle()
     var sources by remember(settingsVersion) { mutableStateOf(AppSettingsStore.getCoverScraperSourceOrder(ctx)) }
     var onlyMissing by remember(settingsVersion) { mutableStateOf(AppSettingsStore.isCoverScraperOnlyMissing(ctx)) }
+    var scrapeTitles by remember(settingsVersion) { mutableStateOf(AppSettingsStore.scrapeTitles(ctx)) }
+    var missingTitles by remember(settingsVersion) { mutableStateOf(AppSettingsStore.onlyMissingTitles(ctx)) }
     var vndbLargeCover by remember(settingsVersion) { mutableStateOf(AppSettingsStore.isVndbLargeCover(ctx)) }
     var showVndbTokenDialog by rememberSaveable { mutableStateOf(false) }
     var showBangumiTokenDialog by rememberSaveable { mutableStateOf(false) }
@@ -201,7 +204,7 @@ internal fun CoverScraperSettingsScreen() {
     }
     val batchScrapeRunningMessage = stringResource(R.string.game_batch_scraping_running)
     val scrapeResultMessage = scrapeTaskState.result?.let { result ->
-        stringResource(R.string.cover_batch_result, result.updatedCount, result.skippedCount, result.failedCount)
+        stringResource(R.string.cover_batch_result, result.updatedCount, result.skippedCount, result.failedCount, result.titleCount)
     }
 
     LaunchedEffect(authStatus?.authorized, authStatus?.needsReauth, authStatus?.username) {
@@ -272,8 +275,8 @@ internal fun CoverScraperSettingsScreen() {
         CoverScrapeTaskManager.clearFinished(scrapeTaskState.eventId)
     }
 
-    fun startBatchScrape() {
-        if (!CoverScrapeTaskManager.start(ctx)) {
+    fun startBatchScrape(mode: ScrapeMode = ScrapeMode.LIBRARY) {
+        if (!CoverScrapeTaskManager.start(ctx, mode = mode)) {
             AppNotice.makeText(ctx, batchScrapeRunningMessage, Toast.LENGTH_SHORT, AppNotice.Kind.Limit).show()
         }
     }
@@ -421,6 +424,23 @@ internal fun CoverScraperSettingsScreen() {
                                         AppSettingsStore.setVndbLargeCover(ctx, checked)
                                     },
                                 )
+                                SwitchPreference(
+                                    title = stringResource(R.string.titles_scrape),
+                                    checked = scrapeTitles,
+                                    onCheckedChange = {
+                                        scrapeTitles = it
+                                        AppSettingsStore.setScrapeTitles(ctx, it)
+                                    },
+                                )
+                                SwitchPreference(
+                                    title = stringResource(R.string.titles_only_missing),
+                                    checked = missingTitles,
+                                    enabled = scrapeTitles,
+                                    onCheckedChange = {
+                                        missingTitles = it
+                                        AppSettingsStore.setOnlyMissingTitles(ctx, it)
+                                    },
+                                )
                             }
                         }
                     }
@@ -458,6 +478,16 @@ internal fun CoverScraperSettingsScreen() {
                                         onClick = { startBatchScrape() },
                                     )
                                 }
+                                NoRippleButton(
+                                    text = stringResource(R.string.titles_fill),
+                                    modifier = Modifier.fillMaxWidth(), tonal = true, enabled = !scraping,
+                                    onClick = { startBatchScrape(ScrapeMode.MISSING_TITLES) },
+                                )
+                                NoRippleButton(
+                                    text = stringResource(R.string.titles_refresh),
+                                    modifier = Modifier.fillMaxWidth(), tonal = true, enabled = !scraping,
+                                    onClick = { startBatchScrape(ScrapeMode.REFRESH_TITLES) },
+                                )
                             }
                         }
                     }

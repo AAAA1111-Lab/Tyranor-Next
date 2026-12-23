@@ -47,17 +47,17 @@ private class TagSortRow(
     val blankTag: Boolean,
 )
 
-private fun List<ScanGame>.withTitleKeys(): List<TitleSortRow> =
-    map { TitleSortRow(it, GameSortKeys.titleKey(it.title)) }
+private fun List<ScanGame>.withTitleKeys(language: GameTitleLanguage?): List<TitleSortRow> =
+    map { TitleSortRow(it, GameSortKeys.titleKey(it.displayTitle(language))) }
 
 /** 按游戏标题、括号标签、引擎枚举顺序或最近打开时间排序（稳定，键每个游戏只计算一次）。 */
-internal fun sortGames(games: List<ScanGame>, sortMode: String): List<ScanGame> = when (sortMode) {
+internal fun sortGames(games: List<ScanGame>, sortMode: String, language: GameTitleLanguage? = null): List<ScanGame> = when (sortMode) {
     GameFilterOptions.GAME_SORT_BRACKET_TAG -> games
         .map { game ->
             val tag = GameSortKeys.bracketTag(game.title)
             TagSortRow(
                 game = game,
-                titleKey = GameSortKeys.titleKey(game.title),
+                titleKey = GameSortKeys.titleKey(game.displayTitle(language)),
                 tagKey = GameSortKeys.tagKeyFromContent(tag),
                 blankTag = tag.isBlank(),
             )
@@ -65,15 +65,15 @@ internal fun sortGames(games: List<ScanGame>, sortMode: String): List<ScanGame> 
         .sortedWith(compareBy({ it.blankTag }, { it.tagKey }, { it.titleKey }))
         .map { it.game }
     GameFilterOptions.GAME_SORT_ENGINE -> games
-        .withTitleKeys()
+        .withTitleKeys(language)
         .sortedWith(compareBy({ it.game.engine.ordinal }, { it.titleKey }))
         .map { it.game }
     GameFilterOptions.GAME_SORT_RECENT -> games
-        .withTitleKeys()
+        .withTitleKeys(language)
         .sortedWith(compareByDescending<TitleSortRow> { it.game.openTime }.thenBy { it.titleKey })
         .map { it.game }
     else -> games
-        .withTitleKeys()
+        .withTitleKeys(language)
         .sortedBy { it.titleKey }
         .map { it.game }
 }

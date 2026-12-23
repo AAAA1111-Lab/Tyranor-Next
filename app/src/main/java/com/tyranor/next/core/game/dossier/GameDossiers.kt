@@ -11,6 +11,7 @@ import com.tyranor.next.core.diagnostics.AppDiagnostics
 import com.tyranor.next.core.game.guide.LocalGuideStore
 import com.tyranor.next.core.game.guide.WorkGuideService
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.notes.GameNotes
 import com.tyranor.next.core.game.notes.GameNotesStore
 import com.tyranor.next.core.game.playtime.GamePlaytimeRepository
@@ -23,7 +24,6 @@ import com.tyranor.next.core.game.save.sync.SaveSyncRuntime
 import com.tyranor.next.core.game.storage.GameDataKeys
 import com.tyranor.next.core.game.storage.GameDossierDao
 import com.tyranor.next.core.game.storage.GameDossierEntity
-import com.tyranor.next.core.game.storage.GameEntity
 import com.tyranor.next.core.game.storage.GameLibraryDatabase
 import com.tyranor.next.core.game.storage.GameLibraryFacade
 import com.tyranor.next.core.game.storage.GameKeys
@@ -78,6 +78,7 @@ object GameDossiers {
         scope.launch {
             maintain("TRANSFER") {
                 GameLibraryRepository.awaitPendingWrites()
+                GameLibraryFacade.notifyGamesChanged()
                 refreshRetainedCovers(app)
                 operations.withLock { resumePending(app) }
             }
@@ -225,11 +226,13 @@ object GameDossiers {
                 val target = target(context, id, gameUri)
                 val comparison = DossierData(context).compare(target.dossier, target.current, target.game)
                 val totals = GamePlaytimeRepository.totals(context)
+                val saved = target.dossier.toModel()
                 DossierLinkPreview(
                     dossierId = id,
                     replacedId = target.current.dossierId,
-                    dossierTitle = target.dossier.title,
-                    dossierEngine = target.dossier.toModel().engine,
+                    dossierTitle = saved.title,
+                    dossierEngine = saved.engine,
+                    dossierTitles = saved.titles,
                     game = target.game,
                     dossierPlaytimeMillis = totals[target.dossier.playtimeKey] ?: 0L,
                     gamePlaytimeMillis = totals[target.current.playtimeKey] ?: 0L,
@@ -302,6 +305,7 @@ object GameDossiers {
         GamePlaytimeRepository.refresh(context)
         val fresh = game.copy(
             title = if (game.engine.isManual) game.title else dossierFolderName(uri).ifBlank { game.title },
+            titles = GameTitles.Empty,
             coverUri = null, coverSource = null, vndbId = null, bangumiId = null, hikarinagiId = null,
             nextmoeId = null, metadataTitle = null, launchFile = null, openTime = 0L,
         )
@@ -431,17 +435,16 @@ object GameDossiers {
                     val dossiers = database.gameDossierDao()
                     if (expected.any { dossiers.find(it.dossierId) != it }) return@withTransaction false
                     val library = database.gameLibraryDao()
-                    val existing = library.getGameByUri(game.uri) ?: return@withTransaction false
+                    val existing = library.gamesWithTitles(listOf(game.uri)).singleOrNull() ?: return@withTransaction false
                     // 后台刮削可能刚写入新封面或绑定，不能用旧资料盖掉。
                     if (!sameDossierProfile(existing.toModel(), current)) return@withTransaction false
                     for (row in rows()) dossiers.upsert(listOf(row))
-                    library.upsertGames(listOf(GameEntity.from(game, existing.discoveredAt, now, existing.rootUri)))
+                    library.replaceProfile(existing.game, game, now)
                     true
                 }.also { if (it) GameDataKeys.publish(app, database.gameDossierDao().all()) }
-            }
+            }.also { if (it) GameLibraryFacade.applyDossierProfile(game) }
         }
         if (!committed) fail(DossierError.CHANGED)
-        GameLibraryFacade.applyDossierProfile(context, game)
     }
 
     /**

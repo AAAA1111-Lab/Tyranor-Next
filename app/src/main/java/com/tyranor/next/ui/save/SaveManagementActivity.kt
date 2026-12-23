@@ -1,5 +1,7 @@
 package com.tyranor.next.ui.save
 
+import com.tyranor.next.ui.common.libraryTitle
+
 import com.tyranor.next.ui.common.DialogActionButton
 import com.tyranor.next.ui.common.DialogActionRole
 import android.content.Context
@@ -389,7 +391,7 @@ private fun SaveManagementContent(
                         modifier = Modifier.staggeredEntrance(0),
                     ) {
                         Column(Modifier.fillMaxWidth().padding(if (inBook) 4.dp else 16.dp)) {
-                            Text(game.title, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(game.libraryTitle(), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             BlurCrossfade(targetState = location) { loadedLocation ->
                                 val noteInk = if (inBook) com.tyranor.next.theme.CurrentBookPaperPalette.inkSecondary else SecondaryTextColor
                                 if (loadedLocation != null) Column {
@@ -628,7 +630,7 @@ private fun SaveManagementContent(
         AppAlertDialog(
             onDismissRequest = { externalExitConfirmation = null },
             title = { Text(stringResource(R.string.save_external_exit_title), style = MaterialTheme.typography.titleMedium) },
-            text = { Text(stringResource(R.string.save_external_exit_message, game.title), style = MaterialTheme.typography.bodyMedium) },
+            text = { Text(stringResource(R.string.save_external_exit_message, game.libraryTitle()), style = MaterialTheme.typography.bodyMedium) },
             actions = listOf(
                 DialogActionButton(
                     text = stringResource(R.string.common_confirm),
@@ -758,7 +760,7 @@ private fun SaveManagementContent(
         AppAlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text(stringResource(R.string.save_delete_title), style = MaterialTheme.typography.titleMedium) },
-            text = { Text(stringResource(R.string.save_delete_message, game.title), style = MaterialTheme.typography.bodyMedium) },
+            text = { Text(stringResource(R.string.save_delete_message, game.libraryTitle()), style = MaterialTheme.typography.bodyMedium) },
             actions = listOf(
                 DialogActionButton(
                     text = stringResource(R.string.common_delete),

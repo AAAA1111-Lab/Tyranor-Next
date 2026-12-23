@@ -12,6 +12,7 @@ import androidx.annotation.WorkerThread
 import androidx.core.content.edit
 import com.tyranor.next.core.game.model.GameFilterOptions
 import com.tyranor.next.core.game.model.GameLibraryConditions
+import com.tyranor.next.core.game.model.GameTitleLanguage
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -187,6 +188,9 @@ object AppSettingsStore {
     const val KEY_SIDE_RAIL_STYLE = "side_rail_style"
 
     const val KEY_COVER_SCRAPER_ONLY_MISSING = "cover_scraper_only_missing"
+    private const val KEY_SCRAPE_TITLES = "scrape_titles"
+    private const val KEY_MISSING_TITLES = "missing_titles_only"
+    private const val KEY_TITLE_LANGUAGE = "game_title_language"
     const val KEY_COVER_SCRAPER_SOURCE_ORDER = "cover_scraper_source_order"
     private const val KEY_COVER_SCRAPER_SOURCE_ENABLED_PREFIX = "cover_scraper_source_enabled_"
 
@@ -271,6 +275,7 @@ object AppSettingsStore {
 
     /** App 语言内存态：设置页切换后根 Composable 可即时重组。 */
     val languageState: MutableStateFlow<String> = MutableStateFlow(LANGUAGE_ZH)
+    val gameTitleLanguageState = MutableStateFlow<GameTitleLanguage?>(null)
 
     /** 外观模式：浅色。 */
     const val THEME_MODE_LIGHT = "light"
@@ -539,6 +544,31 @@ object AppSettingsStore {
 
     fun initLanguage(c: Context) {
         languageState.value = getLanguage(c)
+        gameTitleLanguageState.value = gameTitleLanguage(c)
+    }
+
+    fun gameTitleLanguage(c: Context) = GameTitleLanguage.parse(prefs(c).getString(KEY_TITLE_LANGUAGE, null))
+
+    fun effectiveTitleLanguage(c: Context): GameTitleLanguage? {
+        val pref = gameTitleLanguage(c)
+        if (pref != GameTitleLanguage.APP) return pref
+        return when (getLanguage(c)) {
+            LANGUAGE_EN -> GameTitleLanguage.ENGLISH
+            LANGUAGE_JA -> GameTitleLanguage.JAPANESE
+            LANGUAGE_SYSTEM -> GameTitleLanguage.forLocale(android.content.res.Resources.getSystem().configuration.locales[0])
+            else -> GameTitleLanguage.SIMPLIFIED
+        }
+    }
+
+    fun setGameTitleLanguage(c: Context, value: GameTitleLanguage) {
+        prefs(c).edit { putString(KEY_TITLE_LANGUAGE, value.code) }
+        gameTitleLanguageState.value = value
+    }
+
+    fun hasPromptedForTitles(c: Context, lang: GameTitleLanguage) = prefs(c).getBoolean("titles_prompt_${lang.code}", false)
+
+    fun markPromptedForTitles(c: Context, lang: GameTitleLanguage) {
+        prefs(c).edit { putBoolean("titles_prompt_${lang.code}", true) }
     }
 
     /** 主进程在 Application 启动阶段调用，恢复条件后页面才会创建。 */
@@ -1343,6 +1373,19 @@ object AppSettingsStore {
 
     fun isCoverScraperOnlyMissing(c: Context): Boolean =
         prefs(c).getBoolean(KEY_COVER_SCRAPER_ONLY_MISSING, true)
+
+    fun scrapeTitles(c: Context) = prefs(c).getBoolean(KEY_SCRAPE_TITLES, true)
+    fun onlyMissingTitles(c: Context) = prefs(c).getBoolean(KEY_MISSING_TITLES, true)
+
+    fun setScrapeTitles(c: Context, enabled: Boolean) {
+        prefs(c).edit { putBoolean(KEY_SCRAPE_TITLES, enabled) }
+        bumpCoverScraperSettingsVersion()
+    }
+
+    fun setOnlyMissingTitles(c: Context, enabled: Boolean) {
+        prefs(c).edit { putBoolean(KEY_MISSING_TITLES, enabled) }
+        bumpCoverScraperSettingsVersion()
+    }
 
     fun setCoverScraperOnlyMissing(c: Context, onlyMissing: Boolean) {
         prefs(c).edit().putBoolean(KEY_COVER_SCRAPER_ONLY_MISSING, onlyMissing).apply()

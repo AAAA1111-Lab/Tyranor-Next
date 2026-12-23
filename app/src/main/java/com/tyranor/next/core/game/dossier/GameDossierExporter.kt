@@ -71,6 +71,7 @@ internal class DossierExport(
         .put("format", FORMAT_VERSION)
         .put("id", dossierId)
         .put("title", game.title)
+        .put("titles", JSONObject(game.titles.encode()))
         .put("engine", game.engine.name)
         .put("linked", linked)
         .put("last_path", game.uri)

@@ -5,6 +5,8 @@ import androidx.annotation.VisibleForTesting
 import com.tyranor.next.BuildConfig
 import com.tyranor.next.core.auth.NextMoeAuthService
 import com.tyranor.next.core.auth.NextMoeAuthStore
+import com.tyranor.next.core.game.model.GameTitleLanguage
+import com.tyranor.next.core.game.model.NextMoeTitles
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.net.HttpJsonResult
 import com.tyranor.next.core.net.RequestThrottle
@@ -22,7 +24,7 @@ import org.json.JSONObject
  * 自动标记失效并回退匿名请求，确保封面搜索与刮削不因授权失效而阻断。
  *
  * 接口（实测）：
- * - 作品检索 `GET /v2/catalog/works?q=<kw>&nsfw=true&limit=N&include=refs`
+ * - 作品检索 `GET /v2/catalog/works?q=<kw>&nsfw=true&limit=N&include=refs,titles`
  * - 外部 / 目录 ID 反查 `GET /v2/catalog/works?refs=vndb:v<id>&nsfw=true` / `?ids=<id>&nsfw=true`
  * - 作品封面 `GET /v2/catalog/works/{id}/covers?nsfw=true&limit=N`
  */
@@ -41,23 +43,23 @@ internal object NextMoeCoverService {
     @Volatile
     internal var testHttpRoundTrip: ((url: String, headers: Map<String, String>) -> HttpJsonResult)? = null
 
-    fun fetchBestCover(context: Context, game: ScanGame): ScanGame? {
-        val candidates = buildList {
-            game.nextmoeId?.trim()?.takeIf { it.isNotBlank() }?.let { workId ->
-                addAll(requestWorks(ids = workId, query = null, refs = null, limit = 1, context = context))
-            }
-            if (isEmpty()) {
-                addAll(searchCandidates(game.title, game.vndbId, 3, context))
-            }
-        }
+    fun batchCandidates(context: Context, game: ScanGame): List<CoverSearchCandidate> {
+        val workId = game.nextmoeId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return searchCandidates(game.title, game.vndbId, 3, context, automatic = true)
+        // 已绑定 ID 失效时目录返回 200 + 空 items，交给下一个来源，不用其他同名作品替代。
+        return requestWorks(ids = workId, query = null, refs = null, limit = 1, context = context)
+            .filter { it.id == workId }
+    }
+
+    fun fetchBestCover(context: Context, game: ScanGame, candidates: List<CoverSearchCandidate> = batchCandidates(context, game)): ScanGame? {
         // 逐条尝试直到有一张能下载成功：首条候选缺封面或下载失败时不至于直接放弃
         for (candidate in candidates) {
             val url = candidate.downloadUrl ?: candidate.coverUrl
             if (url.isBlank()) continue
-            val cover = CoverImageCache.download(
+            val cover = CoverImageCache.downloadForBinding(
                 context,
                 url,
-                "nextmoe_${stableKey(game.uri)}",
+                game.uri,
                 source = AppSettingsStore.COVER_SOURCE_NEXTMOE,
             ) ?: continue
             return game.copy(
@@ -79,6 +81,7 @@ internal object NextMoeCoverService {
         vndbId: String?,
         limit: Int,
         context: Context? = null,
+        automatic: Boolean = false,
     ): List<CoverSearchCandidate> {
         val query = cleanTitle(keyword)
         if (vndbId.isNullOrBlank() && query.isBlank()) return emptyList()
@@ -90,7 +93,12 @@ internal object NextMoeCoverService {
         // 关键词模糊匹配命中哪部作品并未被验证，故不回填 VNDB 元数据（避免把异作的 vndbId 落库）；
         // 候选自身的 nextmoeId 与标题仍保留，供用户手工绑定或缺失时补全。
         return requestWorks(ids = null, query = query, refs = null, limit = limit, context = context)
-            .map { it.copy(vndbId = null) }
+            .mapNotNull { item ->
+                // 自动命中明确冲突时不回填该作品，否则下次按 ID 反查就会绕过冲突检查。
+                // 手选时保留该作品本身的译名，不改变旧 VNDB 绑定。
+                val conflict = automatic && !vndbId.isNullOrBlank() && item.vndbId != null && item.vndbId != vndbId
+                if (conflict) null else item.copy(vndbId = null)
+            }
     }
 
     /**
@@ -131,6 +139,7 @@ internal object NextMoeCoverService {
             vndbId = parent.vndbId,
             nextmoeId = workId.takeIf { it.isNotBlank() },
             metadataTitle = parent.metadataTitle,
+            names = parent.names,
         )
     }
 
@@ -147,7 +156,7 @@ internal object NextMoeCoverService {
             refs?.takeIf { it.isNotBlank() }?.let { add("refs=${it.urlEncode()}") }
             add("nsfw=true")
             add("limit=${limit.coerceIn(1, 100)}")
-            add("include=refs")
+            add("include=refs,titles")
         }
         val json = requestJson("$WORKS_URL?${params.joinToString("&")}", context = context)
         val items = json.optJSONArray("items") ?: return emptyList()
@@ -164,7 +173,10 @@ internal object NextMoeCoverService {
     internal fun parseWork(o: JSONObject): CoverSearchCandidate {
         val id = o.optNonBlankString("id").orEmpty()
         val original = firstNonEmpty(o.optNonBlankString("display_name"), o.optNonBlankString("latin"))
-        val localTitle = localizedTitle(o)
+        val names = LocalizedTitleResolver.nextMoe(o)
+        val localTitle = listOf(GameTitleLanguage.SIMPLIFIED, GameTitleLanguage.TRADITIONAL).firstNotNullOfOrNull { lang ->
+            names[lang]?.let { NextMoeTitles.options(lang, it, names.values).firstOrNull() }
+        }
         val title = firstNonEmpty(localTitle, original)
         val cover = o.optJSONObject("cover")
         val coverUrl = cover?.optNonBlankString("url").orEmpty()
@@ -186,6 +198,7 @@ internal object NextMoeCoverService {
             vndbId = vndbId,
             nextmoeId = resolvedNextMoeId,
             metadataTitle = title.takeIf { it.isNotBlank() && (resolvedNextMoeId != null || vndbId != null) },
+            names = names,
         )
     }
 
@@ -201,17 +214,6 @@ internal object NextMoeCoverService {
             pinned = o.optBoolean("portrait_pinned", false),
             votes = o.optInt("vote_count", 0),
         )
-    }
-
-    /** 取 `localized` 里的中文标题（机器翻译不采信），无则返回空串。 */
-    private fun localizedTitle(o: JSONObject): String {
-        val localized = o.optJSONObject("localized") ?: return ""
-        return listOf("zh-Hans", "zh-Hant").asSequence()
-            .mapNotNull { localized.optJSONObject(it) }
-            .filter { !it.optBoolean("is_machine", false) }
-            .mapNotNull { it.optNonBlankString("value") }
-            .firstOrNull()
-            .orEmpty()
     }
 
     /** 作品 refs 里的 VNDB 作品 id（形如 `v19073`）；`r…` 是发售版引用，忽略。 */

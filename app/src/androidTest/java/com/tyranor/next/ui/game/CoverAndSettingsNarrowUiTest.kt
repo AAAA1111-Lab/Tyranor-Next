@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
@@ -42,6 +43,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import com.tyranor.next.R
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.game.model.GameTitleLanguage
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.input.InputRemapRepository
 import com.tyranor.next.core.settings.AppSettingsStore
@@ -166,12 +168,37 @@ class CoverAndSettingsNarrowUiTest {
                     binding = true,
                     bindError = null,
                     onDismiss = {},
-                    onBind = { _, _ -> },
+                    onBind = { _, _, _ -> },
                 )
             }
         }
         composeRule.onNodeWithText(context.getString(R.string.common_close)).assertIsNotEnabled()
         composeRule.onNodeWithText(context.getString(R.string.game_search)).assertIsNotEnabled()
+    }
+
+    @Test
+    fun nextMoeTitlePickerConfirmsOneChoicePerLanguage() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val simplified = GameTitleLanguage.SIMPLIFIED
+        val traditional = GameTitleLanguage.TRADITIONAL
+        val choices = mapOf(simplified to listOf("甲", "乙"), traditional to listOf("丙", "丁"))
+        val result = java.util.concurrent.atomic.AtomicReference<Map<GameTitleLanguage, String>>()
+        val draft = mutableStateOf<Map<GameTitleLanguage, String>>(emptyMap())
+        composeRule.setContent {
+            TyranorNextTheme {
+                NextMoeTitleChoiceDialog(
+                    choices, draft.value, onSelect = { lang, title -> draft.value = draft.value + (lang to title) },
+                    onDismiss = {}, onConfirm = result::set,
+                )
+            }
+        }
+        composeRule.onNodeWithText("甲").assertIsSelected()
+        composeRule.onNodeWithText("乙").performScrollTo().performClick().assertIsSelected()
+        composeRule.onNodeWithText("丙").assertIsSelected()
+        assertEquals(null, result.get())
+        composeRule.onNodeWithText(context.getString(R.string.common_confirm)).performClick()
+        composeRule.waitUntil(5_000) { result.get() != null }
+        assertEquals(mapOf(simplified to "乙", traditional to "丙"), result.get())
     }
 
     @Test

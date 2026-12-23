@@ -50,12 +50,13 @@ flowchart TD
 
 ## 3. 游戏库与持久化
 
-[GameLibraryDatabase.kt](app/src/main/java/com/tyranor/next/core/game/storage/GameLibraryDatabase.kt) 定义主进程专用 Room 数据库 `game_library.db`，当前 schema v8：
+[GameLibraryDatabase.kt](app/src/main/java/com/tyranor/next/core/game/storage/GameLibraryDatabase.kt) 定义主进程专用 Room 数据库 `game_library.db`，当前 schema v9：
 
 | 表 | 内容 |
 | --- | --- |
 | `games` | 游戏身份、引擎、启动目标、第三方运行时模块包名、封面/标题与游玩状态条目绑定元数据（`vndb_id` / `bangumi_id` / `hikarinagi_id` / `nextmoe_id`）及最近打开时间 |
 | `scan_roots` | 扫描根目录 |
+| `game_localized_titles` | 按游戏 URI 和语言存储的刮削名称、手动覆盖及来源，随游戏行级联删除 |
 | `quick_launch` | 有序快捷启动关系 |
 | `game_overrides` | 单游戏设置覆盖 |
 | `engine_detection_cache` | 可重建的引擎识别缓存 |
@@ -67,11 +68,19 @@ flowchart TD
 
 游戏页的排序与筛选由 `core/game/model` 在内存完成。Room 与等待查询时的内存回退使用相同的标题键做字面匹配。Room 只返回命中的 URI，页面再对当前游戏库快照应用排序与筛选，更改条件不重查 Room。发布库快照前等待已排队写入，失效引擎条件仅在确认引擎已不存在后清除。
 
-旧 `game_scanner` prefs 仍作为幂等迁移来源和恢复镜像，不能删除为“无用缓存”。应用/引擎偏好及引擎进程读取的单游戏 blob 仍保留 prefs；Room 不是所有状态的唯一介质，也不能把普通 SharedPreferences 当成实时跨进程消息总线。
+v8→v9 保存原有游戏名称，新增单游戏语言偏好、自定义名称、别名搜索键、多语言名称子表及档案名称快照。游戏库、快捷启动、最近游玩和恢复镜像在事务内批量读子表。离库前先将完整名称写入档案，关联时在同一事务更新主行、搜索键和译名子表。名称刮削与封面走同一任务；仅在显示和排序时解析首选名称，不把显示字符串当作启动或同步身份。
+
+未萌 NextMoe 的同语言候选译名在 `scraped_title` 内按行保存，选用的名称排在首行，其余逐个加入搜索键。恢复镜像通过 JSON 转义换行。旧版连写的 NextMoe 名称在读入时解析，手动名称和其他来源不拆分。
+
+手选与批量刮削在 `GameLibraryFacade` 的缓存锁内检查条目代次并将单行变更送入现有 FIFO 写队列，在锁外等待 Room 事务回执。提交后才发布成功通知、计数和回收旧封面；失败时使缓存失效并提示重试。删除后以同 URI 再次注册、关联或解除档案都会获得新代次，旧请求及已排队的 UI 通知不能写回新条目。
+
+每次保存在线或自定义封面使用独立文件名。失败前，排队中的改名等整行写入可能已复制新图片的 URI。回收该文件前通过 `gameWrites` 隔离新写入，核对缓存并等待已排队的写入，再检查游戏库与离线档案的实际引用；查不到可靠结果时保留文件。
+
+旧 `game_scanner` prefs 仍作为幂等迁移来源和恢复镜像，不能删除为“无用缓存”。离线游戏已没有主表行，故镜像同时按永久档案 ID 写入 `game_dossier_titles_v9`。回退到 v8 后，即使共享档案镜像被旧格式重写，再次升级仍可在核对身份后恢复离线名称；不会仅凭同路径给另一份档案补名。应用/引擎偏好及引擎进程读取的单游戏 blob 仍保留 prefs；Room 不是所有状态的唯一介质，也不能把普通 SharedPreferences 当成实时跨进程消息总线。
 
 `game_overrides` 的普通字段在单游戏设置镜像锁内读取、修改并发布，然后进入 Room 写队列。第三方模块事务持有同一镜像锁时合并模块命名空间，保留已排队的普通字段和清除操作。Web 外部网络策略在主进程解析全局与单游戏值，经启动 Intent 交给两个 Web 宿主。
 
-Schema 导出到 `app/schemas/`。v1→v2 及降级仍允许破坏性恢复并从镜像修复；v2→v3（`games.runtime_module_package` 列及索引）、v3→v4（`games.bangumi_id`）、v4→v5（`games.hikarinagi_id`）、v5→v6（`games.nextmoe_id`）、v6→v7（新增 `game_dossiers`）、v7→v8（档案的单一数据键拆成四个）分别通过显式 `Migration(2,3)` 至 `Migration(7,8)` 升级，对应 `3.json`–`8.json` 已导出。v7 只随测试包发布过，正式版本从 v6 连续升到 v8。后续版本必须显式注册 `Migration`，不能扩大全局破坏性回退。当前数据库、加密凭据、存档同步状态与备份边界统一见 [持久化数据清单](docs/应用持久化数据清单.md)；专题验收记录仍只对各自标注的版本有效。
+Schema 导出到 `app/schemas/`。v1→v2 及降级仍允许破坏性恢复并从镜像修复；v2→v3（`games.runtime_module_package` 列及索引）、v3→v4（`games.bangumi_id`）、v4→v5（`games.hikarinagi_id`）、v5→v6（`games.nextmoe_id`）、v6→v7（新增 `game_dossiers`）、v7→v8（档案的单一数据键拆成四个）、v8→v9（多语言名称）均显式迁移，对应 `3.json`–`9.json` 已导出。v7 的两种测试库按 `game_localized_titles` 是否存在区分：档案版正常拆键，多语言版先补建档案表，升级到 v9 时保留已有名称数据。后续版本必须显式注册 `Migration`，不能扩大全局破坏性回退。当前数据库、加密凭据、存档同步状态与备份边界统一见 [持久化数据清单](docs/应用持久化数据清单.md)；专题验收记录仍只对各自标注的版本有效。
 
 ### 类级预编译规则
 

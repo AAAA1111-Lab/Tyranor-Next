@@ -35,6 +35,19 @@ class GameRecordCodecTest {
     }
 
     @Test
+    fun carriageReturnsInsideTitlesAreNotRecordBoundaries() {
+        val embedded = game.copy(title = "A\rB", metadataTitle = "C\rD")
+        val rows = listOf(embedded, game)
+        assertEquals(rows, GameRecordCodec.parse(GameRecordCodec.serialize(rows)))
+        val legacy = GameRecordCodec.serializeGame(embedded).substringBeforeLast('\u0001')
+        val imported = GameRecordCodec.parse(legacy).single()
+        assertEquals(embedded.title, imported.titles.legacy)
+        assertEquals(embedded.metadataTitle, imported.metadataTitle)
+        assertEquals(embedded.uri, imported.uri)
+        assertEquals(EngineType.ONS, GameRecordCodec.parse("A\u0001/a\u0001ONS\r\nB\u0001/b\u0001ONS").first().engine)
+    }
+
+    @Test
     fun titleWithNewlineOrSeparatorIsSanitizedOnSerialize() {
         val dirty = game.copy(metadataTitle = "bad\nmetadata", title = "bad\u0001title")
         val text = GameRecordCodec.serialize(listOf(dirty))

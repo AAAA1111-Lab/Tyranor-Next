@@ -1,6 +1,7 @@
 package com.tyranor.next.core.game.dossier
 
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.storage.GameDossierEntity
 import com.tyranor.next.core.game.storage.GameKeys
@@ -152,6 +153,21 @@ class DossierLinkPlanTest {
     }
 
     @Test
+    fun choosingDossierDoesNotBorrowCoverOrBindingsFromRejectedWork() {
+        val source = dossier.copy(coverUri = null, bangumiId = null)
+        val target = live.copy(bangumiId = "b2")
+        val plan = DossierLinkPlan(
+            mapOf(DossierField.PROFILE to DossierPresence.CONFLICT),
+            mapOf(DossierField.PROFILE to DossierSide.DOSSIER),
+        )
+        val selected = plan.mergedProfile(source, target) { true }
+        assertEquals("v1", selected.vndbId)
+        assertNull(selected.bangumiId)
+        assertNull(selected.coverUri)
+        assertEquals(target, plan.replacedProfile(source, target))
+    }
+
+    @Test
     fun profileAndLaunchFileFollowTheirOwnChoices() {
         val choices = mapOf(DossierField.PROFILE to DossierSide.DOSSIER, DossierField.SETTINGS to DossierSide.GAME)
         val plan = DossierLinkPlan(choices.mapValues { DossierPresence.CONFLICT }, choices)
@@ -174,6 +190,7 @@ class DossierLinkPlanTest {
     fun linkingAFreshGameRestoresEverythingWithoutLeftovers() {
         val plan = plan(DossierPresence.DOSSIER_ONLY)
         val fresh = live.copy(coverUri = null, vndbId = null, launchFile = null, openTime = 0L)
+        assertEquals(DossierPresence.DOSSIER_ONLY, profiles(saved, fresh.copy(titles = GameTitles(legacy = fresh.title))))
         val linked = plan.mergedProfile(dossier, fresh) { true }
         assertEquals("old.exe", linked.launchFile)
         assertEquals(50L, linked.openTime)

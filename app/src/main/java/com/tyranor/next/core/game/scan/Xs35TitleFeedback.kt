@@ -42,11 +42,11 @@ object Xs35TitleFeedback {
             val game = byUri[uri] ?: continue
             if (game.engine != EngineType.XSYS35) continue
             val defaultTitle = prefs.getString(EnginePrefs.KEY_XSYS35_DEFAULT_TITLE_PREFIX + hash, null)
-            if (!defaultTitle.isNullOrBlank() && game.title != defaultTitle) {
+            if (!defaultTitle.isNullOrBlank() && game.title != defaultTitle && game.title != title) {
                 // 用户手工改过标题：保留用户选择
                 continue
             }
-            if (game.title == title) continue
+            if (game.title == title && game.titles.legacy != title) continue
             updates[uri] = title
         }
         if (updates.isEmpty()) {
@@ -56,7 +56,9 @@ object Xs35TitleFeedback {
         GameLibraryFacade.updateGames(app) { current ->
             current.map { game ->
                 val title = updates[game.uri] ?: return@map game
-                game.copy(title = title)
+                val previous = byUri[game.uri] ?: return@map game
+                if (game.engine != previous.engine || game.title != previous.title) return@map game
+                game.copy(title = title, titles = game.titles.afterScan(game.title, title))
             }
         }
         Log.i(TAG, "imported system35 titles: ${updates.size}")

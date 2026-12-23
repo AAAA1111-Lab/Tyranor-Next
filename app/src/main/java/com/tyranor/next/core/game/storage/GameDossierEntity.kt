@@ -8,6 +8,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Upsert
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 
 /**
@@ -59,6 +60,8 @@ internal data class GameDossierEntity(
     @ColumnInfo(name = "replaced_by") val replacedBy: String?,
     @ColumnInfo(name = "pending_moves") val pendingMoves: String?,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    /** 离线时保留名称、偏好与译名来源；在线时仍以游戏库主行和译名子表为准。 */
+    @ColumnInfo(name = "title_snapshot") val titleSnapshot: String? = null,
 ) {
     val keys: GameKeys get() = GameKeys(playtimeKey, settingsKey, notesKey, guideKey)
 
@@ -72,6 +75,7 @@ internal data class GameDossierEntity(
     /** 离线快照还原成库条目形状，供封面、目录解析与数据读取复用；[uri] 默认取最后一次的路径。 */
     fun toModel(uri: String = lastUri): ScanGame = ScanGame(
         title = title,
+        titles = GameTitles.decode(titleSnapshot),
         uri = uri,
         engine = runCatching { EngineType.valueOf(engine) }.getOrDefault(EngineType.UNKNOWN),
         launchTarget = launchTarget,
@@ -92,6 +96,7 @@ internal data class GameDossierEntity(
     fun withSnapshot(game: ScanGame, now: Long): GameDossierEntity = copy(
         lastUri = game.uri,
         title = game.title,
+        titleSnapshot = game.titles.takeUnless { it == GameTitles.Empty }?.encode(),
         engine = game.engine.name,
         launchTarget = game.launchTarget,
         launchFile = game.launchFile,

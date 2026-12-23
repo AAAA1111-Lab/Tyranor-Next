@@ -29,11 +29,13 @@ data class ScanGame(
     val launchFile: String? = null,
     /** 最近一次打开时间戳（毫秒），用于最近打开、游玩状态筛选与最近游玩排序；0 表示无记录。 */
     val openTime: Long = 0,
+    val titles: GameTitles = GameTitles.Empty,
 )
 
 /** ScanGame ↔ Intent 序列化助手，供各详情页 Activity（引擎设置/存档/在线补丁）复用，避免重复实现。 */
 object ScanGameIntents {
     private const val EXTRA_TITLE = "extra_title"
+    private const val EXTRA_TITLES = "extra_titles"
     private const val EXTRA_URI = "extra_uri"
     private const val EXTRA_ENGINE = "extra_engine"
     private const val EXTRA_LAUNCH_TARGET = "extra_launch_target"
@@ -51,6 +53,7 @@ object ScanGameIntents {
 
     fun putGame(intent: Intent, game: ScanGame): Intent = intent.apply {
         putExtra(EXTRA_TITLE, game.title)
+        if (game.titles != GameTitles.Empty) putExtra(EXTRA_TITLES, game.titles.encode())
         putExtra(EXTRA_URI, game.uri)
         putExtra(EXTRA_ENGINE, game.engine.name)
         putExtra(EXTRA_LAUNCH_TARGET, game.launchTarget)
@@ -75,6 +78,7 @@ object ScanGameIntents {
         }.getOrDefault(EngineType.UNKNOWN)
         return ScanGame(
             title = title,
+            titles = GameTitles.decode(intent.getStringExtra(EXTRA_TITLES)),
             uri = uri,
             engine = engine,
             launchTarget = intent.getStringExtra(EXTRA_LAUNCH_TARGET).orEmpty(),

@@ -6,6 +6,8 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.model.GameSortKeys
+import com.tyranor.next.core.game.model.GameTitleLanguage
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 
 /**
@@ -44,9 +46,14 @@ internal data class GameEntity(
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
     @ColumnInfo(name = "sort_title") val sortTitle: String,
     @ColumnInfo(name = "sort_tag") val sortTag: String,
+    @ColumnInfo(name = "custom_title") val customTitle: String?,
+    @ColumnInfo(name = "title_language") val titleLanguage: String?,
+    @ColumnInfo(name = "legacy_title") val legacyTitle: String?,
+    @ColumnInfo(name = "title_alias_keys") val titleAliasKeys: String?,
 ) {
     fun toModel(): ScanGame = ScanGame(
         title = title,
+        titles = GameTitles(customTitle, GameTitleLanguage.parse(titleLanguage), legacyTitle),
         uri = uri,
         engine = runCatching { EngineType.valueOf(engine) }.getOrDefault(EngineType.UNKNOWN),
         launchTarget = launchTarget,
@@ -78,6 +85,10 @@ internal data class GameEntity(
             uri = game.uri,
             rootUri = rootUri,
             title = game.title,
+            customTitle = game.titles.custom,
+            titleLanguage = game.titles.language?.code,
+            legacyTitle = game.titles.legacy,
+            titleAliasKeys = game.titles.searchKey().ifEmpty { null },
             engine = game.engine.name,
             launchTarget = game.launchTarget,
             launchFile = game.launchFile,

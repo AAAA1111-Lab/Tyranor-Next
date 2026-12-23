@@ -2,6 +2,8 @@ package com.tyranor.next.ui.game
 
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.model.GameSortKeys
+import com.tyranor.next.core.game.model.GameTitleEdit
+import com.tyranor.next.core.game.model.GameTitleLanguage
 import com.tyranor.next.core.game.model.ScanGame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -18,6 +20,17 @@ import org.junit.Test
  * 一旦真的不同（Room 认得别名 / 原名 / 标签，或资料被逐条更新），必须换成 Room 的结果。
  */
 class SearchEquivalenceTest {
+    @Test
+    fun searchReactsToAlternateNamesWithoutChangingOriginal() {
+        val search = GameTitleSearchCache()
+        val before = game("日文原名", "g")
+        assertEquals(emptyList<ScanGame>(), search.search(listOf(before), "sanoba", null))
+        val game = GameTitleEdit(null, "展示名", mapOf(GameTitleLanguage.LATIN to "Sanoba Witch")).applyTo(before)
+        for (term in listOf("sanoba", "展示名", "日文")) {
+            assertEquals(listOf(game), search.search(listOf(game), term, null))
+        }
+    }
+
     private fun game(title: String, uri: String, openTime: Long = 0L) = ScanGame(
         title = title,
         uri = uri,

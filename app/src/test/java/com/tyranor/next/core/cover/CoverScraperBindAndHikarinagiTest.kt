@@ -3,7 +3,11 @@ package com.tyranor.next.core.cover
 import com.tyranor.next.core.auth.HikarinagiAuthStore
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.dossier.GameDossiers
+import com.tyranor.next.core.game.model.GameLocalizedTitle
+import com.tyranor.next.core.game.model.GameTitleLanguage
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.game.model.displayTitle
 import com.tyranor.next.core.game.storage.GameLibraryFacade
 import com.tyranor.next.core.net.HttpJsonResult
 import com.tyranor.next.core.net.testHttpRoundTrip
@@ -45,8 +49,7 @@ class CoverScraperBindAndHikarinagiTest {
         GameDossiers.seedRetainedCoversForTest(emptySet())
         context = InMemoryPreferencesContext(filesDirProvider = { rootDir })
         CoverImageCache.testDownloadResult = { "file:///cached/bound_cover.jpg" }
-        // bindCoverCandidate 现经 GameLibraryFacade 单行落库：种子空库（非 null）避免桩 context
-        // 触发真实 Room 回源；空库使 bindCoverCandidate 走「游戏不在库」的纯内存合并分支
+        // 使用内存游戏库，各手选用例显式注册目标条目。
         GameLibraryFacade.skipPersistForTest = true
         GameLibraryFacade.seedGamesForTest(emptyList())
     }
@@ -75,6 +78,8 @@ class CoverScraperBindAndHikarinagiTest {
             metadataTitle = "樱之诗",
         )
 
+        assertEquals(null, CoverScraperService.bindCoverCandidate(context, baseGame, nextMoeCandidate))
+        GameLibraryFacade.seedGamesForTest(listOf(baseGame))
         val boundNextMoe = CoverScraperService.bindCoverCandidate(context, baseGame, nextMoeCandidate)
         assertNotNull(boundNextMoe)
         assertEquals("v17", boundNextMoe!!.vndbId)
@@ -82,6 +87,7 @@ class CoverScraperBindAndHikarinagiTest {
 
         // 若本地 vndbId 为空，跨来源关联 ref 可补缺
         val unboundVndbGame = baseGame.copy(vndbId = null)
+        GameLibraryFacade.seedGamesForTest(listOf(unboundVndbGame))
         val backfilled = CoverScraperService.bindCoverCandidate(context, unboundVndbGame, nextMoeCandidate)
         assertEquals("v999", backfilled!!.vndbId)
         assertEquals("207379", backfilled.nextmoeId)
@@ -96,6 +102,7 @@ class CoverScraperBindAndHikarinagiTest {
             coverUrl = "https://t.vndb.org/cv/562.jpg",
             vndbId = "v562",
         )
+        GameLibraryFacade.seedGamesForTest(listOf(boundNextMoe))
         val boundVndb = CoverScraperService.bindCoverCandidate(context, boundNextMoe, vndbCandidate)
         assertEquals("v562", boundVndb!!.vndbId)
         assertEquals("207379", boundVndb.nextmoeId)
@@ -120,8 +127,189 @@ class CoverScraperBindAndHikarinagiTest {
         assertTrue(drillDown is CoverSearchResult.Success)
         val coverCandidate = (drillDown as CoverSearchResult.Success).candidates.single()
         assertEquals("207379", coverCandidate.nextmoeId)
+        GameLibraryFacade.seedGamesForTest(listOf(unboundVndbGame))
         val boundDrillDown = CoverScraperService.bindCoverCandidate(context, unboundVndbGame, coverCandidate)
         assertEquals("207379", boundDrillDown!!.nextmoeId)
+    }
+
+    @Test
+    fun manualNextMoeSelectionKeepsWorkTitlesThroughDrillDownAndSavedState() {
+        val game = ScanGame("Folder", "/games/Folder", EngineType.ONS, "0.txt", vndbId = "v17")
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+        GameLibraryFacade.seedDerivedCachesForTest(listOf(game), listOf(game))
+        val source = AppSettingsStore.COVER_SOURCE_NEXTMOE
+        val urls = mutableListOf<String>()
+        NextMoeCoverService.testHttpRoundTrip = { url, _ ->
+            urls.add(url)
+            val payload = when {
+                "refs=vndb" in url -> """{"items":[]}"""
+                "/works/53/covers" in url -> """{"items":[{"id":"999","url":"https://example.org/alternate.jpg"}]}"""
+                else -> """{"items":[{"id":"53","display_name":"サノバウィッチ","olang":"ja",
+                    "refs":[{"source":"vndb","external_id":"v16044"}],
+                    "localized":{"zh-Hans":{"value":"魔女的夜宴"},"en":{"value":"Sabbat of the Witch"}}}]}"""
+            }
+            HttpJsonResult(200, JSONObject(payload))
+        }
+        val search = CoverScraperService.searchCoverCandidates(context, source, game.title, vndbId = game.vndbId)
+        val work = (search as CoverSearchResult.Success).candidates.single()
+        val covers = CoverScraperService.searchWorkCovers(context, source, work)
+        val selected = (covers as CoverSearchResult.Success).candidates.single()
+        val restored = requireNotNull(decodeCoverSearchCandidate(encodeCoverSearchCandidate(selected)))
+        val updated = requireNotNull(CoverScraperService.bindCoverCandidate(context, game, restored))
+        assertEquals(3, urls.size)
+        assertEquals("v17", updated.vndbId)
+        assertEquals("53", updated.nextmoeId)
+        assertEquals("Folder", updated.displayTitle(null))
+        assertEquals("魔女的夜宴", updated.displayTitle(GameTitleLanguage.SIMPLIFIED))
+        assertEquals("Sabbat of the Witch", updated.displayTitle(GameTitleLanguage.ENGLISH))
+        assertEquals(updated.titles, GameLibraryFacade.loadGames(context).single().titles)
+        assertEquals(updated.titles, GameLibraryFacade.loadQuickLaunch(context).single().titles)
+        assertEquals(updated.titles, GameLibraryFacade.loadRecentGames(context).single().titles)
+    }
+
+    @Test
+    fun nextMoePickerUsesSelectedCoverAndAllowsChangingTheEarlierSelection() {
+        val zh = GameTitleLanguage.SIMPLIFIED
+        val hant = GameTitleLanguage.TRADITIONAL
+        val game = ScanGame("Folder", "/games/Folder", EngineType.ONS, "0.txt")
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+        val work = NextMoeCoverService.parseWork(JSONObject("""{"id":"17","display_name":"ハミダシクリエイティブ",
+            "olang":"ja","localized":{"zh-Hans":{"value":"常轨脱离Creative | 灵感满溢的甜蜜创想 | 富婆妹"},
+            "zh-Hant":{"value":"常軌脫離Creative / 靈感滿溢的甜蜜創想"},"en":{"value":"Hamidashi Creative"}}}"""))
+        val cover = NextMoeCoverService.mapCoverToCandidate(work, requireNotNull(NextMoeCoverService.parseCover(
+            JSONObject("""{"id":"88","url":"https://example.org/alt.jpg"}"""),
+        )))
+        val candidate = requireNotNull(decodeCoverSearchCandidate(encodeCoverSearchCandidate(cover)))
+        val choices = CoverScraperService.titleChoices(context, game, candidate)
+        assertEquals(setOf(zh, hant), choices.keys)
+        assertEquals(listOf("常轨脱离Creative", "灵感满溢的甜蜜创想", "富婆妹"), choices[zh])
+        assertEquals(listOf("常軌脫離Creative", "靈感滿溢的甜蜜創想"), choices[hant])
+        assertEquals("常轨脱离Creative", work.title)
+        val chosen = mapOf(zh to "富婆妹", hant to "靈感滿溢的甜蜜創想")
+        val saved = requireNotNull(CoverScraperService.bindCoverCandidate(context, game, candidate, chosen))
+        assertEquals("17", saved.nextmoeId)
+        assertEquals("富婆妹", saved.metadataTitle)
+        assertEquals("富婆妹", saved.displayTitle(zh))
+        assertEquals("靈感滿溢的甜蜜創想", saved.displayTitle(hant))
+        assertEquals("Hamidashi Creative", saved.displayTitle(GameTitleLanguage.ENGLISH))
+        assertEquals("Folder", saved.displayTitle(null))
+        assertTrue(saved.titles.searchKey().contains("常轨脱离creative"))
+        assertEquals(saved, GameLibraryFacade.loadGames(context).single())
+        assertEquals(saved.titles, GameTitles.decode(saved.titles.encode()))
+        assertEquals("富婆妹", CoverScraperService.titleChoices(context, saved, candidate).getValue(zh).first())
+        val changed = requireNotNull(CoverScraperService.bindCoverCandidate(context, saved, candidate,
+            mapOf(zh to "灵感满溢的甜蜜创想", hant to "不属于此作品的名称")))
+        assertEquals("灵感满溢的甜蜜创想", changed.displayTitle(zh))
+        assertEquals("靈感滿溢的甜蜜創想", changed.displayTitle(hant))
+    }
+
+    @Test
+    fun nextMoeSkipsUnusableChoicesAndProtectsExistingNames() {
+        val zh = GameTitleLanguage.SIMPLIFIED
+        val hant = GameTitleLanguage.TRADITIONAL
+        val game = ScanGame("Folder", "/games/Folder", EngineType.ONS, "0.txt")
+        val source = AppSettingsStore.COVER_SOURCE_NEXTMOE
+        val candidate = CoverSearchCandidate(source, "99", "A", "", "", coverUrl = "https://example.org/alt.jpg",
+            nextmoeId = "17", names = mapOf(zh to "甲 | 乙", hant to "丙 / 丁"))
+        val chosen = mapOf(zh to "乙", hant to "丁")
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+        assertTrue(CoverScraperService.titleChoices(context, game, candidate.copy(names = mapOf(zh to "甲 | 甲"))).isEmpty())
+        assertTrue(CoverScraperService.titleChoices(context, game, candidate.copy(source = AppSettingsStore.COVER_SOURCE_VNDB)).isEmpty())
+        AppSettingsStore.setScrapeTitles(context, false)
+        assertTrue(CoverScraperService.titleChoices(context, game, candidate).isEmpty())
+        assertEquals(game.titles, CoverScraperService.bindCoverCandidate(context, game, candidate, chosen)?.titles)
+        AppSettingsStore.setScrapeTitles(context, true)
+        val protected = game.copy(titles = GameTitles(localized = mapOf(
+            zh to GameLocalizedTitle(manual = "我的名称"),
+            hant to GameLocalizedTitle(scraped = "原有譯名", source = AppSettingsStore.COVER_SOURCE_VNDB),
+        )))
+        assertTrue(CoverScraperService.titleChoices(context, protected, candidate).isEmpty())
+        GameLibraryFacade.seedGamesForTest(listOf(protected))
+        assertEquals(protected.titles, CoverScraperService.bindCoverCandidate(context, game, candidate, chosen)?.titles)
+        AppSettingsStore.setOnlyMissingTitles(context, false)
+        assertEquals(setOf(hant), CoverScraperService.titleChoices(context, protected, candidate).keys)
+        val updated = requireNotNull(CoverScraperService.bindCoverCandidate(context, protected, candidate, chosen))
+        assertEquals("我的名称", updated.displayTitle(zh))
+        assertEquals("丁", updated.displayTitle(hant))
+    }
+
+    @Test
+    fun lateManualSelectionCannotBindToAReaddedGameAtTheSameUri() {
+        val game = ScanGame("Folder", "/games/Folder", EngineType.ONS, "0.txt")
+        GameLibraryFacade.updateGames(context) { listOf(game) }
+        val candidate = CoverSearchCandidate(AppSettingsStore.COVER_SOURCE_NEXTMOE, "88", "Witch", "", "",
+            coverUrl = "https://example.org/88.jpg", nextmoeId = "53",
+            names = mapOf(GameTitleLanguage.SIMPLIFIED to "魔女的夜宴"))
+        CoverImageCache.testDownloadResult = {
+            GameLibraryFacade.removeGame(context, game.uri)
+            GameLibraryFacade.updateGames(context) { listOf(game.copy()) }
+            "file:///cached/88.jpg"
+        }
+        assertEquals(null, CoverScraperService.bindCoverCandidate(context, game, candidate))
+        assertEquals(game, GameLibraryFacade.loadGames(context).single())
+    }
+
+    @Test
+    fun manualSteamSelectionLoadsNamesForTheChosenAppAndRespectsTheSwitch() {
+        val game = ScanGame("Folder", "/games/Folder", EngineType.ONS, "0.txt",
+            titles = GameTitles(language = GameTitleLanguage.ENGLISH))
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+        val source = AppSettingsStore.COVER_SOURCE_STEAM
+        val calls = mutableListOf<String>()
+        testHttpRoundTrip = { url, _, _, _ ->
+            calls += url
+            HttpJsonResult(200, JSONObject(when {
+                "storesearch" in url -> """{"items":[{"id":10,"name":"别的游戏"},{"id":11,"name":"魔女的夜宴"}]}"""
+                "japanese" in url -> """{"11":{"data":{"name":"サノバウィッチ"}}}"""
+                else -> """{"11":{"data":{"name":"Sabbat of the Witch"}}}"""
+            }))
+        }
+        val results = CoverScraperService.searchCoverCandidates(context, source, "witch") as CoverSearchResult.Success
+        val selected = results.candidates.last()
+        AppSettingsStore.setScrapeTitles(context, false)
+        val onlyCover = requireNotNull(CoverScraperService.bindCoverCandidate(context, game, selected))
+        assertTrue(onlyCover.titles.localized.isEmpty())
+        assertEquals(1, calls.size)
+        AppSettingsStore.setScrapeTitles(context, true)
+        val updated = requireNotNull(CoverScraperService.bindCoverCandidate(context, onlyCover, selected))
+        assertEquals(3, calls.size)
+        assertTrue(calls.drop(1).all { "appids=11&" in it })
+        assertEquals("Sabbat of the Witch", updated.displayTitle(null))
+        assertEquals("魔女的夜宴", updated.titles.localized[GameTitleLanguage.SIMPLIFIED]?.scraped)
+        assertEquals("サノバウィッチ", updated.titles.localized[GameTitleLanguage.JAPANESE]?.scraped)
+    }
+
+    @Test
+    fun manualHikarinagiSelectionPreservesManualAndExistingTitlesAndToleratesDetailFailure() {
+        HikarinagiAuthStore.saveTokens(context, "valid", "refresh", System.currentTimeMillis() + 3600000L)
+        val zh = GameTitleLanguage.SIMPLIFIED
+        val en = GameTitleLanguage.ENGLISH
+        val game = ScanGame("Folder", "/games/Folder", EngineType.ONS, "0.txt", titles = GameTitles(
+            custom = "Personal", localized = mapOf(zh to GameLocalizedTitle(manual = "手动标题"),
+                en to GameLocalizedTitle(scraped = "Existing", source = AppSettingsStore.COVER_SOURCE_VNDB)),
+        ))
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+        val source = AppSettingsStore.COVER_SOURCE_HIKARINAGI
+        val calls = mutableListOf<String>()
+        testHttpRoundTrip = { url, _, _, headers ->
+            calls += url
+            assertEquals("Bearer valid", headers["Authorization"])
+            HttpJsonResult(200, JSONObject("""{"success":true,"data":{"id":42,"origin_title":"サノバウィッチ",
+                "origin_lang":"ja","trans_title":"魔女的夜宴","en_title":"Sabbat of the Witch"}}"""))
+        }
+        val candidate = CoverSearchCandidate(source, "42", "Witch", "", "", coverUrl = "https://example.org/42.jpg", hikarinagiId = "42")
+        val saved = requireNotNull(CoverScraperService.bindCoverCandidate(context, game, candidate))
+        assertEquals(listOf("https://api.hikarinagi.org/v3/galgames/42"), calls)
+        assertEquals("サノバウィッチ", saved.titles.localized[GameTitleLanguage.JAPANESE]?.scraped)
+        assertEquals("Personal", saved.displayTitle(zh))
+        assertEquals("手动标题", saved.titles.localized[zh]?.value)
+        assertEquals("Existing", saved.titles.localized[en]?.scraped)
+        AppSettingsStore.setOnlyMissingTitles(context, false)
+        testHttpRoundTrip = { _, _, _, _ -> HttpJsonResult(503, null) }
+        CoverImageCache.testDownloadResult = { "file:///cached/another.jpg" }
+        val refreshed = requireNotNull(CoverScraperService.bindCoverCandidate(context, saved, candidate))
+        assertEquals("file:///cached/another.jpg", refreshed.coverUri)
+        assertEquals(saved.titles, refreshed.titles)
     }
 
     @Test

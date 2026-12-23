@@ -1,5 +1,7 @@
 package com.tyranor.next.ui.patch
 
+import com.tyranor.next.ui.common.libraryTitle
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -293,7 +295,7 @@ private fun GamePatchContent(game: ScanGame, inBook: Boolean, onBusyChange: (Boo
                 ) {
                     Column(Modifier.fillMaxWidth().padding(if (inBook) 4.dp else 16.dp)) {
                         Text(
-                            game.title,
+                            game.libraryTitle(),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

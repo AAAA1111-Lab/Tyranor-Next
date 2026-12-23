@@ -78,20 +78,21 @@ object RuntimeModuleRegistry {
     }
 
     /**
-     * 写入启用状态；关闭时先降级绑定该模块的游戏，再刷新快照。
+     * 写入启用状态并刷新快照；关闭时按最新启用状态降级绑定该模块的游戏。
      * 返回本次降级的游戏数量（启用恒为 0）。
      */
-    suspend fun setEnabled(context: Context, packageName: String, enabled: Boolean): Int =
+    suspend fun setEnabled(context: Context, packageName: String, enabled: Boolean): Int {
+        val target = packageName.trim()
+        if (target.isEmpty()) return 0
         refreshMutex.withLock {
-            val target = packageName.trim()
-            if (target.isEmpty()) return@withLock 0
             withContext(Dispatchers.IO) {
                 AppSettingsStore.setRuntimeModuleEnabled(context, target, enabled)
             }
-            val degraded = if (enabled) 0 else RuntimeModuleBindings.reconcile(context)
             refreshLocked(context)
-            degraded
         }
+        // 模块设置写事务会取 refreshMutex；游戏库登记又要等写队列。释放刷新锁后才能取登记锁。
+        return if (enabled) 0 else RuntimeModuleBindings.reconcile(context)
+    }
 
     /** 只读缓存；模块未发现或已卸载时返回 null。 */
     fun find(packageName: String?): RuntimeModuleDescriptor? {

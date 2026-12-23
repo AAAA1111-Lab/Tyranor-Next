@@ -16,6 +16,9 @@ enum class CoverErrorCode {
     /** 未预期失败的兜底（底层异常 message 只作日志线索）。 */
     UNKNOWN,
 
+    /** 已获取数据，但游戏库事务未提交。 */
+    SAVE_FAILED,
+
     /** Hikarinagi 尚未授权（需在封面刮削设置中登录）。 */
     HIKARINAGI_AUTH_MISSING,
 

@@ -17,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.core.sena.SenaDeviceAcceptance;
 import com.tyranor.next.core.engine.EngineType;
+import com.tyranor.next.core.game.model.GameTitles;
 import com.tyranor.next.core.game.model.ScanGame;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -49,7 +50,8 @@ public final class SenaSettingsDeviceTest {
         ScanGame game = new ScanGame(
                 "SoftPAL Test", "content://sena-settings-test", EngineType.SOFTPAL,
                 sample.getPath(),
-                null, null, null, null, null, null, null, null, null, null, null, 0L);
+                null, null, null, null, null, null, null, null, null, null, null, 0L,
+                GameTitles.Companion.getEmpty());
         Intent perGame = PerGameSettingsActivity.Companion.createIntent(app, game)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         app.startActivity(perGame);

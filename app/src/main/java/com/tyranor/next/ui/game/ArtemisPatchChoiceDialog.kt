@@ -1,5 +1,7 @@
 package com.tyranor.next.ui.game
 
+import com.tyranor.next.ui.common.libraryTitle
+
 import com.tyranor.next.ui.common.DialogActionButton
 import com.tyranor.next.ui.common.DialogActionRole
 import androidx.activity.ComponentActivity
@@ -59,7 +61,7 @@ internal fun ArtemisPatchChoiceDialog(
         },
         text = {
             Text(
-                stringResource(R.string.game_auto_patch_message, game.title),
+                stringResource(R.string.game_auto_patch_message, game.libraryTitle()),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },

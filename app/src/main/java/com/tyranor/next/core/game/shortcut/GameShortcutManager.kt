@@ -11,6 +11,8 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import com.tyranor.next.R
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.game.model.displayTitle
+import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.core.settings.AppIconSwitcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +56,8 @@ object GameShortcutManager {
                 appContext,
                 AppIconSwitcher.iconResource(appContext),
             )
-        val label = game.title.trim().ifBlank { appContext.getString(R.string.app_name) }
+        val label = game.displayTitle(AppSettingsStore.effectiveTitleLanguage(appContext)).trim()
+            .ifBlank { appContext.getString(R.string.app_name) }
         val shortcut = ShortcutInfo.Builder(appContext, shortcutId(game.uri))
             .setShortLabel(label)
             .setLongLabel(label)

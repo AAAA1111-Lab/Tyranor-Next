@@ -2,6 +2,11 @@ package com.tyranor.next.ui.main
 
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.game.model.GameTitleEdit
+import com.tyranor.next.core.game.model.GameLocalizedTitle
+import com.tyranor.next.core.game.model.GameTitleLanguage
+import com.tyranor.next.core.game.model.GameTitles
+import com.tyranor.next.core.game.model.displayTitle
 import com.tyranor.next.core.settings.AppSettingsStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -342,16 +347,42 @@ class MainLibraryStateReducerTest {
         assertEquals("207379", afterCandidate.games.single().nextmoeId)
         assertEquals("Sakura", afterCandidate.games.single().metadataTitle)
 
-        // 改名局部更新仅改 title 并失效 searchHitUris；启动文件局部更新仅改 launchFile
-        val afterRename = MainLibraryStateReducer.renameGame(afterCandidate, first.uri, "最终标题")
-        assertEquals("最终标题", afterRename.games.single().title)
+        val afterRename = MainLibraryStateReducer.editGameTitles(afterCandidate, first.uri, GameTitleEdit(null, "最终标题", emptyMap()))
+        assertEquals("最终标题", afterRename.games.single().titles.custom)
+        assertEquals("并发改名", afterRename.games.single().title)
         assertEquals("file:///nextmoe.webp", afterRename.games.single().coverUri)
         assertNull(afterRename.searchHitUris)
 
         val afterLaunchFile = MainLibraryStateReducer.updateLaunchFile(afterRename, first.uri, "boot.xp3")
         assertEquals("boot.xp3", afterLaunchFile.games.single().launchFile)
-        assertEquals("最终标题", afterLaunchFile.games.single().title)
+        assertEquals("最终标题", afterLaunchFile.games.single().titles.custom)
         assertEquals("207379", afterLaunchFile.games.single().nextmoeId)
+    }
+
+    @Test
+    fun manualCoverBindRefreshesTitlesInAllListsWithoutOverwritingPlayerEdits() {
+        val source = AppSettingsStore.COVER_SOURCE_BANGUMI
+        val zh = GameTitleLanguage.SIMPLIFIED
+        val ja = GameTitleLanguage.JAPANESE
+        val current = first.copy(titles = GameTitles(language = zh,
+            localized = mapOf(ja to GameLocalizedTitle(manual = "手工名称"))))
+        val state = MainLibraryUiState(
+            games = listOf(current), recentGames = listOf(current.copy(openTime = 30L)), quickLaunch = listOf(current),
+            searchQuery = "新译名", searchHitUris = emptySet(),
+        )
+        val result = first.copy(coverUri = "cover", coverSource = source, titles = GameTitles(localized = mapOf(
+            zh to GameLocalizedTitle(scraped = "新译名", source = source),
+            ja to GameLocalizedTitle(scraped = "タイトル", source = source),
+        )))
+        val updated = MainLibraryStateReducer.applyCoverUpdate(state, source, result)
+        for (game in updated.games + updated.recentGames + updated.quickLaunch) {
+            assertEquals("新译名", game.displayTitle(null))
+            assertEquals("手工名称", game.titles.localized[ja]?.value)
+            assertEquals("タイトル", game.titles.localized[ja]?.scraped)
+            assertEquals(first.title, game.title)
+        }
+        assertEquals(30L, updated.recentGames.single().openTime)
+        assertNull(updated.searchHitUris)
     }
 
     @Test
@@ -385,7 +416,7 @@ class MainLibraryStateReducerTest {
         // 字段都相同（例如同名封面被重复写入）：不应产生新状态、也不应触发页面重组。
         assertSame(state, MainLibraryStateReducer.applyCoverUpdate(state, null, first.copy()))
         assertSame(state, MainLibraryStateReducer.applyScrapedGame(state, first.copy()))
-        assertSame(state, MainLibraryStateReducer.renameGame(state, first.uri, first.title))
+        assertSame(state, MainLibraryStateReducer.editGameTitles(state, first.uri, GameTitleEdit(null, null, emptyMap())))
         assertSame(state, MainLibraryStateReducer.updateLaunchFile(state, first.uri, first.launchFile))
     }
 

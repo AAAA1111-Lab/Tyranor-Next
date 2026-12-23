@@ -3,6 +3,9 @@ package com.tyranor.next.core.cover
 import android.content.Context
 import android.content.ContextWrapper
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.game.model.GameLocalizedTitle
+import com.tyranor.next.core.game.model.GameTitleLanguage
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.storage.GameLibraryFacade
 import com.tyranor.next.core.settings.AppSettingsStore
@@ -353,15 +356,15 @@ class CoverScrapeMergeTest {
 
     @Test
     fun deleteAndReaddSameUriRejectsAllStaleScrapedBindings() {
-        // 捕获快照（null 封面 + null 绑定）→ 删除原游戏 → 同 URI 重建同名游戏（同样 null 封面 + null 绑定）→
-        // 旧刮削任务携带四来源候选 ID 回写时，修订号已在删增过程中全量递增，旧绑定全部被拒绝。
-        GameLibraryFacade.seedGamesForTest(listOf(original))
+        // 两次真实注册的 URI、名称与逐源绑定修订号相同，旧任务也不能改写新条目。
+        GameLibraryFacade.seedGamesForTest(emptyList())
+        GameLibraryFacade.updateGames(context) { listOf(original) }
         val (snapshot, revisions) = GameLibraryFacade.loadGamesWithBindingRevisions(context)
         val startGame = snapshot.single()
         val expectedRev = revisions.getValue(startGame.uri)
 
-        GameLibraryFacade.updateGames(context) { list -> list.filterNot { it.uri == startGame.uri } }
-        val replacement = startGame.copy(title = "Replacement Game")
+        GameLibraryFacade.removeGame(context, startGame.uri)
+        val replacement = startGame.copy()
         GameLibraryFacade.updateGames(context) { list -> list + replacement }
 
         val staleScraped = startGame.copy(
@@ -372,6 +375,9 @@ class CoverScrapeMergeTest {
             hikarinagiId = "hkn99",
             nextmoeId = "nm99",
             metadataTitle = "旧任务候选标题",
+            titles = GameTitles(localized = mapOf(GameTitleLanguage.SIMPLIFIED to GameLocalizedTitle(
+                scraped = "旧任务译名", source = "nextmoe", alternatives = listOf("旧任务别名"),
+            ))),
         )
         val (persisted, _) = CoverScrapeTaskManager.persistScrapedCover(
             context,
@@ -380,10 +386,7 @@ class CoverScrapeMergeTest {
             expectedRevision = expectedRev,
         )
 
-        assertNotNull(persisted)
-        assertNull(persisted!!.vndbId)
-        assertNull(persisted.bangumiId)
-        assertNull(persisted.hikarinagiId)
-        assertNull(persisted.nextmoeId)
+        assertNull(persisted)
+        assertEquals(replacement, GameLibraryFacade.loadGames(context).single())
     }
 }

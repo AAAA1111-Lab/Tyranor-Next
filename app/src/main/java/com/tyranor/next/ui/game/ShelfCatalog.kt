@@ -105,7 +105,7 @@ import androidx.compose.ui.unit.sp
 import com.tyranor.next.R
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.model.GameLibraryConditions
-import com.tyranor.next.core.game.model.GameTitleTags
+import com.tyranor.next.ui.common.libraryTitle
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.theme.AppComponentShape
@@ -419,9 +419,7 @@ private fun ShelfCatalogMorphBook(
     val cover by rememberCoverBitmap(game.coverUri, CoverDecodeTier.GRID)
     val wash = rememberShelfSpineWash(cover)
     val engineColor = game.engine.coverColor()
-    val title = remember(game.title, hideTitleTag) {
-        if (hideTitleTag) GameTitleTags.stripAll(game.title) else game.title
-    }
+    val title = game.libraryTitle(hideTitleTag)
     val density = LocalDensity.current
     val fromWidth = with(density) { flight.fromRect.width.toDp() }
     val fromHeight = with(density) { flight.fromRect.height.toDp() }
@@ -1819,9 +1817,7 @@ private fun ShelfCatalogVerticalSpine(
     val isFrontMounted by remember(peekState, colIndex) {
         derivedStateOf { peekState.isBookMounted(colIndex) }
     }
-    val title = remember(game.title, hideTitleTag) {
-        if (hideTitleTag) GameTitleTags.stripAll(game.title) else game.title
-    }
+    val title = game.libraryTitle(hideTitleTag)
 
     Column(
         modifier = Modifier
@@ -2163,9 +2159,7 @@ private fun ShelfCatalogCoverTierRow(
                     val game = tier.games.getOrNull(col)
                     if (game != null) key(game.uri) {
                         val isCurrent = game.uri == currentFocusUri
-                        val title = remember(game.title, hideTitleTag) {
-                            if (hideTitleTag) GameTitleTags.stripAll(game.title) else game.title
-                        }
+                        val title = game.libraryTitle(hideTitleTag)
                         Column(
                             modifier = Modifier
                                 .width(coverWidth)
@@ -2265,9 +2259,7 @@ private fun ShelfCatalogCoverBook(
     val actualHeight = remember(game.uri, coverHeight) {
         coverHeight * shelfCatalogCoverHeightFactor(game.uri)
     }
-    val title = remember(game.title, hideTitleTag) {
-        if (hideTitleTag) GameTitleTags.stripAll(game.title) else game.title
-    }
+    val title = game.libraryTitle(hideTitleTag)
 
     ShelfCatalogCoverFace(
         game = game,
@@ -2495,9 +2487,7 @@ private fun ShelfCatalogTroupeBook(
     )
     val cover = heroCover ?: gridCover
     val wash = rememberShelfSpineWash(gridCover ?: heroCover)
-    val spineTitle = remember(game.title, hideTitleTag) {
-        if (hideTitleTag) GameTitleTags.stripAll(game.title) else game.title
-    }
+    val spineTitle = game.libraryTitle(hideTitleTag)
     val poseProvider: () -> ShelfCatalogBookPose = remember(motion, flight) {
         { motion.currentBookPose(flight) }
     }

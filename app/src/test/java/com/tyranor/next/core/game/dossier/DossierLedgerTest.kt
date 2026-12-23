@@ -1,6 +1,9 @@
 package com.tyranor.next.core.game.dossier
 
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.game.model.GameLocalizedTitle
+import com.tyranor.next.core.game.model.GameTitleLanguage
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.storage.DossierAssignment
 import com.tyranor.next.core.game.storage.GameDossierEntity
@@ -122,6 +125,14 @@ class DossierLedgerTest {
         val returned = register(game("/games/lost", EngineType.ONS), orphan).single()
         assertEquals(orphan.dossierId, returned.dossierId)
         assertEquals("Title", DossierLedger.restoreProfile(game("/games/lost"), orphan) { true }.title)
+        val placeholder = orphan.copy(titleSnapshot = GameTitles(legacy = "lost").encode())
+        val scanned = game("/games/lost", title = "Confirmed")
+        val restored = DossierLedger.restoreProfile(scanned, placeholder) { true }
+        assertEquals("Confirmed", restored.titles.primary(restored.title, null))
+        val edited = placeholder.copy(titleSnapshot = GameTitles(custom = "Mine", legacy = "lost").encode())
+        assertEquals("Mine", DossierLedger.restoreProfile(scanned, edited) { true }.titles.custom)
+        val disabledModule = placeholder.copy(runtimeModulePackage = "org.example.engine")
+        assertEquals("lost", DossierLedger.restoreProfile(scanned, disabledModule) { true }.titles.legacy)
     }
 
     @Test
@@ -142,6 +153,24 @@ class DossierLedgerTest {
     }
 
     @Test
+    fun offlineMirrorKeepsChosenVariantsAndRejectsStaleProfileComparisons() {
+        val names = GameTitles(
+            language = GameTitleLanguage.ENGLISH,
+            localized = mapOf(GameTitleLanguage.ENGLISH to GameLocalizedTitle(
+                "Chosen", "My edit", "nextmoe", alternatives = listOf("Alternative"),
+            )),
+        )
+        val game = game("/games/title").copy(titles = names)
+        val offline = DossierLedger.detach(register(game).single(), game, now = 11L)
+        val restored = DossierBackupCodec.decode(DossierBackupCodec.encode(listOf(offline))).single().toModel()
+        assertEquals(names, restored.titles)
+        val edited = game.copy(titles = names.copy(language = GameTitleLanguage.ORIGINAL))
+        assertFalse(sameDossierProfile(restored, edited))
+        assertEquals(DossierPresence.CONFLICT, compareProfiles(restored, edited, { false }, { "title" }))
+        assertEquals(DossierMatch.SAME_NAME, matchDossier(game("/new/Alternative", title = "Alternative"), restored) { it })
+    }
+
+    @Test
     fun mirrorKeepsPermanentIdsAndDetachesGamesThatLeftTheLibrary() {
         val linked = register(game("/games/a", title = "A")).single().copy(createdAt = 7L)
         val parked = register(game("/games/b", title = "B")).single().let {
@@ -158,6 +187,7 @@ class DossierLedgerTest {
         assertTrue(restored.all { it.boundUri == null && it.detachedAt != null })
         assertEquals("/games/a", restored.first().reattachUri)
         assertEquals(linked, DossierBackupCodec.reconcile(linked, listOf(game("/games/a"))))
+        assertNull(DossierBackupCodec.reconcile(linked, listOf(game("/games/a", EngineType.ONS))).boundUri)
     }
 
     @Test
@@ -176,6 +206,12 @@ class DossierLedgerTest {
         assertEquals("/games/a", detached.reattachUri)
         val parked = legacy { it.put("key", "dossier:x").remove("bound") }
         assertNull(parked.reattachUri)
+        val unfinished = legacy {
+            it.put("key", "dossier:x").remove("bound")
+            it.put("moves", """[{"store":"NOTES","from":"/games/a","to":"dossier:x"}]""")
+        }
+        assertEquals("/games/a", unfinished.notesKey)
+        assertNull(unfinished.pendingMoves)
     }
 
     @Test

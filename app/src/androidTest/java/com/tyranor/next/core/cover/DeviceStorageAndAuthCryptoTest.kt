@@ -14,6 +14,7 @@ import com.tyranor.next.core.auth.NextMoeAuthService
 import com.tyranor.next.core.auth.NextMoeLoopbackPageText
 import com.tyranor.next.core.auth.SecureAuthStore
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.game.dossier.GameDossiers
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.storage.GameLibraryFacade
 import com.tyranor.next.core.settings.AppSettingsStore
@@ -70,6 +71,8 @@ class DeviceStorageAndAuthCryptoTest {
     @Test
     fun vndbSaveCustomCoverWithRealAndroidUriReplacesSameExtCoverSafely() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // 启动预热尚未读完离线档案时会保留所有旧图。先读取真实引用再验证无引用图片的回收。
+        runBlocking { GameDossiers.refreshRetainedCovers(context) }
         val source1 = File(context.cacheDir, "pick_1.jpg").apply {
             writeBytes(byteArrayOf(1, 2, 3, 4))
             tempFiles += this

@@ -37,6 +37,8 @@ import com.tyranor.next.core.game.dossier.DossierSide
 import com.tyranor.next.core.game.dossier.GameDossierCandidate
 import com.tyranor.next.core.game.dossier.GameDossiers
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.ui.common.LocalTitleLanguage
+import com.tyranor.next.ui.common.libraryTitle
 import com.tyranor.next.theme.SecondaryTextColor
 import com.tyranor.next.theme.TextColor
 import com.tyranor.next.ui.common.AppAlertDialog
@@ -78,7 +80,7 @@ private fun DossierPickDialog(game: ScanGame, onDismiss: () -> Unit, onPick: (St
             failed = true
         }
     }
-    val shown = candidates?.filter { matchesDossierQuery(query, it.dossier.game.title, it.dossier.game.metadataTitle) }
+    val shown = candidates?.filter { it.dossier.game.matchesDossierQuery(query) }
     val message = when {
         failed -> R.string.dossier_load_failed
         shown == null -> R.string.common_loading
@@ -96,7 +98,7 @@ private fun DossierPickDialog(game: ScanGame, onDismiss: () -> Unit, onPick: (St
                 DossierChoices(message) {
                     items(shown.orEmpty(), key = { it.dossier.id }) { candidate ->
                         AppNavItem(
-                            title = candidate.dossier.game.title,
+                            title = candidate.dossier.game.libraryTitle(),
                             titleMaxLines = 2,
                             summary = dossierSummary(candidate.dossier, candidate.pathMissing, candidate.match),
                             leadingIcon = R.drawable.ic_font_bookmark,
@@ -126,7 +128,7 @@ internal fun DossierGamePickDialog(
     onPick: (ScanGame) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val shown = games.filter { matchesDossierQuery(query, it.title, it.metadataTitle) }
+    val shown = games.filter { it.matchesDossierQuery(query) }
     AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dossier_pick_game_title), style = MaterialTheme.typography.titleMedium) },
@@ -136,7 +138,7 @@ internal fun DossierGamePickDialog(
                 DossierChoices(R.string.dossier_pick_game_empty.takeIf { shown.isEmpty() }) {
                     items(shown, key = { it.uri }) { game ->
                         AppNavItem(
-                            title = game.title,
+                            title = game.libraryTitle(),
                             titleMaxLines = 2,
                             summary = dossierEngineName(game.engine),
                             leadingIcon = R.drawable.ic_game,
@@ -235,7 +237,8 @@ private fun LinkSummary(
     onChoose: (DossierField, DossierSide) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        DossierText(stringResource(R.string.dossier_link_confirm, preview.dossierTitle, preview.game.title))
+        val dossierName = preview.dossierTitles.primary(preview.dossierTitle, LocalTitleLanguage.current)
+        DossierText(stringResource(R.string.dossier_link_confirm, dossierName, preview.game.libraryTitle()))
         if (preview.engineDiffers) {
             DossierText(
                 stringResource(

@@ -11,10 +11,7 @@ import org.junit.Test
 
 /**
  * GameLibraryFacade 逐源绑定修订号生命周期回归（ROB-4）：游戏行移除后其修订号条目同步
- * 清理，不再按「进程存活期内出现过的不重复 URI」单调累积；重加同一 URI 的新行从零代次
- * 开始，与「先绑后解」刮削护栏不冲突（曾绑定条目的快照修订号 ≥1 必不匹配）。
- * 注：`removeRootAndGames` 走同一 `forgetBindingRevisions` 助手，但其根读取经 Room
- * （`loadRootsLocked`），JVM 测试面不可达——清理语义由单删用例覆盖。
+ * 清理；重加同一 URI 时逐源修订号重新计数，条目代次单独区分。
  */
 class GameLibraryFacadeTest {
 
@@ -64,19 +61,18 @@ class GameLibraryFacadeTest {
     }
 
     @Test
-    fun reAddedGameStartsFromZeroGenerationAndStaysGuardedAgainstStaleSnapshots() {
-        // 重加同一 URI：新行修订号从零开始；曾绑定条目的旧快照修订号 ≥1 必不匹配，
-        // 刮削写回仍被修订号护栏拦截（先绑后解不复活）
+    fun reAddedGameGetsANewGenerationEvenWithIdenticalSourceRevisions() {
         val target = game("file:///games/rob4_readd")
-        GameLibraryFacade.seedGamesForTest(listOf(target))
-        bumpVndbBinding(target.uri)
+        GameLibraryFacade.seedGamesForTest(emptyList())
+        GameLibraryFacade.updateGames(context) { listOf(target) }
         val staleSnapshot = GameLibraryFacade.bindingRevision(target.uri)
-        assertNotEquals(0L, staleSnapshot.vndb)
 
         GameLibraryFacade.removeGame(context, target.uri)
         assertEquals(GameLibraryFacade.BindingRevisionSnapshot(), GameLibraryFacade.bindingRevision(target.uri))
 
-        GameLibraryFacade.seedGamesForTest(listOf(target))
-        assertEquals(GameLibraryFacade.BindingRevisionSnapshot(), GameLibraryFacade.bindingRevision(target.uri))
+        GameLibraryFacade.updateGames(context) { listOf(target) }
+        val current = GameLibraryFacade.bindingRevision(target.uri)
+        assertEquals(staleSnapshot.vndb, current.vndb)
+        assertNotEquals(staleSnapshot.entryGeneration, current.entryGeneration)
     }
 }

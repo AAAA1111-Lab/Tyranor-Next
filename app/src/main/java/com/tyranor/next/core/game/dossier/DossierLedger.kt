@@ -2,6 +2,7 @@ package com.tyranor.next.core.game.dossier
 
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.guide.objects
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.storage.DossierAssignment
 import com.tyranor.next.core.game.storage.GameDataKeys
@@ -165,20 +166,27 @@ internal object DossierLedger {
     fun restoreProfile(
         game: ScanGame,
         dossier: GameDossierEntity,
+        replace: Boolean = false,
         coverUsable: (String) -> Boolean,
     ): ScanGame {
         val saved = dossier.toModel()
         val cover = saved.coverUri?.takeIf(coverUsable)
+        val placeholder = saved.engine == EngineType.UNKNOWN && (saved.titles == GameTitles.Empty ||
+            (saved.launchTarget.isBlank() && saved.runtimeModulePackage.isNullOrBlank() &&
+                saved.titles == GameTitles(legacy = saved.title)))
+        // 手动解决资料冲突时只采用胜出的一组，不能从落选作品补齐缺失绑定或封面。
+        val fallback = game.takeUnless { replace }
         return game.copy(
             // 补建的历史档案只有文件夹名，扫描得到的标题更准确。
             title = saved.title.takeIf { it.isNotBlank() && saved.engine != EngineType.UNKNOWN } ?: game.title,
-            coverUri = cover ?: game.coverUri,
-            coverSource = if (cover != null) saved.coverSource else game.coverSource,
-            vndbId = saved.vndbId ?: game.vndbId,
-            bangumiId = saved.bangumiId ?: game.bangumiId,
-            hikarinagiId = saved.hikarinagiId ?: game.hikarinagiId,
-            nextmoeId = saved.nextmoeId ?: game.nextmoeId,
-            metadataTitle = saved.metadataTitle ?: game.metadataTitle,
+            titles = if (placeholder) game.titles else saved.titles,
+            coverUri = cover ?: fallback?.coverUri,
+            coverSource = if (cover != null) saved.coverSource else fallback?.coverSource,
+            vndbId = saved.vndbId ?: fallback?.vndbId,
+            bangumiId = saved.bangumiId ?: fallback?.bangumiId,
+            hikarinagiId = saved.hikarinagiId ?: fallback?.hikarinagiId,
+            nextmoeId = saved.nextmoeId ?: fallback?.nextmoeId,
+            metadataTitle = saved.metadataTitle ?: fallback?.metadataTitle,
             launchFile = saved.launchFile ?: game.launchFile,
             openTime = maxOf(saved.openTime, game.openTime),
         )

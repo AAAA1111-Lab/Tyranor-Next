@@ -35,6 +35,8 @@ import com.tyranor.next.R
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.engine.runtime.RuntimeModuleBindings
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.game.model.GameTitleTags
+import com.tyranor.next.ui.common.libraryTitle
 import com.tyranor.next.core.game.playtime.GamePlaytimeStats
 import com.tyranor.next.theme.AccentTagText
 import com.tyranor.next.theme.AppComponentShape
@@ -211,17 +213,27 @@ internal fun GameSheetHeader(game: ScanGame, coverShape: Shape, modifier: Modifi
                     .background(accent, AppComponentShape)
                     .padding(horizontal = 10.dp, vertical = 2.dp),
             )
+            val title = displayGame.libraryTitle()
             Text(
-                displayGame.title,
+                title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = TextColor,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 6.dp),
             )
+            displayGame.originalSubtitle(title)?.let { original ->
+                Text(original, style = MaterialTheme.typography.bodyMedium, color = SecondaryTextColor,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             ShelfStatsStrip(displayGame, stats, Modifier.padding(top = 8.dp))
         }
     }
+}
+
+internal fun ScanGame.originalSubtitle(primary: String, hideTags: Boolean = false): String? {
+    val original = if (hideTags) GameTitleTags.stripAll(title) else title
+    return original.trim().takeIf { it.isNotEmpty() && it != primary.trim() }
 }
 
 /**

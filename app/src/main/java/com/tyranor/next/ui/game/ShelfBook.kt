@@ -138,7 +138,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.tyranor.next.R
-import com.tyranor.next.core.game.model.GameTitleTags
+import com.tyranor.next.core.game.model.GameTitleEdit
+import com.tyranor.next.ui.common.libraryTitle
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.ui.common.RefreshRuntimeModulePlaytime
 import com.tyranor.next.ui.common.observeGamePlaytime
@@ -238,7 +239,7 @@ internal fun ShelfOpenBook(
     onGameCoverUpdated: (String?, ScanGame) -> Unit,
     onGameLaunchFileUpdated: ((String, String?) -> Unit)?,
     onGameBindingUpdated: (String, ScanGame) -> Unit,
-    onGameRenamed: ((String, String) -> Unit)?,
+    onGameRenamed: ((String, GameTitleEdit) -> Unit)?,
     onDeleteGame: () -> Unit,
     onQuickLaunchToggle: () -> Boolean,
 ) {
@@ -270,9 +271,7 @@ internal fun ShelfOpenBook(
         onDismiss = { motion.close() },
         onGameUpdated = onGameUpdated,
         onGameCoverUpdated = { updated -> onGameCoverUpdated(null, updated) },
-        onGameRenamed = { uri, name ->
-            onGameRenamed?.invoke(uri, name)
-        },
+        onGameRenamed = onGameRenamed,
         onDeleteGame = onDeleteGame,
         onQuickLaunchToggle = onQuickLaunchToggle,
         canInteract = { motion.interact() && !pages.turned },
@@ -780,7 +779,7 @@ private fun ShelfBookBody(
         val heroSpineDepth = with(density) { origin.spineDepth.toDp() }
         val spineDepth = with(density) { (origin.spineDepth * heroScaleX).toDp() }
         val wash = rememberShelfSpineWash(small)
-        val spineTitle = if (hideTitleTag) GameTitleTags.stripAll(game.title) else game.title
+        val spineTitle = game.libraryTitle(hideTitleTag)
         Box(
             Modifier
                 .offset(x = -spineDepth)
@@ -1625,7 +1624,7 @@ private fun ShelfBookCover(
                 .shelfBookCoverFrontCache(motion, morph)
                 .shelfBookTurnShade(motion, shade),
         ) {
-            face?.let { ShelfBookCoverArt(it, game.title, motion) }
+            face?.let { ShelfBookCoverArt(it, game.libraryTitle(), motion) }
             Box(
                 Modifier
                     .wrapContentSize(Alignment.TopStart, unbounded = true)
@@ -2211,9 +2210,7 @@ private fun ShelfBookFramedCover(
     val tier = with(density) { CoverDecodeTier.forWidth(plateWidth.roundToPx()) }
     val cover by rememberCoverBitmap(game.coverUri, tier = tier, targetAspect = aspect)
     val hideTitleTag by AppSettingsStore.gameCardTitleTagState.collectSettingAsState()
-    val cleanTitle = remember(game.title, hideTitleTag) {
-        (if (hideTitleTag) GameTitleTags.stripAll(game.title) else game.title).trim()
-    }
+    val cleanTitle = game.libraryTitle(hideTitleTag)
     val darkPaper = AppThemeColors.isDark || AppThemeColors.isGlass
     val height = plateWidth / aspect
     val outerShape = remember { RoundedCornerShape(6.dp) }
@@ -2329,12 +2326,8 @@ private fun ShelfBookSpreadVerso(
     metrics: ShelfBookMetrics,
 ) {
     val hideTitleTag by AppSettingsStore.gameCardTitleTagState.collectSettingAsState()
-    val cleanTitle = remember(game.title, hideTitleTag) {
-        (if (hideTitleTag) GameTitleTags.stripAll(game.title) else game.title).trim()
-    }
-    val original = remember(game.metadataTitle, cleanTitle, game.title) {
-        game.metadataTitle?.trim()?.takeIf { it.isNotEmpty() && it != cleanTitle && it != game.title }
-    }
+    val cleanTitle = game.libraryTitle(hideTitleTag)
+    val original = game.originalSubtitle(cleanTitle, hideTitleTag)
     val accent = MaterialTheme.colorScheme.primary
     BoxWithConstraints(
         Modifier
@@ -3358,8 +3351,8 @@ private fun ShelfBookHalfTitle(
     modifier: Modifier = Modifier,
 ) {
     val hideTitleTag by AppSettingsStore.gameCardTitleTagState.collectSettingAsState()
-    val title = if (hideTitleTag) GameTitleTags.stripAll(game.title) else game.title
-    val original = game.metadataTitle?.trim()?.takeIf { it.isNotEmpty() && it != title && it != game.title }
+    val title = game.libraryTitle(hideTitleTag)
+    val original = game.originalSubtitle(title, hideTitleTag)
     val position = if (showPosition && stage.count > 0) stringResource(R.string.game_shelf_position, stage.index + 1, stage.count) else null
     val serif = BookSerif
     Column(modifier.fillMaxWidth().semantics(mergeDescendants = true) { }) {

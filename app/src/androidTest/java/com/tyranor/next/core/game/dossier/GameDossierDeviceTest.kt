@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.core.engine.EnginePrefs
 import com.core.engine.GameDataKeyAliases
+import com.tyranor.next.core.cover.VndbCoverService
 import com.tyranor.next.core.cover.persistentCoverDir
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.cleanupDeletedGame
@@ -15,6 +16,10 @@ import com.tyranor.next.core.game.guide.LocalGuideCandidate
 import com.tyranor.next.core.game.guide.LocalGuideImport
 import com.tyranor.next.core.game.guide.LocalGuideStore
 import com.tyranor.next.core.game.guide.localGuideFile
+import com.tyranor.next.core.game.model.GameLocalizedTitle
+import com.tyranor.next.core.game.model.GameTitleEdit
+import com.tyranor.next.core.game.model.GameTitleLanguage
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.notes.GameNotesStore
 import com.tyranor.next.core.game.playtime.GamePlaytimeDatabase
@@ -30,16 +35,21 @@ import com.tyranor.next.core.game.storage.GameEntity
 import com.tyranor.next.core.game.storage.GameLibraryDatabase
 import com.tyranor.next.core.game.storage.GameLibraryFacade
 import com.tyranor.next.core.game.storage.GameLibraryRepository
+import com.tyranor.next.core.game.storage.rows
 import com.tyranor.next.core.settings.AppStorageNames
 import com.tyranor.next.core.settings.PerGameSettingsStore
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -224,6 +234,124 @@ class GameDossierDeviceTest {
         GameLibraryFacade.resetCachesForTest()
         assertEquals(dossiers.map { it.id }.toSet(), GameDossiers.list(context).map { it.id }.toSet())
         assertEquals(linked.id, linkedTo(existing.uri).id)
+    }
+
+    @Test
+    fun failedCoverWriteKeepsTheFileReferencedByAQueuedRename() = runBlocking {
+        val game = game("race/Cover")
+        add(game)
+        GameDossiers.refreshRetainedCovers(context)
+        val db = GameLibraryDatabase.get(context)
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER reject_cover BEFORE UPDATE OF cover_uri ON games " +
+            "WHEN NEW.cover_uri IS NOT NULL AND NEW.custom_title IS NULL BEGIN SELECT RAISE(ABORT, 'reject cover'); END")
+        val release = CompletableDeferred<Unit>()
+        val blocked = CompletableDeferred<Unit>()
+        GameLibraryRepository.post(context) {
+            blocked.complete(Unit)
+            release.await()
+        }
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        var file: File? = null
+        try {
+            withTimeout(10_000L) { blocked.await() }
+            val save = async(Dispatchers.IO) {
+                VndbCoverService.saveCustomCoverFromStream(context, game, "png", { ByteArrayInputStream(bytes) })
+            }
+            withTimeout(10_000L) {
+                while (GameLibraryFacade.findCachedGame(game.uri)?.coverUri == null) delay(10)
+            }
+            val uri = requireNotNull(current(game.uri).coverUri)
+            val target = File(requireNotNull(Uri.parse(uri).path))
+            file = target
+            GameLibraryFacade.editGameTitles(context, game.uri, GameTitleEdit(null, "Renamed", emptyMap()))
+            release.complete(Unit)
+            assertNull(withTimeout(10_000L) { save.await() })
+            GameLibraryRepository.awaitPendingWrites()
+            val persisted = db.gameLibraryDao().libraryWithTitles().single().toModel()
+            assertEquals("Renamed", persisted.titles.custom)
+            assertEquals(uri, persisted.coverUri)
+            assertTrue(target.readBytes().contentEquals(bytes))
+
+            // 离库后引用只在档案里，不能依赖异步刷新的封面缓存判断。
+            GameLibraryFacade.removeGame(context, game.uri)
+            GameLibraryRepository.awaitPendingWrites()
+            assertNull(db.gameLibraryDao().getGameByUri(game.uri))
+            assertEquals(uri, db.gameDossierDao().detached().single { it.lastUri == game.uri }.coverUri)
+            GameLibraryFacade.evictUnusedCover(context, uri) { error("Offline dossier still owns this cover") }
+        } finally {
+            release.complete(Unit)
+            sql.execSQL("DROP TRIGGER IF EXISTS reject_cover")
+            file?.delete()
+        }
+    }
+
+    @Test
+    fun rollbackReimportKeepsNewManualNamesAndParksConflictingOfflineProfile() = runBlocking {
+        val old = game("rollback/Game").copy(titles = GameTitles(custom = "离线名称"))
+        add(old)
+        val id = linkedTo(old.uri).id
+        remove(old)
+        GameLibraryRepository.flushPrefsMirrorForTest(context)
+
+        // 模拟回退至仅有名称的测试版，重新扫描同一路径并写入新的手动译名。
+        val edited = old.copy(titles = GameTitles(localized = mapOf(
+            GameTitleLanguage.ENGLISH to GameLocalizedTitle("First", "New edit", "vndb"),
+        )))
+        val db = GameLibraryDatabase.get(context)
+        db.openHelper.writableDatabase.execSQL("DELETE FROM game_dossiers")
+        db.gameLibraryDao().upsertGames(listOf(GameEntity.from(edited, 1, 2)))
+        db.gameLibraryDao().insertTitles(edited.titles.rows(edited.uri))
+        GameLibraryRepository.resetMigrationForTest(false)
+        GameLibraryFacade.resetCachesForTest()
+        GameLibraryRepository.ensureMigrated(context)
+
+        assertEquals(id, linkedTo(edited.uri).id)
+        assertEquals(edited.titles, current(edited.uri).titles)
+        assertEquals(setOf(edited.uri), GameLibraryRepository.searchGameUrisConsistent(context, "New edit"))
+        assertEquals(old.titles, GameDossiers.list(context).single { !it.linked }.game.titles)
+    }
+
+    @Test
+    fun multilingualProfileSurvivesRemovalReattachmentRelinkAndUnlink() = runBlocking {
+        val names = GameTitles(
+            custom = "自定义", language = GameTitleLanguage.ENGLISH, legacy = "升级前",
+            localized = mapOf(
+                GameTitleLanguage.ENGLISH to GameLocalizedTitle("First", "Mine", "nextmoe", alternatives = listOf("Alias")),
+                GameTitleLanguage.JAPANESE to GameLocalizedTitle("原題", source = "vndb"),
+            ),
+        )
+        val original = game("old/Game").copy(titles = names, openTime = 123L)
+        add(original)
+        val id = linkedTo(original.uri).id
+        remove(original)
+        assertEquals(names, GameDossiers.details(context, id).value().dossier.game.titles)
+        GameLibraryFacade.loadRecentGames(context)
+        add(original.copy(titles = GameTitles.Empty, openTime = 0L))
+        assertEquals(names, GameLibraryFacade.loadRecentGames(context).single().titles)
+        assertEquals(names, GameLibraryRepository.loadGames(context).single().titles)
+        remove(original)
+
+        val moved = game("new/Game").copy(titles = GameTitles(custom = "另一份"))
+        add(moved)
+        val other = linkedTo(moved.uri).id
+        val generation = GameLibraryFacade.bindingRevision(moved.uri).entryGeneration
+        val preview = GameDossiers.preview(context, id, moved.uri).value()
+        assertEquals(setOf(DossierField.PROFILE), preview.conflicts)
+        GameDossiers.link(context, id, moved.uri, mapOf(DossierField.PROFILE to DossierSide.DOSSIER), other).value()
+        assertEquals(moved.titles, GameDossiers.details(context, other).value().dossier.game.titles)
+        assertEquals(names, current(moved.uri).titles)
+        assertEquals(names, GameLibraryRepository.loadGames(context).single().titles)
+        assertEquals(setOf(moved.uri), GameLibraryRepository.searchGameUrisConsistent(context, "Alias"))
+        assertNull(GameLibraryFacade.commitCoverUpdate(context, moved.uri, generation) { it.copy(coverUri = "stale") }.game)
+        GameLibraryFacade.editGameTitles(context, moved.uri, GameTitleEdit(null, "排队中的改名", emptyMap()), generation)
+        assertEquals(names, current(moved.uri).titles)
+        val relinked = GameLibraryFacade.bindingRevision(moved.uri).entryGeneration
+        GameDossiers.unlink(context, id).value()
+        assertNotEquals(relinked, GameLibraryFacade.bindingRevision(moved.uri).entryGeneration)
+        assertEquals(GameTitles.Empty, GameLibraryRepository.loadGames(context).single().titles)
+        assertTrue(GameLibraryRepository.searchGameUrisConsistent(context, "Alias").isEmpty())
+        assertEquals(names, GameDossiers.details(context, id).value().dossier.game.titles)
     }
 
     @Test

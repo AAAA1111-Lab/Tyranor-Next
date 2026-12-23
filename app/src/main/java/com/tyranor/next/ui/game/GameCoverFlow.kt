@@ -40,7 +40,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tyranor.next.R
-import com.tyranor.next.core.game.model.GameTitleTags
+import com.tyranor.next.ui.common.libraryTitle
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.theme.PageSecondaryTextColor
@@ -215,7 +215,7 @@ private fun CoverFlowCard(
         cover?.let { bitmap ->
             Image(
                 bitmap = bitmap,
-                contentDescription = game.title,
+                contentDescription = game.libraryTitle(),
                 contentScale = ContentScale.Crop,
                 modifier = reveal.image(Modifier.fillMaxSize()),
             )
@@ -231,7 +231,7 @@ private fun CoverFlowCaption(
     modifier: Modifier = Modifier,
 ) {
     if (game == null) return
-    val displayTitle = if (hideTitleTag) GameTitleTags.stripAll(game.title) else game.title
+    val displayTitle = game.libraryTitle(hideTitleTag)
     val caption = stringResource(R.string.game_cover_flow_caption, game.engine.displayName, displayTitle)
     // 翻到另一张时标题模糊替换
     BlurCrossfade(caption, modifier = modifier, contentAlignment = Alignment.Center) { text ->

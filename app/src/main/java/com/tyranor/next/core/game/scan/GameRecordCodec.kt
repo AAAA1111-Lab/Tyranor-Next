@@ -2,6 +2,7 @@ package com.tyranor.next.core.game.scan
 
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.game.model.GameTitles
 
 /**
  * 旧版 game_scanner prefs 行式格式的编解码：一行一条游戏，字段以 \u0001 分隔。
@@ -11,7 +12,24 @@ internal object GameRecordCodec {
 
     fun serialize(games: List<ScanGame>): String = games.joinToString("\n") { serializeGame(it) }
 
-    fun parse(text: String): List<ScanGame> = text.split("\n").mapNotNull { parseGame(it) }
+    fun parse(text: String, titleBackup: Map<String, ScanGame> = emptyMap()): List<ScanGame> =
+        text.splitToSequence("\r\n", "\n").mapNotNull { line ->
+            val game = parseGame(line) ?: return@mapNotNull null
+            // Only a row without the multilingual extension can have lost it during rollback.
+            val saved = titleBackup[game.uri]
+            if (saved != null && line.count { it == '\u0001' } < 16 && saved.title == game.title &&
+                saved.engine == game.engine && saved.launchTarget == game.launchTarget &&
+                !hasConflictingBinding(saved, game.vndbId, game.bangumiId, game.hikarinagiId, game.nextmoeId)
+            ) game.copy(titles = saved.titles) else game
+        }.toList()
+
+    fun hasConflictingBinding(
+        saved: ScanGame, vndbId: String?, bangumiId: String?, hikarinagiId: String?, nextmoeId: String?,
+    ): Boolean {
+        fun differs(a: String?, b: String?) = !a.isNullOrBlank() && !b.isNullOrBlank() && a != b
+        return differs(vndbId, saved.vndbId) || differs(nextmoeId, saved.nextmoeId) ||
+            differs(bangumiId, saved.bangumiId) || differs(hikarinagiId, saved.hikarinagiId)
+    }
 
     fun serializeGame(g: ScanGame): String {
         // 标题/元数据可能来自 VNDB，含 \n 或 \u0001 会把整个持久化文件解析错乱，需清洗。
@@ -36,6 +54,7 @@ internal object GameRecordCodec {
             clean(g.bangumiId.orEmpty()),
             clean(g.hikarinagiId.orEmpty()),
             clean(g.nextmoeId.orEmpty()),
+            if (g.titles == GameTitles.Empty) "" else clean(g.titles.encode()),
         ).joinToString("\u0001")
     }
 
@@ -59,6 +78,7 @@ internal object GameRecordCodec {
             bangumiId = p.getOrElse(13) { "" }.takeIf { it.isNotBlank() },
             hikarinagiId = p.getOrElse(14) { "" }.takeIf { it.isNotBlank() },
             nextmoeId = p.getOrElse(15) { "" }.takeIf { it.isNotBlank() },
+            titles = if (p.size < 17) GameTitles(legacy = p[0]) else GameTitles.decode(p[16]),
         )
     }
 }

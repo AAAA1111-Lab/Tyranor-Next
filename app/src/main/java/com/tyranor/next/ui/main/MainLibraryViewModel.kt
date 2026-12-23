@@ -15,11 +15,14 @@ import com.tyranor.next.core.game.scan.EngineScanner
 import com.tyranor.next.core.game.scan.SiglusTitleFeedback
 import com.tyranor.next.core.game.scan.Xs35TitleFeedback
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.game.model.GameTitleEdit
+import com.tyranor.next.core.game.scan.GameTitleMigration
 import com.tyranor.next.core.game.save.GameSaveManager
 import com.tyranor.next.core.game.save.sync.SaveSyncError
 import com.tyranor.next.core.game.save.sync.SaveSyncException
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.ui.cover.coverErrorMessage
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -67,6 +70,11 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
     private val appContext = application.applicationContext
     private val stateRevision = AtomicLong(0L)
     private val commands = Channel<PersistenceCommand>(Channel.UNLIMITED)
+    // 手动添加先显示、后登记。紧随其后的编辑在同一 FIFO 中使用登记时分配的代次。
+    private val pendingAdds = ConcurrentHashMap<String, AtomicLong>()
+
+    private fun editGeneration(uri: String): AtomicLong =
+        pendingAdds[uri] ?: AtomicLong(GameLibraryFacade.bindingRevision(uri).entryGeneration)
     private val _uiState = MutableStateFlow(MainLibraryUiState())
     val uiState: StateFlow<MainLibraryUiState> = _uiState.asStateFlow()
 
@@ -136,6 +144,7 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             CoverScrapeTaskManager.gameUpdates.collect { update ->
                 val live = GameLibraryFacade.bindingRevision(update.game.uri)
+                if (live.entryGeneration != update.entryGeneration) return@collect
                 val bindingUnchanged = ScrapedBindingUnchanged(
                     vndb = live.vndb == update.vndbRevision,
                     bangumi = live.bangumi == update.bangumiRevision,
@@ -180,10 +189,11 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
                     null
                 } else if (result != null) {
                     AppLocaleController.wrap(appContext).getString(
-                        R.string.cover_scrape_done,
+                        R.string.cover_batch_result,
                         result.updatedCount,
                         result.skippedCount,
                         result.failedCount,
+                        result.titleCount,
                     )
                 } else {
                     task.error?.coverErrorMessage(appContext)
@@ -199,6 +209,7 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
         refreshFromStorage()
+        enqueuePersistence(stateRevision.get()) { GameTitleMigration.reconcile(appContext) }
         // System4 一次性迁移：旧版本把 System4 游戏存成了 XSYS35（增量扫描不改判）。
         // 只对库中 XSYS35 条目定点重检测（不整库重扫，不重置标题/手动改动、不删除游戏）。
         // 所有目标都得到确定结果（或没有目标）才置位；存在暂不可达 / 读取失败的条目时不置位，
@@ -251,7 +262,7 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
         val before = _uiState.value.games.firstOrNull { it.uri == updated.uri } ?: updated
         val revision = stateRevision.incrementAndGet()
         _uiState.update { MainLibraryStateReducer.replaceGame(it, updated) }
-        persistSingleGameMutation(revision, updated) { current ->
+        persistSingleGameMutation(revision, updated.uri) { current ->
             mergeChangedGameFields(current, before, updated)
         }
     }
@@ -264,51 +275,32 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { MainLibraryStateReducer.applyCoverUpdate(it, source, updated) }
     }
 
-    /** 局部更新标题：仅覆写 `title` 字段，避免异步改名窗口回滚并发封面或绑定变更。 */
-    fun renameGame(uri: String, title: String) {
-        val current = _uiState.value.games.firstOrNull { it.uri == uri } ?: return
+    /** Apply only user-edited fields to the latest row, including any concurrent scrape. */
+    fun renameGame(uri: String, edit: GameTitleEdit) {
+        if (_uiState.value.games.none { it.uri == uri }) return
+        val generation = editGeneration(uri)
         val revision = stateRevision.incrementAndGet()
-        _uiState.update { MainLibraryStateReducer.renameGame(it, uri, title) }
-        persistSingleGameMutation(revision, current.copy(title = title)) { live ->
-            live.copy(title = title)
-        }
+        _uiState.update { MainLibraryStateReducer.editGameTitles(it, uri, edit) }
+        enqueuePersistence(revision) { GameLibraryFacade.editGameTitles(appContext, uri, edit, generation.get()) }
     }
 
     /** 局部更新启动文件：仅覆写 `launchFile` 字段，避免回滚并发封面或绑定变更。 */
     fun updateLaunchFile(uri: String, launchFile: String?) {
-        val current = _uiState.value.games.firstOrNull { it.uri == uri } ?: return
+        if (_uiState.value.games.none { it.uri == uri }) return
         val revision = stateRevision.incrementAndGet()
         _uiState.update { MainLibraryStateReducer.updateLaunchFile(it, uri, launchFile) }
-        persistSingleGameMutation(revision, current.copy(launchFile = launchFile)) { live ->
+        persistSingleGameMutation(revision, uri) { live ->
             live.copy(launchFile = launchFile)
         }
     }
 
     private fun persistSingleGameMutation(
         revision: Long,
-        fallback: ScanGame,
+        uri: String,
         mutate: (ScanGame) -> ScanGame,
     ) {
-        enqueuePersistence(revision) {
-            var persisted = fallback
-            GameLibraryFacade.updateGames(appContext) { games ->
-                games.map { current ->
-                    if (current.uri == fallback.uri) {
-                        mutate(current).also { persisted = it }
-                    } else {
-                        current
-                    }
-                }
-            }
-            GameLibraryFacade.updateRecentGames(appContext) { recent ->
-                recent.map {
-                    if (it.uri == persisted.uri) persisted.copy(openTime = it.openTime) else it
-                }
-            }
-            GameLibraryFacade.updateQuickLaunch(appContext) { quick ->
-                quick.map { if (it.uri == persisted.uri) persisted else it }
-            }
-        }
+        val generation = editGeneration(uri)
+        enqueuePersistence(revision) { GameLibraryFacade.editGame(appContext, uri, generation.get(), transform = mutate) }
     }
 
     /**
@@ -327,11 +319,19 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
     fun addManualGame(game: ScanGame): Boolean {
         if (game.engine != EngineType.ANDROID_APP) return false
         if (_uiState.value.games.any { it.uri == game.uri }) return false
+        val generation = AtomicLong(-1)
+        pendingAdds[game.uri] = generation
         val revision = stateRevision.incrementAndGet()
         _uiState.update { MainLibraryStateReducer.acceptGames(it, it.games + game) }
         enqueuePersistence(revision) {
-            GameLibraryFacade.registerGames(appContext) { games ->
-                if (games.any { it.uri == game.uri }) games else games + game
+            try {
+                GameLibraryFacade.registerGames(appContext, onRegistered = {
+                    generation.set(GameLibraryFacade.bindingRevision(game.uri).entryGeneration)
+                }) { games ->
+                    if (games.any { it.uri == game.uri }) games else games + game
+                }
+            } finally {
+                pendingAdds.remove(game.uri, generation)
             }
         }
         return true
@@ -419,7 +419,10 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
             _uiState.update { it.copy(scanning = true) }
             enqueuePersistence(revision = revision, finishesScan = true) {
                 if (GameLibraryFacade.loadRoots(appContext).isNotEmpty()) {
-                    EngineScanner.rescanLibrary(appContext)
+                    val rescanned = EngineScanner.rescanLibrary(appContext)
+                    // 全量重扫会重建目录标题；在发布快照前重新核对宿主已确认的本地名称。
+                    if (rescanned.any { it.engine == EngineType.SIGLUS }) SiglusTitleFeedback.import(appContext)
+                    if (rescanned.any { it.engine == EngineType.XSYS35 }) Xs35TitleFeedback.import(appContext)
                 }
             }
         }
@@ -577,7 +580,8 @@ class MainLibraryViewModel(application: Application) : AndroidViewModel(applicat
 /** URI 和标题按快照顺序比较，忽略封面、打开时间等元数据。 */
 private fun sameSearchTitles(first: List<ScanGame>, second: List<ScanGame>): Boolean =
     first === second || (first.size == second.size && first.indices.all { index ->
-        first[index].uri == second[index].uri && first[index].title == second[index].title
+        first[index].uri == second[index].uri && first[index].title == second[index].title &&
+            first[index].titles == second[index].titles
     })
 
 /**
@@ -593,6 +597,7 @@ internal data class ScrapedBindingUnchanged(
 
 /** 将用户改动的游戏元数据合并到最新磁盘对象；最近打开时间由游玩记录入口管理。 */
 internal fun mergeChangedGameFields(base: ScanGame, before: ScanGame, updated: ScanGame): ScanGame = base.copy(
+    titles = if (updated.titles != before.titles) updated.titles else base.titles,
     title = if (updated.title != before.title) updated.title else base.title,
     engine = if (updated.engine != before.engine) updated.engine else base.engine,
     launchTarget = if (updated.launchTarget != before.launchTarget) updated.launchTarget else base.launchTarget,
@@ -700,7 +705,7 @@ internal object MainLibraryStateReducer {
         )
     }
 
-    /** 仅局部合并封面及绑定结果（`source == null` 表示自定义封面，不触碰绑定 ID）。 */
+    /** 手选来源回填封面、绑定和在线名称。自定义图片不触碰名称或条目绑定。 */
     fun applyCoverUpdate(state: MainLibraryUiState, source: String?, updated: ScanGame): MainLibraryUiState {
         fun mergeCover(current: ScanGame): ScanGame {
             if (current.uri != updated.uri) return current
@@ -716,6 +721,7 @@ internal object MainLibraryStateReducer {
             return current.copy(
                 coverUri = updated.coverUri,
                 coverSource = updated.coverSource,
+                titles = current.titles.withScraped(updated.titles.localized.filterValues { it.source == source }),
                 vndbId = resolvedId(AppSettingsStore.COVER_SOURCE_VNDB, current.vndbId, updated.vndbId),
                 bangumiId = resolvedId(AppSettingsStore.COVER_SOURCE_BANGUMI, current.bangumiId, updated.bangumiId),
                 hikarinagiId = resolvedId(AppSettingsStore.COVER_SOURCE_HIKARINAGI, current.hikarinagiId, updated.hikarinagiId),
@@ -733,12 +739,12 @@ internal object MainLibraryStateReducer {
             games = games,
             recentGames = recentGames,
             quickLaunch = quickLaunch,
+            searchHitUris = state.searchHitUris?.takeIf { sameSearchTitles(state.games, games) },
         )
     }
 
-    /** 仅局部更新游戏标题，保留并发封面、绑定与最近打开时间。 */
-    fun renameGame(state: MainLibraryUiState, uri: String, title: String): MainLibraryUiState {
-        fun applyRename(game: ScanGame) = if (game.uri == uri) game.copy(title = title) else game
+    fun editGameTitles(state: MainLibraryUiState, uri: String, edit: GameTitleEdit): MainLibraryUiState {
+        fun applyRename(game: ScanGame) = if (game.uri == uri) edit.applyTo(game) else game
         val games = state.games.replaceGameByUri(uri, ::applyRename)
         val recentGames = state.recentGames.replaceGameByUri(uri, ::applyRename)
         val quickLaunch = state.quickLaunch.replaceGameByUri(uri, ::applyRename)
@@ -807,7 +813,10 @@ internal object MainLibraryStateReducer {
     ): MainLibraryUiState {
         fun mergeScraped(current: ScanGame): ScanGame {
             if (current.uri != updated.uri) return current
+            val acceptTitles = bindingUnchanged.vndb && bindingUnchanged.bangumi && bindingUnchanged.hikarinagi &&
+                bindingUnchanged.nextmoe && current.title == updated.title
             return current.copy(
+                titles = if (acceptTitles) current.titles.withScraped(updated.titles.localized) else current.titles,
                 coverUri = updated.coverUri,
                 coverSource = updated.coverSource,
                 // 绑定回填仅在「自落库以来该来源修订号未变」时生效：期间发生过绑定/解绑的
@@ -829,6 +838,7 @@ internal object MainLibraryStateReducer {
             games = games,
             recentGames = recentGames,
             quickLaunch = quickLaunch,
+            searchHitUris = state.searchHitUris?.takeIf { sameSearchTitles(state.games, games) },
         )
     }
 

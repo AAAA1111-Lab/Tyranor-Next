@@ -30,17 +30,27 @@ internal object BangumiCoverService {
     private const val V0_SUBJECT_URL = "https://api.bgm.tv/v0/subjects/"
     private const val LEGACY_SEARCH_URL = "https://api.bgm.tv/search/subject/"
 
-    fun fetchBestCover(context: Context, game: ScanGame): ScanGame? {
+    fun fetchBestCover(
+        context: Context,
+        game: ScanGame,
+        download: Boolean = true,
+        onCandidates: (List<CoverSearchCandidate>) -> Unit = {},
+    ): ScanGame? {
         val boundId = game.bangumiId?.trim().orEmpty()
         if (isSafePathId(boundId)) {
-            fetchSubjectCandidate(boundId, requireCover = true, context = context)?.let { candidate ->
+            fetchSubjectCandidate(boundId, requireCover = false, context = context)?.let { candidate ->
+                onCandidates(listOf(candidate))
+                if (!download) return null
                 downloadCandidateCover(context, game, candidate)?.let { return it }
             }
         }
         val query = cleanTitle(game.title)
         if (query.isBlank()) return null
-        val candidate = searchCandidates(query, 1, requireCover = true, context = context).firstOrNull()
-            ?: return null
+        val candidates = searchCandidates(query, 5, requireCover = false, context = context)
+        onCandidates(candidates)
+        if (!download) return null
+        val candidate = LocalizedTitleResolver.match(game, candidates) ?: candidates.firstOrNull() ?: return null
+        if (boundId.isNotBlank() && candidate.id != boundId) return null
         return downloadCandidateCover(context, game, candidate)
     }
 
@@ -49,10 +59,11 @@ internal object BangumiCoverService {
         game: ScanGame,
         candidate: CoverSearchCandidate,
     ): ScanGame? {
-        val cover = CoverImageCache.download(
+        if (candidate.coverUrl.isBlank()) return null
+        val cover = CoverImageCache.downloadForBinding(
             context,
             candidate.coverUrl,
-            "bangumi_${stableKey(game.uri)}",
+            game.uri,
             source = AppSettingsStore.COVER_SOURCE_BANGUMI,
         ) ?: return null
         return game.copy(
@@ -207,6 +218,7 @@ internal object BangumiCoverService {
             // 条目 id 随候选携带，绑定后写入游戏库供游玩状态同步使用
             bangumiId = id,
             metadataTitle = title.trim().ifBlank { null },
+            names = LocalizedTitleResolver.bangumi(name, nameCn),
         )
     }
 

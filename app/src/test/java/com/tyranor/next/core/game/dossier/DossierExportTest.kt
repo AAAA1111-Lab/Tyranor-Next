@@ -1,6 +1,7 @@
 package com.tyranor.next.core.game.dossier
 
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.notes.GameNotes
 import com.tyranor.next.core.game.playtime.PlaytimeDay
@@ -25,6 +26,7 @@ class DossierExportTest {
     private val game = ScanGame(
         title = "离线游戏", uri = "/storage/emulated/0/games/gone", engine = EngineType.ONS, launchTarget = "arc.nsa",
         vndbId = "v7", launchFile = "0.txt", openTime = 1_000L,
+        titles = GameTitles(custom = "收藏名"),
     )
 
     private fun export(content: DossierExport): Map<String, ByteArray> {
@@ -63,6 +65,7 @@ class DossierExportTest {
         val manifest = JSONObject(entries.getValue("dossier.json").decodeToString())
         assertEquals("id", manifest.getString("id"))
         assertEquals("离线游戏", manifest.getString("title"))
+        assertEquals("收藏名", manifest.getJSONObject("titles").getString("custom"))
         assertEquals("0.txt", manifest.getString("launch_file"))
         assertEquals("v7", manifest.getJSONObject("bindings").getString("vndb"))
         assertEquals(60_000L, manifest.getLong("playtime_ms"))

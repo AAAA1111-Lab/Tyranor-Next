@@ -1,5 +1,11 @@
 package com.tyranor.next.ui.game
 
+import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.game.model.GameLocalizedTitle
+import com.tyranor.next.core.game.model.GameTitleLanguage
+import com.tyranor.next.core.game.model.GameTitles
+import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.game.model.displayTitle
 import com.tyranor.next.core.game.notes.CoverFrame
 import com.tyranor.next.core.game.notes.NotesCardAccent
 import com.tyranor.next.core.game.notes.NotesCardOptions
@@ -19,6 +25,19 @@ import java.util.Locale
 class ShareSamplesTest {
     private val zone = ZoneId.of("Asia/Shanghai")
     private val today = LocalDate.of(2026, 11, 28)
+
+    @Test
+    fun shareSubtitleFollowsTitleLanguageInBothDirectionsWithoutDuplicatingLocalOrWorkName() {
+        val zh = GameTitleLanguage.SIMPLIFIED
+        val game = ScanGame("[Demo] 星空の手紙", "file:///game", EngineType.ONS, "0.txt",
+            titles = GameTitles(localized = mapOf(zh to GameLocalizedTitle(scraped = "星空来信"))))
+        val local = game.displayTitle(GameTitleLanguage.ORIGINAL, hideTags = true)
+        val translated = game.displayTitle(zh, hideTags = true)
+        assertEquals("星空の手紙", game.shareSubtitle(translated, null))
+        assertEquals(null, game.shareSubtitle(local, " 星空の手紙 "))
+        assertEquals("A Letter", game.shareSubtitle(local, "A Letter"))
+        assertEquals("星空の手紙", game.shareSubtitle(translated, "A Letter"))
+    }
 
     @Test
     fun samplePlaytimeSummaryIsNonEmptyAndStrictlyInThePast() {

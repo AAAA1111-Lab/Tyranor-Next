@@ -11,13 +11,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 游戏库 Room Migration（v2→v6）与实体映射的 JVM 校验：
+ * 游戏库 Room Migration（v2→v9）与实体映射的 JVM 校验：
  * 1. 验证 MIGRATION_2_3 / 3_4 / 4_5 / 5_6 精确执行新增绑定列与索引的 DDL（真机真实 SQLite 迁移见
  *    `androidTest/.../GameLibraryDatabaseDeviceMigrationTest.kt`）；
  * 2. 校验导出 schema (2/3/4/5/6.json) 列定义、索引、setupQueries identityHash 与版次；
  * 3. 验证 GameEntity.from() ↔ toModel() 双向无损保留全部远端绑定字段与元数据。
  */
 class GameLibraryDatabaseMigrationTest {
+
+    private fun emptyCursor() = Proxy.newProxyInstance(
+        android.database.Cursor::class.java.classLoader, arrayOf(android.database.Cursor::class.java),
+    ) { _, method, _ -> if (method.name in setOf("moveToFirst", "moveToNext")) false else null } as android.database.Cursor
 
     @Test
     fun explicitMigrationsCoverExportedSchemaDeltas() {
@@ -33,7 +37,7 @@ class GameLibraryDatabaseMigrationTest {
                 if (method.name == "execSQL" && args != null && args.isNotEmpty()) {
                     sqls.add(args[0] as String)
                 }
-                null
+                if (method.name == "query") emptyCursor() else null
             } as SupportSQLiteDatabase
             migration.migrate(db)
             return sqls
@@ -44,6 +48,7 @@ class GameLibraryDatabaseMigrationTest {
             Triple(GameLibraryDatabase.MIGRATION_3_4, readSchemaJson("3.json"), readSchemaJson("4.json")),
             Triple(GameLibraryDatabase.MIGRATION_4_5, readSchemaJson("4.json"), readSchemaJson("5.json")),
             Triple(GameLibraryDatabase.MIGRATION_5_6, readSchemaJson("5.json"), readSchemaJson("6.json")),
+            Triple(GameLibraryDatabase.MIGRATION_8_9, readSchemaJson("8.json"), readSchemaJson("9.json")),
         )
         steps.forEach { (migration, fromSchema, toSchema) ->
             assertEquals(fromSchema.getJSONObject("database").getInt("version"), migration.startVersion)
@@ -84,9 +89,7 @@ class GameLibraryDatabaseMigrationTest {
     @Test
     fun dossierKeySplitRebuildsTheExportedTable() {
         val sqls = mutableListOf<String>()
-        val empty = Proxy.newProxyInstance(
-            android.database.Cursor::class.java.classLoader, arrayOf(android.database.Cursor::class.java),
-        ) { _, method, _ -> if (method.name == "moveToNext") false else null } as android.database.Cursor
+        val empty = emptyCursor()
         val db = Proxy.newProxyInstance(
             SupportSQLiteDatabase::class.java.classLoader, arrayOf(SupportSQLiteDatabase::class.java),
         ) { _, method, args ->

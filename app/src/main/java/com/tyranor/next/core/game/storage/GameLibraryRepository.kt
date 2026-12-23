@@ -5,11 +5,17 @@ import com.tyranor.next.core.diagnostics.AppDiagnostics
 import android.content.Context
 import android.util.Log
 import androidx.room.withTransaction
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.dossier.DossierBackupCodec
 import com.tyranor.next.core.game.dossier.DossierLedger
+import com.tyranor.next.core.game.dossier.DossierPresence
 import com.tyranor.next.core.game.dossier.GameDossiers
+import com.tyranor.next.core.game.dossier.compareProfiles
+import com.tyranor.next.core.game.dossier.dossierFolderName
+import com.tyranor.next.core.game.dossier.managedCoverFile
 import com.tyranor.next.core.game.model.GameSortKeys
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.scan.GameRecordCodec
 import com.tyranor.next.core.game.scan.GameRootMatcher
@@ -17,6 +23,8 @@ import com.tyranor.next.core.process.AppProcess
 import com.tyranor.next.core.settings.AppStorageNames
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,8 +59,10 @@ object GameLibraryRepository {
     private const val LEGACY_KEY_GAMES = "scan_games"
     private const val LEGACY_KEY_RECENT = "recent_games"
     private const val LEGACY_KEY_QUICK = "quick_launch"
+    private const val TITLE_BACKUP = "game_titles_v7"
     /** 档案镜像：库文件不参与系统备份，旧版本回滚也会重建库，永久 id 靠它保留。 */
     private const val KEY_DOSSIERS = "game_dossiers"
+    private const val KEY_DOSSIER_TITLES = "game_dossier_titles_v9"
     private const val KEY_MIGRATION_FLAG = "storage_migration_v1_done"
 
     /** prefs 镜像防抖窗口：批量刮削期间多次单行更新合并为一次整库镜像写。 */
@@ -157,13 +167,16 @@ object GameLibraryRepository {
             val plan = LegacyGameLibraryImportPlan.build(
                 rootsText = prefs.getString(LEGACY_KEY_ROOTS, null),
                 gamesText = prefs.getString(LEGACY_KEY_GAMES, null),
+                titleBackupText = prefs.getString(TITLE_BACKUP, null),
                 recentText = prefs.getString(LEGACY_KEY_RECENT, null),
                 quickText = prefs.getString(LEGACY_KEY_QUICK, null),
                 now = System.currentTimeMillis(),
                 isGameUnderRoot = GameRootMatcher::isGameUnderRoot,
             )
             dao.insertRootsIfAbsent(plan.roots)
+            val existing = dao.getGamesChunked(plan.games.map { it.uri }).mapTo(hashSetOf()) { it.uri }
             dao.insertGamesIfAbsent(plan.games)
+            dao.insertTitles(plan.titles.filterNot { it.gameUri in existing })
             dao.clearQuickLaunch()
             if (plan.quickLaunch.isNotEmpty()) dao.insertQuickLaunchIfAbsent(plan.quickLaunch)
         }
@@ -177,13 +190,42 @@ object GameLibraryRepository {
         val db = GameLibraryDatabase.get(context)
         db.withTransaction {
             val dossiers = db.gameDossierDao()
-            val games = db.gameLibraryDao().getAllGames().map { it.toModel() }
+            val library = db.gameLibraryDao()
+            val entries = library.libraryWithTitles()
+            val games = entries.map { it.toModel() }
+            val now = System.currentTimeMillis()
             if (dossiers.count() == 0) {
-                val restored = DossierBackupCodec.decode(prefs.getString(KEY_DOSSIERS, null))
+                val restored = DossierBackupCodec.decode(prefs.getString(KEY_DOSSIERS, null), dossierTitleBackup(context))
                     .map { DossierBackupCodec.reconcile(it, games) }
                 if (restored.isNotEmpty()) dossiers.upsert(restored)
             }
-            DossierLedger.onAdded(dossiers, games, System.currentTimeMillis())
+            // 回退到旧版本时可能重新入库。仅有登记会用空白条目覆盖离线档案的译名。
+            val detached = dossiers.detached().filter { it.reattachUri != null }.associateBy { it.reattachUri }
+            val registered = games.mapIndexed { index, game ->
+                val row = detached[game.uri]?.takeIf { DossierLedger.canReattach(it, game) } ?: return@mapIndexed game
+                fun managed(uri: String) = managedCoverFile(context, uri) != null
+                val saved = row.toModel()
+                val presence = compareProfiles(saved, game, ::managed, ::dossierFolderName)
+                // 回退期间也可能编辑过资料。保留当前游戏的修改，旧资料另存供手动选择；
+                // 原档案的 id、各项数据键和待办仍按同路径接回，不复制或搬动存档。
+                if (presence == DossierPresence.CONFLICT) {
+                    val id = DossierLedger.newId()
+                    val other = GameDossierEntity.create(
+                        id, saved.copy(launchFile = null, openTime = 0), now, boundUri = null,
+                        keys = GameKeys.of(dossierDataKey(id)), detachedAt = now,
+                    ).copy(replacedBy = row.dossierId)
+                    dossiers.upsert(listOf(other))
+                }
+                val restored = when (presence) {
+                    DossierPresence.GAME_ONLY, DossierPresence.CONFLICT -> game.copy(
+                        launchFile = game.launchFile ?: saved.launchFile, openTime = maxOf(game.openTime, saved.openTime),
+                    )
+                    else -> DossierLedger.restoreProfile(game, row, coverUsable = ::managed)
+                }
+                if (restored != game) library.replaceProfile(entries[index].game, restored, now)
+                restored
+            }
+            DossierLedger.onAdded(dossiers, registered, now)
         }
         publishDataKeys(context)
     }
@@ -196,12 +238,19 @@ object GameLibraryRepository {
 
     suspend fun loadGames(context: Context): List<ScanGame> = withContext(Dispatchers.IO) {
         ensureMigrated(context)
-        dao(context).getAllGames().map { it.toModel() }
+        dao(context).libraryWithTitles().map { it.toModel() }
     }
 
     /** 档案镜像是否已经写过；升级后的首次启动需要补写一次。 */
     internal fun hasDossierMirror(context: Context): Boolean =
-        context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE).contains(KEY_DOSSIERS)
+        context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE).let {
+            it.contains(KEY_DOSSIERS) && it.contains(KEY_DOSSIER_TITLES)
+        }
+
+    internal fun dossierTitleBackup(context: Context): Map<String, ScanGame> {
+        val prefs = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+        return DossierBackupCodec.decodeTitles(prefs.getString(KEY_DOSSIER_TITLES, null))
+    }
 
     /** 全部档案的最新状态，晚于已排队的库写入；用于条目进库时接回资料或分配数据键。 */
     internal suspend fun loadDossiersAfterWrites(context: Context): List<GameDossierEntity> =
@@ -223,6 +272,11 @@ object GameLibraryRepository {
         writeMutex.withLock { loadGames(context) }
     }
 
+    internal suspend fun referencesCoverAfterWrites(context: Context, uri: String): Boolean =
+        withContext(writeDispatcher) {
+            writeMutex.withLock { dao(context).referencesCover(uri) }
+        }
+
     /** 权威差量落库：变更行单行 upsert（保留首次发现时间），消失行删除（级联清理快捷启动）。 */
     suspend fun applyDiff(context: Context, previous: List<ScanGame>, updated: List<ScanGame>) =
         withContext(Dispatchers.IO) {
@@ -240,22 +294,32 @@ object GameLibraryRepository {
                 val dao = dao(context)
                 val dossiers = db.gameDossierDao()
                 // 快照取库内现有行，删除后仍能恢复最后一次的封面、绑定和启动文件。
-                DossierLedger.onRemoved(dossiers, dao.getGamesChunked(removed).map { it.toModel() }, now)
+                DossierLedger.onRemoved(dossiers, dao.dossierSnapshots(removed), now)
                 removed.chunked(SQL_CHUNK_SIZE).forEach { dao.deleteGamesByUris(it) }
                 if (changed.isNotEmpty()) {
                     // 首次发现时间取自现有行；扫描根归属在事务内按当前 roots 解析。
-                    val existing = dao.getGamesChunked(changed.map { it.uri }).associateBy { it.uri }
+                    val existing = changed.chunked(SQL_CHUNK_SIZE).flatMap { chunk ->
+                        dao.gamesWithTitles(chunk.map { it.uri })
+                    }.associateBy { it.game.uri }
                     val rootUris = dao.getRoots().map { it.uri }
                     dao.upsertGames(
                         changed.map { game ->
                             GameEntity.from(
                                 game,
-                                discoveredAt = existing[game.uri]?.discoveredAt ?: now,
+                                discoveredAt = existing[game.uri]?.game?.discoveredAt ?: now,
                                 updatedAt = now,
                                 rootUri = rootUris.firstOrNull { GameRootMatcher.isGameUnderRoot(it, game.uri) },
                             )
                         },
                     )
+                    // 上一次乐观写入可能已回滚，不能据缓存跳过实际缺失的译名。
+                    val edited = changed.filter { game ->
+                        existing[game.uri]?.toModel()?.titles?.localized.orEmpty() != game.titles.localized
+                    }
+                    edited.chunked(SQL_CHUNK_SIZE).forEach { chunk ->
+                        dao.clearTitles(chunk.map { it.uri })
+                        dao.insertTitles(chunk.flatMap { it.titles.rows(it.uri) })
+                    }
                     val fresh = changed.filter { it.uri !in existing }
                     added = fresh.isNotEmpty()
                     DossierLedger.onAdded(dossiers, fresh, now)
@@ -275,19 +339,22 @@ object GameLibraryRepository {
         hikarinagiId: String?,
         nextmoeId: String?,
         metadataTitle: String?,
+        changedTitles: GameTitles? = null,
     ): Boolean = withContext(Dispatchers.IO) {
         ensureMigrated(context)
-        dao(context).updateCover(
-            uri,
-            coverUri,
-            coverSource,
-            vndbId,
-            bangumiId,
-            hikarinagiId,
-            nextmoeId,
-            metadataTitle,
-            System.currentTimeMillis(),
-        ) > 0
+        val dao = dao(context)
+        GameLibraryDatabase.get(context).withTransaction {
+            val updated = dao.updateCover(
+                uri, coverUri, coverSource, vndbId, bangumiId, hikarinagiId, nextmoeId,
+                metadataTitle, System.currentTimeMillis(),
+            ) > 0
+            if (updated && changedTitles != null) {
+                dao.clearTitles(listOf(uri))
+                dao.insertTitles(changedTitles.rows(uri))
+                dao.updateTitleKeys(uri, changedTitles.searchKey().ifEmpty { null })
+            }
+            updated
+        }
     }
 
     /** 最近打开列表：games.last_opened_at 的派生视图（方案 4.1），替代旧 recent_games 快照。 */
@@ -296,7 +363,7 @@ object GameLibraryRepository {
         limit: Int = GameLibraryDao.RECENT_LIMIT,
     ): List<ScanGame> = withContext(Dispatchers.IO) {
         ensureMigrated(context)
-        dao(context).getRecentGames(limit).map { it.toModel() }
+        dao(context).recentWithTitles(limit).map { it.toModel() }
     }
 
     /** 从最近打开列表移除：派生视图写 0 即移除。 */
@@ -381,7 +448,7 @@ object GameLibraryRepository {
             val dao = dao(context)
             dao.deleteRoot(rootKey)
             DossierLedger.onRemoved(
-                db.gameDossierDao(), dao.getGamesChunked(gameUris).map { it.toModel() }, System.currentTimeMillis(),
+                db.gameDossierDao(), dao.dossierSnapshots(gameUris), System.currentTimeMillis(),
             )
             gameUris.chunked(SQL_CHUNK_SIZE).forEach { dao.deleteGamesByUris(it) }
         }
@@ -393,7 +460,7 @@ object GameLibraryRepository {
     /** 快捷启动为 games 的关联视图（JOIN）；槽位顺序即旧列表顺序。 */
     suspend fun loadQuickLaunch(context: Context): List<ScanGame> = withContext(Dispatchers.IO) {
         ensureMigrated(context)
-        dao(context).getQuickLaunchGames().map { it.toModel() }
+        dao(context).quickWithTitles().map { it.toModel() }
     }
 
     suspend fun replaceQuickLaunch(context: Context, orderedUris: List<String>) = withContext(Dispatchers.IO) {
@@ -462,33 +529,93 @@ object GameLibraryRepository {
     }
 
     private data class MirrorSnapshot(
-        val games: List<GameEntity>,
+        val games: List<GameWithTitles>,
         val roots: List<String>,
-        val recent: List<GameEntity>,
-        val quick: List<GameEntity>,
+        val recent: List<GameWithTitles>,
+        val quick: List<GameWithTitles>,
         val dossiers: List<GameDossierEntity>,
     )
 
-    private suspend fun writePrefsMirror(context: Context) {
+    /** v6 回退导入为目录与条目写入同一个 now。若条目晚于所属目录才出现，不能回放旧名称。 */
+    internal fun restoreTitleBackup(context: Context, db: SupportSQLiteDatabase, offline: Map<String, ScanGame>) {
+        val prefs = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+        val text = prefs.getString(TITLE_BACKUP, null).orEmpty()
+        val mirror = prefs.getString(LEGACY_KEY_GAMES, null).orEmpty()
+        val backup = GameRecordCodec.parse(text).associateBy { it.uri }
+        val saved = GameRecordCodec.parse(mirror, backup).filter { it.uri in backup }.associateBy { it.uri }
+        if (saved.isEmpty() && offline.isEmpty()) return
+        db.query("SELECT g.uri, g.title, g.engine, g.launch_target, g.vndb_id, g.bangumi_id, g.hikarinagi_id, g.nextmoe_id, " +
+            "d.dossier_id, r.added_at, g.discovered_at FROM games g LEFT JOIN scan_roots r ON r.uri = g.root_uri " +
+            "LEFT JOIN game_dossiers d ON d.bound_uri = g.uri").use { rows ->
+            while (rows.moveToNext()) {
+                val uri = rows.getString(0)
+                // v8 可能已将原离线档案接回。此时核对永久 id，而非仅从发现时间推断旧条目。
+                val reattached = if (rows.isNull(8)) null else offline[rows.getString(8)]
+                if (reattached == null && rows.getLong(9) > 0 && rows.getLong(10) > rows.getLong(9)) continue
+                val game = reattached ?: saved[uri] ?: continue
+                if (game.uri != uri || game.title != rows.getString(1) || game.engine.name != rows.getString(2) ||
+                    game.launchTarget != rows.getString(3)
+                ) continue
+                // v6 的主库可能比两份防抖镜像更新；即使中间镜像没有绑定也要核对原备份。
+                fun conflicts(row: ScanGame) = GameRecordCodec.hasConflictingBinding(
+                    row, rows.getString(4), rows.getString(5), rows.getString(6), rows.getString(7),
+                )
+                if (conflicts(game) || (reattached == null && conflicts(backup.getValue(uri)))) continue
+                val titles = game.titles
+                db.execSQL(
+                    "UPDATE games SET custom_title=?, title_language=?, legacy_title=?, title_alias_keys=? WHERE uri=?",
+                    arrayOf(titles.custom, titles.language?.code, titles.legacy, titles.searchKey(), game.uri),
+                )
+                for (row in titles.rows(game.uri)) {
+                    db.execSQL(
+                        "INSERT INTO game_localized_titles(game_uri, language, scraped_title, manual_title, source, migrated) VALUES(?,?,?,?,?,?)",
+                        arrayOf<Any?>(row.gameUri, row.language, row.scraped, row.manual, row.source, if (row.migrated) 1 else 0),
+                    )
+                }
+            }
+        }
+    }
+
+    /** 手动编辑或选名才等待镜像；Room 已提交时，镜像故障只能安排重试，不能回滚主库。 */
+    private suspend fun commitTitleMirror(context: Context): Boolean {
+        synchronized(mirrorLock) {
+            mirrorJob?.cancel()
+            mirrorJob = null
+        }
+        try {
+            writePrefsMirror(context, durable = true)
+            return true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            AppDiagnostics.record(AppDiagnosticOperation.GAME_LIBRARY, "WRITE_MIRROR", error = failure)
+            return false
+        }
+    }
+
+    private suspend fun writePrefsMirror(context: Context, durable: Boolean = false) {
         val db = GameLibraryDatabase.get(context)
         val dao = db.gameLibraryDao()
         val snapshot = db.withTransaction {
             MirrorSnapshot(
-                games = dao.getAllGames(),
+                games = dao.libraryWithTitles(),
                 roots = dao.getRoots().map { it.uri },
-                recent = dao.getRecentGames(GameLibraryDao.RECENT_LIMIT),
-                quick = dao.getQuickLaunchGames(),
+                recent = dao.recentWithTitles(GameLibraryDao.RECENT_LIMIT),
+                quick = dao.quickWithTitles(),
                 dossiers = db.gameDossierDao().all(),
             )
         }
+        val games = snapshot.games.map { it.toModel() }
         val prefs = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-        prefs.edit()
+        val editor = prefs.edit()
+            .putString(TITLE_BACKUP, GameRecordCodec.serialize(games.filter { it.titles != GameTitles.Empty }))
             .putString(LEGACY_KEY_ROOTS, snapshot.roots.joinToString("\n"))
-            .putString(LEGACY_KEY_GAMES, GameRecordCodec.serialize(snapshot.games.map { it.toModel() }))
+            .putString(LEGACY_KEY_GAMES, GameRecordCodec.serialize(games))
             .putString(LEGACY_KEY_RECENT, GameRecordCodec.serialize(snapshot.recent.map { it.toModel() }))
             .putString(LEGACY_KEY_QUICK, GameRecordCodec.serialize(snapshot.quick.map { it.toModel() }))
             .putString(KEY_DOSSIERS, DossierBackupCodec.encode(snapshot.dossiers))
-            .apply()
+            .putString(KEY_DOSSIER_TITLES, DossierBackupCodec.encodeTitles(snapshot.dossiers))
+        if (durable) check(editor.commit()) else editor.apply()
     }
 
     // ============ 缓存门面接入 ============
@@ -508,11 +635,24 @@ object GameLibraryRepository {
      * 成功后追加防抖 prefs 镜像。
      */
     fun post(context: Context, block: suspend (Context) -> Unit) {
+        postWithReceipt(context, block = block)
+    }
+
+    /** 在缓存锁内排队、锁外等候；失败时先使乐观缓存失效，再交付失败回执。 */
+    internal fun postWithReceipt(
+        context: Context,
+        mirrorTitlesNow: Boolean = false,
+        block: suspend (Context) -> Unit,
+    ): Deferred<Boolean> {
         val app = context.applicationContext
-        writeScope.launch {
+        return writeScope.async {
             try {
-                writeMutex.withLock { block(app) }
-                schedulePrefsMirror(app)
+                val mirrored = writeMutex.withLock {
+                    block(app)
+                    mirrorTitlesNow && commitTitleMirror(app)
+                }
+                if (!mirrored) schedulePrefsMirror(app)
+                true
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
@@ -520,6 +660,7 @@ object GameLibraryRepository {
                 Log.e(TAG, "Game library persistence failed", t)
                 // 缓存已指向未落库的新状态：丢弃之，下次读取回源 DB，避免分叉永不自愈
                 runCatching { onPersistFailure?.invoke() }
+                false
             }
         }
     }
@@ -573,6 +714,10 @@ object GameLibraryRepository {
     }
 
     /** IN 查询分片，规避旧系统（SQLite <3.32）999 绑定变量上限。 */
+    /** 随后删除主行会级联删除译名，必须先在同一个事务内读取整份资料。 */
+    private suspend fun GameLibraryDao.dossierSnapshots(uris: Collection<String>): List<ScanGame> =
+        uris.chunked(SQL_CHUNK_SIZE).flatMap { chunk -> gamesWithTitles(chunk).map { it.toModel() } }
+
     private suspend fun GameLibraryDao.getGamesChunked(uris: Collection<String>): List<GameEntity> =
         uris.chunked(SQL_CHUNK_SIZE).flatMap { chunk -> getGamesByUris(chunk) }
 

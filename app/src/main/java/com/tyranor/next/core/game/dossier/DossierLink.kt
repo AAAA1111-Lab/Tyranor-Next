@@ -2,6 +2,7 @@ package com.tyranor.next.core.game.dossier
 
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.model.GameSortKeys
+import com.tyranor.next.core.game.model.GameTitles
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.storage.GameDossierEntity
 import com.tyranor.next.core.game.storage.GameKeys
@@ -31,6 +32,7 @@ data class DossierLinkPreview(
     val savesHeld: Boolean,
     /** 档案还挂在路径失效的旧条目上，关联后旧条目移出游戏库。 */
     val removesOldEntry: Boolean = false,
+    val dossierTitles: GameTitles = GameTitles.Empty,
 ) {
     val engineDiffers: Boolean get() = dossierEngine != EngineType.UNKNOWN && dossierEngine != game.engine
 }
@@ -114,7 +116,9 @@ internal class DossierLinkPlan(
 
     /** 关联后库条目的资料。设置和启动文件属于同一项，跟随设置的选择。 */
     fun mergedProfile(dossier: GameDossierEntity, game: ScanGame, coverUsable: (String) -> Boolean): ScanGame {
-        val saved = DossierLedger.restoreProfile(game, dossier, coverUsable)
+        val saved = DossierLedger.restoreProfile(
+            game, dossier, replace = presence[DossierField.PROFILE] == DossierPresence.CONFLICT, coverUsable = coverUsable,
+        )
         // 绑定和封面相同时仍恢复档案里的游戏名。
         val restores = takesDossier(DossierField.PROFILE) || presence[DossierField.PROFILE] == DossierPresence.SAME
         val profile = if (restores) saved else game
@@ -150,6 +154,7 @@ private data class DossierProfile(
     val metadataTitle: String?,
     val cover: String?,
     val customTitle: String?,
+    val titles: GameTitles,
 )
 
 /**
@@ -166,8 +171,12 @@ internal fun compareProfiles(
         val bindings = listOf(target.vndbId, target.bangumiId, target.hikarinagiId, target.nextmoeId)
         val cover = target.coverUri?.takeIf(managedCover)
         val title = target.title.takeIf { it.isNotBlank() && dossier.title != game.title && it != folderOf(target.uri) }
-        if (cover == null && title == null && bindings.all { it.isNullOrBlank() }) return null
-        return DossierProfile(bindings, target.metadataTitle, cover, title)
+        // 升级时统一保留的目录名不等于玩家改过名，仍按默认名称处理。
+        val titles = target.titles.let { names ->
+            if (names.legacy == target.title && target.title == folderOf(target.uri)) names.copy(legacy = null) else names
+        }
+        if (cover == null && title == null && bindings.all { it.isNullOrBlank() } && titles == GameTitles.Empty) return null
+        return DossierProfile(bindings, target.metadataTitle, cover, title, titles)
     }
     val saved = profile(dossier)
     val live = profile(game)
@@ -185,7 +194,7 @@ internal fun sameDossierProfile(first: ScanGame, second: ScanGame): Boolean {
         game.title, game.coverUri, game.coverSource, game.vndbId, game.bangumiId, game.hikarinagiId, game.nextmoeId,
         game.metadataTitle, game.launchFile,
     ).map { it.orEmpty() }
-    return fields(first) == fields(second)
+    return first.titles == second.titles && fields(first) == fields(second)
 }
 
 internal fun matchDossier(game: ScanGame, dossier: ScanGame, folderOf: (String) -> String): DossierMatch {
@@ -193,7 +202,7 @@ internal fun matchDossier(game: ScanGame, dossier: ScanGame, folderOf: (String) 
     if (same(game.vndbId, dossier.vndbId) || same(game.bangumiId, dossier.bangumiId) ||
         same(game.hikarinagiId, dossier.hikarinagiId) || same(game.nextmoeId, dossier.nextmoeId)
     ) return DossierMatch.SAME_WORK
-    fun names(target: ScanGame) = listOfNotNull(target.title, target.metadataTitle, folderOf(target.uri))
+    fun names(target: ScanGame) = (listOfNotNull(target.title, target.metadataTitle, folderOf(target.uri)) + target.titles.aliases)
         .map(GameSortKeys::titleKey).filter { it.isNotBlank() }.toSet()
     return if (names(game).any { it in names(dossier) }) DossierMatch.SAME_NAME else DossierMatch.NONE
 }

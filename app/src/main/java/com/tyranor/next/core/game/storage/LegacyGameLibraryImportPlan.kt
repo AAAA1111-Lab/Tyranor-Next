@@ -17,6 +17,7 @@ internal object LegacyGameLibraryImportPlan {
         val roots: List<ScanRootEntity>,
         val games: List<GameEntity>,
         val quickLaunch: List<QuickLaunchEntity>,
+        val titles: List<GameLocalizedTitleEntity>,
     )
 
     fun build(
@@ -25,6 +26,7 @@ internal object LegacyGameLibraryImportPlan {
         recentText: String?,
         quickText: String?,
         now: Long,
+        titleBackupText: String? = null,
         isGameUnderRoot: (rootUri: String, gameUri: String) -> Boolean,
     ): Plan {
         // 与 GameLibraryFacade.saveRoot 相同的规范化：去首尾空白与尾部「/」，避免
@@ -39,7 +41,8 @@ internal object LegacyGameLibraryImportPlan {
         val rootUris = roots.map { it.uri }
 
         // 单条 parse 失败只跳过该条，不中断全局迁移（方案 9.2）。
-        val scannedGames = GameRecordCodec.parse(gamesText.orEmpty())
+        val backup = GameRecordCodec.parse(titleBackupText.orEmpty()).associateBy { it.uri }
+        val scannedGames = GameRecordCodec.parse(gamesText.orEmpty(), backup)
         val recentOpenTimes = GameRecordCodec.parse(recentText.orEmpty())
             .associate { it.uri to it.openTime }
         val games = scannedGames.map { game ->
@@ -56,6 +59,6 @@ internal object LegacyGameLibraryImportPlan {
             .take(GameLibraryDao.MAX_QUICK_LAUNCH)
             .mapIndexed { index, uri -> QuickLaunchEntity(gameUri = uri, slotIndex = index, updatedAt = now) }
 
-        return Plan(roots, games, quickLaunch)
+        return Plan(roots, games, quickLaunch, scannedGames.flatMap { it.titles.rows(it.uri) })
     }
 }

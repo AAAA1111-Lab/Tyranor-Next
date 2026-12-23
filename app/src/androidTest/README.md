@@ -106,12 +106,15 @@ PowerShell 构建时先设 `$env:TYRANOR_APPLICATION_ID = 'com.tyranor.next.perf
 
 ## 游戏档案回归
 
+`GameLibraryDatabaseDeviceMigrationTest` 用独立数据库验证 v6、档案版 v7、多语言版 v7 和 v8 升级至 v9，覆盖旧名保护、译名子表、快捷启动和档案数据键。`GameDossierDeviceTest` 还验证离库接回、回退后重新改名、换绑时旧刮削与排队改名失效，以及解除关联后搜索键清理。
+
 `GameDossierDeviceTest` 用真实 Room、SharedPreferences 与文件系统覆盖升级建档、旧版本数据原样读取、同路径换引擎与删除隔离、备份恢复、移除后重新关联、同路径自动接回、冲突选择、解除关联、失效路径、导出与删除，以及内部私有目录存档（Kirikiri、CMVS）经符号链接路径的收取与放回。测试会清空应用数据，只在隔离包 `com.tyranor.next.dossiertest` 中运行，并需要「所有文件访问」；条件不足时跳过，不计入通过数量。游戏文件是占位夹具，不证明引擎兼容性。需要检查界面时，单独运行 `#seedUiFixture` 并加 `-e dossier_ui_fixture true`，数据会保留在隔离包里。
 
 ```bash
 TYRANOR_APPLICATION_ID=com.tyranor.next.dossiertest ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
 # 核对并分别安装上述两个 APK 后执行
 adb -s '<serial>' shell appops set com.tyranor.next.dossiertest MANAGE_EXTERNAL_STORAGE allow
+adb -s '<serial>' shell am instrument -w -r -e class com.tyranor.next.core.game.storage.GameLibraryDatabaseDeviceMigrationTest com.tyranor.next.dossiertest.test/androidx.test.runner.AndroidJUnitRunner
 adb -s '<serial>' shell am instrument -w -r -e class com.tyranor.next.core.game.dossier.GameDossierDeviceTest com.tyranor.next.dossiertest.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
