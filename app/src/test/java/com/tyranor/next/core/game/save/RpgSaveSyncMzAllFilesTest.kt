@@ -1,12 +1,15 @@
 package com.tyranor.next.core.game.save
 
 import com.tyranor.next.core.engine.EngineType
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.InflaterInputStream
 
 /**
  * MZ 存档同步的**全量**文件覆盖：`config` / `file0` / `file1` / `file2` / `global`。
@@ -37,12 +40,54 @@ class RpgSaveSyncMzAllFilesTest {
         return f
     }
 
+    private fun pcBytes(json: String): ByteArray {
+        val buffer = java.io.ByteArrayOutputStream()
+        DeflaterOutputStream(buffer).use { it.write(json.encodeToByteArray()) }
+        return buffer.toString("ISO-8859-1").encodeToByteArray()
+    }
+
+    private fun File.readPc(): String =
+        InflaterInputStream(readText().toByteArray(Charsets.ISO_8859_1).inputStream()).use {
+            it.readBytes().decodeToString()
+        }
+
+    @Test
+    fun pcTextAndPlainJsonConvergeWithSparseIndex() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        val json = """{"system":{"_framesOnSave":3600},"party":{"_actors":[]},"map":{},"name":"测试"}"""
+        standard.resolve("file3.rmmzsave").writeBytes(pcBytes(json))
+        tyranor.resolve("global.bin").writeText("""[null,{"title":"游戏","plugin":42}]""")
+        tyranor.resolve("config.bin").writeText("""{"volume":80}""")
+        fun sync() = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g")
+        assertEquals(0, sync().failed)
+        assertEquals(json, tyranor.resolve("file3.bin").readText())
+        assertEquals("""{"volume":80}""", standard.resolve("config.rmmzsave").readPc())
+        val global = tyranor.resolve("global.bin").readText()
+        assertEquals(global, standard.resolve("global.rmmzsave").readPc())
+        val index = JSONArray(global)
+        assertEquals(42, index.getJSONObject(1).getInt("plugin"))
+        assertTrue(index.isNull(2))
+        assertEquals("00:01:00", index.getJSONObject(3).getString("playtime"))
+        val again = sync()
+        assertEquals(0, again.failed + again.toStandard + again.toTyranor + again.imported + again.exported)
+    }
+
+    @Test
+    fun damagedPcSaveDoesNotReplaceWorkingSlot() {
+        val (standard, tyranor) = dirs()
+        val bin = tyranor.writeAt("file1.bin", "{}", 1000)
+        standard.writeAt("file1.rmmzsave", "broken", 9000)
+        assertEquals(1, RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g").failed)
+        assertEquals("{}", bin.readText())
+    }
+
     /** 标准侧全部就位、Tyranor 侧为空：每个文件都要各自导入，且落到同名 `.bin`。 */
     @Test
     fun importsEveryMzFileIndependently() {
         val (standard, tyranor) = dirs()
         keys.forEachIndexed { index, key ->
-            standard.writeAt("$key.rmmzsave", "STD-$key", 1_000L + index)
+            standard.writeAt("$key.rmmzsave", """{"id":"STD-$key"}""", 1_000L + index)
         }
 
         val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g")
@@ -52,7 +97,7 @@ class RpgSaveSyncMzAllFilesTest {
         for (key in keys) {
             val bin = tyranor.resolve("$key.bin")
             assertTrue("$key.bin 必须生成", bin.isFile)
-            assertEquals("$key 的内容必须对应自己的标准文件（不能被别的键覆盖）", "STD-$key", bin.readText())
+            assertEquals("$key 的内容必须对应自己的标准文件（不能被别的键覆盖）", """{"id":"STD-$key"}""", bin.readText())
             // 标准侧保留，供 PC 使用
             assertTrue("$key.rmmzsave 必须留在标准侧", standard.resolve("$key.rmmzsave").isFile)
         }
@@ -63,7 +108,7 @@ class RpgSaveSyncMzAllFilesTest {
     fun exportsEveryMzFileIndependently() {
         val (standard, tyranor) = dirs()
         keys.forEachIndexed { index, key ->
-            tyranor.writeAt("$key.bin", "TYR-$key", 1_000L + index)
+            tyranor.writeAt("$key.bin", """{"id":"TYR-$key"}""", 1_000L + index)
         }
 
         val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g")
@@ -73,7 +118,7 @@ class RpgSaveSyncMzAllFilesTest {
         for (key in keys) {
             val std = standard.resolve("$key.rmmzsave")
             assertTrue("$key.rmmzsave 必须生成", std.isFile)
-            assertEquals("$key 的内容必须对应自己的 Tyranor 文件", "TYR-$key", std.readText())
+            assertEquals("$key 的内容必须对应自己的 Tyranor 文件", """{"id":"TYR-$key"}""", std.readPc())
             assertTrue("$key.bin 必须留在 Tyranor 侧", tyranor.resolve("$key.bin").isFile)
         }
     }
@@ -83,15 +128,15 @@ class RpgSaveSyncMzAllFilesTest {
     fun eachMzSlotResolvesIndependently() {
         val (standard, tyranor) = dirs()
         // config / file0 标准侧更新 → 导入；file1 / global Tyranor 侧更新 → 导出
-        standard.writeAt("config.rmmzsave", "STD-config", 9_000)
-        tyranor.writeAt("config.bin", "TYR-config", 1_000)
-        standard.writeAt("file0.rmmzsave", "STD-file0", 9_000)
-        tyranor.writeAt("file0.bin", "TYR-file0", 1_000)
+        standard.writeAt("config.rmmzsave", """{"id":"STD-config"}""", 9_000)
+        tyranor.writeAt("config.bin", """{"id":"TYR-config"}""", 1_000)
+        standard.writeAt("file0.rmmzsave", """{"id":"STD-file0"}""", 9_000)
+        tyranor.writeAt("file0.bin", """{"id":"TYR-file0"}""", 1_000)
 
-        tyranor.writeAt("file1.bin", "TYR-file1", 9_000)
-        standard.writeAt("file1.rmmzsave", "STD-file1", 1_000)
-        tyranor.writeAt("global.bin", "TYR-global", 9_000)
-        standard.writeAt("global.rmmzsave", "STD-global", 1_000)
+        tyranor.writeAt("file1.bin", """{"id":"TYR-file1"}""", 9_000)
+        standard.writeAt("file1.rmmzsave", """{"id":"STD-file1"}""", 1_000)
+        tyranor.writeAt("global.bin", """{"id":"TYR-global"}""", 9_000)
+        standard.writeAt("global.rmmzsave", """{"id":"STD-global"}""", 1_000)
 
         val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g")
 
@@ -101,10 +146,10 @@ class RpgSaveSyncMzAllFilesTest {
         assertEquals("Tyranor 侧更新的两个槽位应被导出", 2, result.toStandard)
         assertEquals(0, result.failed)
 
-        assertEquals("STD-config", tyranor.resolve("config.bin").readText())
-        assertEquals("STD-file0", tyranor.resolve("file0.bin").readText())
-        assertEquals("TYR-file1", standard.resolve("file1.rmmzsave").readText())
-        assertEquals("TYR-global", standard.resolve("global.rmmzsave").readText())
+        assertEquals("""{"id":"STD-config"}""", tyranor.resolve("config.bin").readText())
+        assertEquals("""{"id":"STD-file0"}""", tyranor.resolve("file0.bin").readText())
+        assertEquals("""{"id":"TYR-file1"}""", standard.resolve("file1.rmmzsave").readPc())
+        assertEquals("""{"id":"TYR-global"}""", standard.resolve("global.rmmzsave").readPc())
     }
 
     /**
@@ -114,7 +159,7 @@ class RpgSaveSyncMzAllFilesTest {
     @Test
     fun deletingOneSlotDoesNotResurrectOrDisturbOthers() {
         val (standard, tyranor) = dirs()
-        keys.forEach { key -> tyranor.writeAt("$key.bin", "TYR-$key", 1_000) }
+        keys.forEach { key -> tyranor.writeAt("$key.bin", """{"id":"TYR-$key"}""", 1_000) }
         RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g")
 
         // 用户删掉第 2 存档位（两侧都删），再同步

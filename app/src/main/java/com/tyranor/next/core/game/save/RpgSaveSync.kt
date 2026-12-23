@@ -12,8 +12,7 @@ import java.security.MessageDigest
  * MV/MZ 存档互通：在「标准侧」与「Tyranor 侧」之间双向同步存档。
  *
  * MV 两侧内容字节级一致、仅文件名不同（映射见 [RpgSaveFormat]），同步 = 按文件名映射复制；
- * MZ 例外：标准侧是 deflate 流、引擎侧是明文 JSON，同步仍按字节复制不转码（载荷转码只在
- * 「导出标准格式 ZIP」与「启动转化」发生，见 SPEC）。
+ * MZ 以解码后的 JSON 比较内容，写入标准侧时转为 PC 文本，写入引擎侧时还原明文。
  * 标准侧数据始终保留（必要时移入 `deleted/`），供 JoiPlay/PC 使用。
  *
  * 判定规则（逐槽位，槽位 = `global`/`config`/`fileN`，MV 备份 `.bak`）：
@@ -194,6 +193,8 @@ object RpgSaveSync {
         val quarantinedDuplicates = standardScan.quarantined
         val tyranorFiles = collectTyranor(tyranorDir, engine)
 
+        val mz = engine == EngineType.RPG_MZ
+        val index = if (mz) RpgMzGlobalInfo(standardFiles["global"], tyranorFiles["global"], preferTyranor) else null
         var imported = 0
         var exported = 0
         var toTyranor = 0
@@ -241,11 +242,17 @@ object RpgSaveSync {
             var tyrMtime = tyr?.lastModified() ?: 0L
             // 显式存在标记：不能用 mtime>0 反推（mtime 为 0 的存档会被误判为不存在）。
             // 注意必须随分支更新——导入/导出后对侧文件是新建的，不能沿用同步前的引用判断。
+            val standardWins = !preferTyranor && std != null && (tyr == null || stdMtime >= tyrMtime)
             var stdExistsNow = std != null
             var tyrExistsNow = tyr != null
             var record = true
             try {
+                if (mz && tyr != null) normalizeMz(tyr, standard = false)
+                if (mz && std != null && !preferTyranor && (tyr != null || !existedOnTyranor)) {
+                    normalizeMz(std, standard = true)
+                }
                 when {
+                    mz && !preferTyranor && std != null && tyr != null && sameContent(std, tyr, engine) -> skipped++
                     std != null && tyr != null && preferTyranor -> {
                         // 用户显式选了 Tyranor 侧版本：不看 mtime，标准侧一律服从 Tyranor 内容。
                         // 被替换的标准副本**必须留底**（mustPreserve 恒真）——这份 PC 侧存档可能
@@ -268,7 +275,7 @@ object RpgSaveSync {
                             s == t -> {
                                 // mtime 相同也必须比内容：内容可以在 mtime/长度都不变的情况下被改
                                 // （外部编辑器改写后回设时间戳等）。跳过与否只能以内容哈希为准。
-                                if (sameContent(std, tyr)) {
+                                if (!mz && sameContent(std, tyr, engine)) {
                                     skipped++
                                 } else {
                                     // 无法判定新旧：以标准侧为准，且**无条件**把 Tyranor 侧留底——
@@ -381,7 +388,7 @@ object RpgSaveSync {
                                 // 覆盖前先留底；留底失败由槽位异常边界保留原件并计失败
                                 preserveLoser(target, preferredStandardDir, standardSide = true, engine = engine)
                             }
-                            copyOverwrite(tyr, target); exported++; stdMtime = tyrMtime
+                            copyOverwrite(tyr, target, engine); exported++; stdMtime = tyrMtime
                             stdExistsNow = true
                         }
                     }
@@ -409,12 +416,26 @@ object RpgSaveSync {
                 }
                 // 两侧都不存在的槽位不记录，避免「删档后被再次导入」
                 if (stdExistsNow || tyrExistsNow) {
+                    if (tyrExistsNow) index?.select(slot, standardWins)
                     nextState[slot] = slotState(stdMtime, tyrMtime, stdExistsNow, tyrExistsNow)
                 }
             }
         }
 
         // 清单提交失败必须如实上报：否则「同步成功」却丢了下一次的新建/已删除判定依据
+        if (index != null && failed == 0) {
+            val standardGlobal = standardFiles["global"]?.takeIf { it.isFile && RpgSaveFormat.standardCopyIndex(it.name, engine) == 0 }
+                ?: File(preferredStandardDir, "global.rmmzsave")
+            try {
+                if (index.repair(tyranorDir, standardGlobal)) {
+                    nextState["global"] = slotState(standardGlobal.lastModified(), File(tyranorDir, "global.bin").lastModified(), true, true)
+                }
+            } catch (_: IOException) {
+                failed++
+            } catch (_: SecurityException) {
+                failed++
+            }
+        }
         if (!stateStore.save(gameKey, nextState, tyranorDirKey)) {
             failed++
         }
@@ -492,7 +513,7 @@ object RpgSaveSync {
                         copies += file
                         return@forEach
                     }
-                    if (sameContent(existing, file)) {
+                    if (sameContent(existing, file, engine)) {
                         // 等价副本：不算冲突、不隔离，但仍要登记，供手动选择模式一并刷新/移入 deleted/
                         copies += file
                         return@forEach
@@ -575,7 +596,7 @@ object RpgSaveSync {
         var rewritten = 0
         copies.forEach { copy ->
             if (!copy.isFile) return@forEach
-            if (sameContent(winner, copy)) {
+            if (sameContent(winner, copy, engine)) {
                 // 字节一致：只对齐时间戳，避免下一轮无谓反向覆盖
                 if (copy.lastModified() != winnerMtime) copy.setLastModified(winnerMtime)
                 return@forEach
@@ -625,7 +646,21 @@ object RpgSaveSync {
      * mtime 相同时判断两侧内容是否一致：先比长度（廉价，能挡掉多数差异），长度相同再比 SHA-256。
      * 读取失败时返回 false（视为不同）——后续走原子复制，不会截断损坏任一副本。
      */
-    private fun sameContent(a: File, b: File): Boolean = runCatching {
+    private fun mzJson(file: File): ByteArray = RpgSaveFormat.decodeMzPayload(file.readBytes())
+        ?.takeIf { it.size <= RpgSaveLimits.MAX_SAVE_BYTES }
+        ?: throw IOException("Invalid MZ payload")
+
+    // 旧版互通可能把标准文件直接改名为 .bin，或反向写出明文标准档。
+    private fun normalizeMz(file: File, standard: Boolean) {
+        val bytes = file.readBytes()
+        val json = RpgSaveFormat.decodeMzPayload(bytes)
+            ?.takeIf { it.size <= RpgSaveLimits.MAX_SAVE_BYTES } ?: throw IOException("Invalid MZ payload")
+        val normalized = if (standard) RpgSaveFormat.encodeMzPayload(bytes) else json
+        if (normalized !== bytes) RpgMzGlobalInfo.replace(file, normalized, file.lastModified())
+    }
+
+    private fun sameContent(a: File, b: File, engine: EngineType): Boolean = runCatching {
+        if (engine == EngineType.RPG_MZ) return mzJson(a).contentEquals(mzJson(b))
         a.length() == b.length() && sha256(a) == sha256(b)
     }.getOrDefault(false)
 
@@ -679,7 +714,7 @@ object RpgSaveSync {
         //     原地覆盖 —— 平局/首同步下无 original/ 备份，与「留底才能保证不丢任何一份」矛盾；
         //   - 旧实现先把 legacy 移走再写目标，写失败后该槽位在 Tyranor 侧没有任何活动文件，
         //     下一轮还会把标准档移入 deleted/，导致槽位两侧都不再可见。
-        val tmp = writeTmpCopy(winner, target)
+        val tmp = writeTmpCopy(winner, target, engine)
         var legacyBackup: File? = null
         var targetBackup: File? = null
         try {
@@ -734,7 +769,7 @@ object RpgSaveSync {
         engine: EngineType,
     ) {
         // 1. 先写临时文件（此刻还未碰输家与目标）
-        val tmp = writeTmpCopy(winner, loser)
+        val tmp = writeTmpCopy(winner, loser, engine)
         try {
             // 2. 留底输家（失败且必须留底时中止，目标原样保留）
             val backup = if (mustPreserve) {
@@ -764,18 +799,23 @@ object RpgSaveSync {
 
     /** 把源内容写入目标同目录临时文件并 fsync；失败时清理半成品后原样抛出。 */
     @Throws(IOException::class)
-    private fun writeTmpCopy(source: File, target: File): File {
+    private fun writeTmpCopy(source: File, target: File, engine: EngineType): File {
         val parent = target.parentFile ?: throw IOException("no parent for ${target.absolutePath}")
         if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
             throw IOException("cannot create ${parent.absolutePath}")
         }
         val tmp = File(parent, target.name + ".sync_tmp." + System.nanoTime())
         try {
-            source.inputStream().buffered().use { input ->
-                FileOutputStream(tmp).use { out ->
-                    input.copyTo(out)
-                    out.fd.sync()
+            FileOutputStream(tmp).use { out ->
+                if (engine == EngineType.RPG_MZ) {
+                    val json = mzJson(source)
+                    val data = if (target.extension.equals("bin", true)) json else RpgSaveFormat.encodeMzPayload(json)
+                    if (data.size > RpgSaveLimits.MAX_SAVE_BYTES) throw IOException("MZ payload too large")
+                    out.write(data)
+                } else {
+                    source.inputStream().buffered().use { it.copyTo(out) }
                 }
+                out.fd.sync()
             }
         } catch (t: Throwable) {
             runCatching { tmp.delete() }
@@ -822,8 +862,8 @@ object RpgSaveSync {
      * 复制覆盖目标（无留底需求的新建/导出路径）：临时文件 + 原子替换，失败时目标原样保留。
      */
     @Throws(IOException::class)
-    private fun copyOverwrite(source: File, target: File) {
-        val tmp = writeTmpCopy(source, target)
+    private fun copyOverwrite(source: File, target: File, engine: EngineType) {
+        val tmp = writeTmpCopy(source, target, engine)
         try {
             replaceAtomically(tmp, target, source)
         } finally {
