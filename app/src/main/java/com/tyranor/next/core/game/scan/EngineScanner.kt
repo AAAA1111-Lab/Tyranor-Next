@@ -5,6 +5,7 @@ import com.tyranor.next.core.diagnostics.AppDiagnostics
 import com.core.xsys4.Xs4Entry
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.DocumentsContract
@@ -384,12 +385,19 @@ object EngineScanner {
             enabledPackages
         }
         val savedByUri = savedGames.associateBy { it.uri }
-        // N2 在 SAF 与 File 间切换时，保留档案、最近打开、快捷入口及设置所用的原 URI。
-        // 只复用记录身份，不覆盖新识别出的引擎、启动目标或改判后的模块别名。
-        val savedN2 = savedGames.filter { it.engine == EngineType.N2SYSTEM }.associateBy { key(it.uri) }
+        // 目录身份不能依赖上次识别的引擎，否则改判后的下一轮又会丢失档案和快捷入口。
+        // 原 URI 优先；只在 SAF / File 切换时复用同一路径的自动扫描目录。
+        fun ScanGame.isScannedDirectory() = !engine.isManual && !AndroidAppGames.isAndroidApp(this) &&
+            !isRuntimeModuleBound() && engine !in CONSOLE_ROM_ENGINES
+        val savedDirectories = savedGames.filter { it.isScannedDirectory() }.associateBy { key(it.uri) }
         val merged = scannedGames.map { current ->
-            val saved = savedByUri[current.uri] ?: savedN2[key(current.uri)] ?: return@map current
-            mergeScannedGame(current.copy(uri = saved.uri), saved, allowedModules, discoverySucceeded)
+            val saved = savedByUri[current.uri] ?: savedDirectories[key(current.uri)]?.takeIf { old ->
+                current.isScannedDirectory() &&
+                    ((old.uri.startsWith('/') && current.uri.startsWith("content://")) ||
+                        (current.uri.startsWith('/') && old.uri.startsWith("content://")))
+            } ?: return@map current
+            val identified = if (current.uri == saved.uri) current else current.copy(uri = saved.uri)
+            mergeScannedGame(identified, saved, allowedModules, discoverySucceeded)
         }.distinctBy { it.uri }
         return mergeScannedWithManual(savedGames, merged).map { game ->
             if (game.engine == EngineType.RUNTIME_MODULE && game.runtimeModulePackage !in allowedModules) {
@@ -1407,6 +1415,7 @@ object EngineScanner {
         ageCatalog: AgeGameCatalog = AgeGameCatalog.BUILTIN,
         n2Rules: ImpactoGameCatalog.Rules = N2SystemGameCatalog.rules,
         previousEngine: () -> EngineType? = { null },
+        sdk: Int = Build.VERSION.SDK_INT,
         arcHeadOf: (T) -> ByteArray? = headOf,
     ): Detection {
 
@@ -1956,7 +1965,9 @@ object EngineScanner {
         // 首次识别仍以精确清单为准；仅在重扫且旧包装仍匹配时保留可用入口。
         val oldEngine = if (hasIndex) previousEngine() else null
         // 宿主撤下规则时，网页附件不能截断旧 N2 目录下的独立游戏。
-        val preferN2 = isN2System || oldEngine == EngineType.N2SYSTEM
+        // Android 8–10 无法启动 N2：首次扫描时不挤掉原可用的网页或 Flash 入口。
+        val legacyAndroid = sdk in Build.VERSION_CODES.O until Build.VERSION_CODES.R
+        val preferN2 = (isN2System && !legacyAndroid) || oldEngine == EngineType.N2SYSTEM
         // Flash 包装目录：根目录 index.html/htm + 叶子目录（无子目录）+ 唯一顶层 SWF。
         // 必须排在通用 hasIndex -> WEB_OTHER 之前，但不得覆盖 Tyrano/RPGM/VN/Node 等既有判定，
         // 也不得抢走其后才判定的 KRKR/ONS/XSYS4/AGE 或 PSP/Switch ROM：

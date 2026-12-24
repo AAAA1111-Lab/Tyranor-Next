@@ -94,6 +94,7 @@ class EngineScannerN2SystemTest {
         files: Set<String>,
         rules: ImpactoGameCatalog.Rules,
         previous: EngineType? = null,
+        sdk: Int = 30,
     ) = EngineScanner.detectEngine(
         children = fixture(files).listFiles().orEmpty().asIterable(),
         nameOf = { it.name },
@@ -101,6 +102,7 @@ class EngineScannerN2SystemTest {
         childrenOf = { it.listFiles().orEmpty().asIterable() },
         n2Rules = rules,
         previousEngine = { previous },
+        sdk = sdk,
     )
 
     @Test
@@ -162,6 +164,11 @@ class EngineScannerN2SystemTest {
         ))
         val web = setOf("entry.npa", "index.html")
         val flash = web + "game.swf"
+        for (sdk in 26..29) {
+            assertEquals(EngineType.WEB_OTHER, scan(web, rules, sdk = sdk).engine)
+            assertEquals(EngineType.RUFFLE, scan(flash, rules, sdk = sdk).engine)
+            assertEquals(EngineType.N2SYSTEM, scan(setOf("entry.npa"), rules, sdk = sdk).engine)
+        }
         assertEquals(EngineType.N2SYSTEM, scan(flash, rules).engine)
         assertEquals(EngineType.WEB_OTHER, scan(web, rules, EngineType.WEB_OTHER).engine)
         assertEquals(EngineType.RUFFLE, scan(flash, rules, EngineType.RUFFLE).engine)

@@ -78,6 +78,10 @@ class EngineScannerManualGameTest {
                 val merged = EngineScanner.mergeRescanResults(
                     listOf(saved), listOf(found, found.copy(uri = old)), RuntimeModuleSnapshot(emptyList()), emptySet(),
                 ) { if (it == saf) path else it }.single()
+                val again = EngineScanner.mergeRescanResults(
+                    listOf(merged), listOf(found), RuntimeModuleSnapshot(emptyList()), emptySet(),
+                ) { if (it == saf) path else it }.single()
+                assertEquals(merged, again)
                 assertEquals(old, merged.uri)
                 assertEquals("cover", merged.coverUri)
                 assertEquals("v1", merged.vndbId)
@@ -86,6 +90,19 @@ class EngineScannerManualGameTest {
                 assertEquals(if (type == EngineType.N2SYSTEM) "internal.n2system" else "internal.majiro", merged.externalModuleAlias)
             }
         }
+    }
+
+    @Test
+    fun directoryFallbackDoesNotAdoptManualRecordsOrOtherSafTrees() {
+        val scanned = game("/games/one", EngineType.N2SYSTEM)
+        val manual = game("content://tree/manual", EngineType.PC)
+        val modules = RuntimeModuleSnapshot(emptyList())
+        val result = EngineScanner.mergeRescanResults(listOf(manual), listOf(scanned), modules, emptySet()) { scanned.uri }
+        assertEquals(listOf(manual, scanned), result)
+        val old = scanned.copy(uri = "content://tree/old", openTime = 12L)
+        val fresh = scanned.copy(uri = "content://tree/new")
+        val replaced = EngineScanner.mergeRescanResults(listOf(old), listOf(fresh), modules, emptySet()) { scanned.uri }
+        assertEquals(listOf(fresh), replaced)
     }
 
     @Test
