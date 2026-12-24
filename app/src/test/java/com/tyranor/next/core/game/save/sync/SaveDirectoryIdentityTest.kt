@@ -74,6 +74,17 @@ class SaveDirectoryIdentityTest {
     }
 
     @Test
+    fun shiinaRioKeepsOneIdentityAcrossTheHostMigration() {
+        val root = temp.newFolder("shiina").canonicalFile
+        val legacy = SAVE_DIRECTORY_KEY_PREFIX + File(root, ".tyranor/openshiina/scn").path
+        assertEquals(legacy, saveDirectoryKey(EngineType.SHIINARIO, File(root, ".tyranor/openshiina/scn")))
+        assertEquals(legacy, saveDirectoryKey(EngineType.SHIINARIO, File(root, "savedata/ShiinaRio/scn")))
+        assertEquals(legacy, saveDirectoryKey(EngineType.SHIINARIO, File(root, "SaveData/ShiinaRio/scn")))
+        val other = File(root, "savedata/ShiinaRio/scn")
+        assertEquals(SAVE_DIRECTORY_KEY_PREFIX + other.path, saveDirectoryKey(EngineType.MAJIRO, other))
+    }
+
+    @Test
     fun nonNullResolutionBecomesDirectoryWithoutPrefixInference() {
         assertEquals(
             SaveSyncLaunchAdmission.Directory("opaque-launch-key"),

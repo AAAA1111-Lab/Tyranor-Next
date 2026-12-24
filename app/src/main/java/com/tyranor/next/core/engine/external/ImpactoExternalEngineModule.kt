@@ -103,7 +103,7 @@ object ImpactoExternalEngineModule : ExternalEngineModule {
 
     /**
      * 稳定的单游戏键：游戏目录 + profile 的 SHA-256 前 24 个十六进制字符。
-     * 宿主据此隔离每个游戏的存档与用户配置目录；同一目录换 profile 也不会串。
+     * 宿主据此隔离每个游戏的用户配置目录（旧宿主还包括存档）；同一目录换 profile 也不会串。
      */
     internal fun gameKeyFor(folder: String, profileId: String): String {
         val digest = MessageDigest.getInstance("SHA-256")

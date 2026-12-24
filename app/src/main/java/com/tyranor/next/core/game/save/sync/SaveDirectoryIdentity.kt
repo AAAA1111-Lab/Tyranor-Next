@@ -2,6 +2,7 @@ package com.tyranor.next.core.game.save.sync
 
 import android.os.Build
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.engine.external.ShiinaRioHostContract
 import com.tyranor.next.core.game.model.ScanGame
 import com.tyranor.next.core.game.save.EthornellSaveCapability
 import com.tyranor.next.core.game.save.GameSaveManager
@@ -37,11 +38,21 @@ internal fun requiresExternalSaveExitConfirmation(
     engine == EngineType.AGE ||
     engine == EngineType.MAJIRO ||
     engine == EngineType.SHIINARIO ||
+    engine == EngineType.IMPACTO ||
+    engine == EngineType.MINORI ||
     (engine == EngineType.RENPY && sdkInt >= Build.VERSION_CODES.R)
 
 /** 首次启动可写入旧存档，关闭 WebDAV 也要按实际目录保护外置交接。 */
 internal fun migratesSavesOnExternalLaunch(engine: EngineType): Boolean =
-    engine == EngineType.AGE || engine == EngineType.SHIINARIO || engine == EngineType.MAJIRO
+    engine == EngineType.AGE || engine == EngineType.SHIINARIO || engine == EngineType.MAJIRO ||
+        engine == EngineType.IMPACTO || engine == EngineType.MINORI
+
+/**
+ * 导入中断时原目录可能只剩备份。这些宿主下次启动会新建存档目录，ShiinaRio 还会切换位置，
+ * 因此交接前先把备份移回。
+ */
+internal fun restoresInterruptedImportOnLaunch(engine: EngineType): Boolean =
+    engine == EngineType.SHIINARIO || engine == EngineType.IMPACTO || engine == EngineType.MINORI
 
 /** 启动前须确认物理目录、恢复交换并持久化运行标记。其他宿主保留既有交接策略。 */
 internal fun requiresPhysicalSaveHandoff(engine: EngineType): Boolean = engine == EngineType.MAJIRO
@@ -97,9 +108,22 @@ internal suspend fun <T> withSaveSyncLaunchAdmission(
     }
 }
 
+/**
+ * ShiinaRio 宿主会在游戏运行期间把存档迁到新位置。新旧位置共用旧路径作标识，
+ * 这样迁移前写下的运行标记、同步基线和未完成的恢复在迁移后仍能对应。
+ */
+internal fun saveDirectoryKey(engine: EngineType, directory: File): String {
+    val path = directory.canonicalPath
+    val host = File(path).takeIf { engine == EngineType.SHIINARIO && it.name.equals("scn", ignoreCase = true) }?.parentFile
+    val savedata = host?.takeIf { it.name.equals(ShiinaRioHostContract.SAVE_HOST_DIRECTORY, ignoreCase = true) }?.parentFile
+    val gameRoot = savedata?.takeIf { it.name.equals("savedata", ignoreCase = true) }?.parentFile
+    return SAVE_DIRECTORY_KEY_PREFIX +
+        (gameRoot?.let { File(it, ShiinaRioHostContract.LEGACY_SAVE_DIRECTORY).path } ?: path)
+}
+
 /** History stays URI-scoped; writers and launch admission share the actual save directory. */
 internal fun saveDirectoryIdentity(game: ScanGame, directory: (ScanGame) -> File?): String =
-    directory(game)?.canonicalPath?.let { SAVE_DIRECTORY_KEY_PREFIX + it } ?: game.uri
+    directory(game)?.let { saveDirectoryKey(game.engine, it) } ?: game.uri
 
 /** Optional launch bookkeeping must neither resolve saves while disabled nor prevent an engine start. */
 internal fun optionalSaveSyncLaunchAdmission(
