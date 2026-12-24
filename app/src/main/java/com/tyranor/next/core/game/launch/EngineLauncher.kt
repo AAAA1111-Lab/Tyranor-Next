@@ -38,6 +38,7 @@ import com.tyranor.next.core.engine.external.ExternalEmulatorLauncher
 import com.tyranor.next.core.engine.external.ExternalEmulatorRegistry
 import com.tyranor.next.core.engine.external.ExternalEngineLaunchRequest
 import com.tyranor.next.core.engine.external.ExternalEngineLauncher
+import com.tyranor.next.core.engine.external.ExternalModuleTarget
 import com.tyranor.next.core.engine.external.WinlatorContract
 import com.tyranor.next.core.engine.external.ExternalEngineModuleRegistry
 import com.tyranor.next.core.engine.plugin.EnginePluginBootstrap
@@ -456,11 +457,7 @@ object EngineLauncher {
         defaultModule?.let { defaultModule ->
             // 游戏自带的 script_version 比游戏库里的扫描记录新（接入 8.6 之前的扫描会把 8.6 游戏记成 8.x）；
             // 读不到（如尚未授予存储权限）时沿用扫描记录。
-            val scriptRenpyVersion = if (game.engine == EngineType.RENPY) {
-                path?.let { RenPyVersionDetector.detectFromScriptVersion(File(it)) }
-            } else {
-                null
-            }
+            val scriptRenpyVersion = scriptRenpyVersion(game, path)
             val configuredRenpyVersion = if (game.engine == EngineType.RENPY) settings.renpyVersion else null
             val module = ExternalEngineModuleRegistry.resolveModule(
                 game.engine,
@@ -1565,6 +1562,29 @@ object EngineLauncher {
             mappedIsEntryFile -> entry.parentFile?.absolutePath
             else -> path
         }
+    }
+
+    private fun scriptRenpyVersion(game: ScanGame, path: String?): String? =
+        if (game.engine == EngineType.RENPY && path != null) {
+            RenPyVersionDetector.detectFromScriptVersion(File(path))
+        } else null
+
+    /** 游戏操作沿用启动时的版本优先级，只读已有授权能访问的数据，不发起权限请求。 */
+    internal fun externalModuleTarget(context: Context, game: ScanGame): ExternalModuleTarget? {
+        val renpy = game.engine == EngineType.RENPY
+        val configured = if (renpy) {
+            EngineSettingsResolver.renpyVersion(context, PerGameSettingsStore.load(context, game.uri))
+        } else null
+        val path = if (renpy) resolveGameDirectory(context, game) else null
+        val detected = scriptRenpyVersion(game, path)
+        // 未授权时旧扫描记录可能指向另一版本。留给启动流程申请权限，避免先推荐错误的包。
+        if (renpyModuleChoiceUnverified(game.engine, configured, detected) &&
+            (path == null || !File(path).canRead() || (needsAllFilesAccess(path) && AllFilesAccess.isMissing()))
+        ) return null
+        val module = ExternalEngineModuleRegistry.resolveModule(
+            game.engine, configured, detected ?: game.detectedRenpyVersion,
+        ) ?: return null
+        return ExternalModuleTarget(module, game.launchTarget)
     }
 
     private fun resolveGameDirectory(context: Context, game: ScanGame): String? {

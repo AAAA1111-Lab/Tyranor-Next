@@ -51,6 +51,13 @@ object EngineSettingsResolver {
     }
 
 
+    /** 游戏操作只读版本选择，避免加载与外置模块无关的整套设置。 */
+    internal fun renpyVersion(context: Context, overrides: JSONObject): String =
+        EffectiveEngineSettings.resolve(
+            overrideStr(overrides, PerGameSettingsStore.F_RENPY_VERSION),
+            EngineSettingsStore.getRenpyVersion(context),
+        )
+
     /** 解析单个游戏的生效引擎设置。 */
     fun resolve(context: Context, game: ScanGame, gameDir: String?): ResolvedEngineSettings {
         val app = context.applicationContext
@@ -237,10 +244,7 @@ object EngineSettingsResolver {
                 RPG_MZ_VERSIONS,
                 EngineSettingsStore.RPG_MZ_VERSION_DEFAULT,
             ),
-            renpyVersion = EffectiveEngineSettings.resolve(
-                str(PerGameSettingsStore.F_RENPY_VERSION),
-                EngineSettingsStore.getRenpyVersion(app),
-            ),
+            renpyVersion = renpyVersion(app, override),
             ppssppVersion = EffectiveEngineSettings.resolveAllowed(
                 str(PerGameSettingsStore.F_PPSSPP_VERSION),
                 EngineSettingsStore.getPpssppVersion(app),

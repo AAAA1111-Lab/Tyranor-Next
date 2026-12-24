@@ -1,5 +1,10 @@
 package com.tyranor.next.core.engine.external
 
+import com.tyranor.next.core.net.HttpJsonResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -9,7 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExternalEngineUpdateCheckerTest {
-    private val source = ImpactoExternalEngineModule.updateSource
+    private val source = ImpactoExternalEngineModule.distribution.source
 
     @Test
     fun releaseTagMatchesTheHostVersionAndRequiresAnApk() {
@@ -34,6 +39,29 @@ class ExternalEngineUpdateCheckerTest {
         assertFalse(ExternalEngineUpdateChecker.isNewerVersion("0.3.1.0", "0.3.1"))
         assertFalse(ExternalEngineUpdateChecker.isNewerVersion("0.3.1", "0.4.0"))
         assertFalse(ExternalEngineUpdateChecker.isNewerVersion("0.3.1", "0.2.0-dev"))
+    }
+
+    @Test
+    fun overlappingEntrancesShareOneReleaseButCompareTheirOwnInstalledVersions() = runBlocking {
+        var now = 0L
+        val cache = ExternalEngineUpdateChecker.CachedRelease(source) { now }
+        val response = CompletableDeferred<HttpJsonResult>()
+        val first = async(start = CoroutineStart.UNDISPATCHED) {
+            cache.check("0.2.0") { response.await() }
+        }
+        val second = async(start = CoroutineStart.UNDISPATCHED) {
+            cache.check("0.3.1") { error("duplicate request") }
+        }
+        response.complete(HttpJsonResult(200, release()))
+        assertEquals(ExternalEngineUpdate("0.2.0", "0.3.1"), first.await())
+        assertNull(second.await())
+        now = 30 * 60_000L
+        assertNull(cache.check("0.3.1") { HttpJsonResult(404, null) })
+        now += 59_999L
+        assertNull(cache.check("0.3.1") { error("premature retry") })
+        now++
+        val update = cache.check("0.3.1") { HttpJsonResult(200, release(tag = "impacto-host-0.3.2")) }
+        assertEquals("0.3.2", update?.latestVersion)
     }
 
     private fun release(tag: String = "impacto-host-0.3.1", asset: String = "Tyranor-Next-MAGES.apk"): JSONObject =

@@ -225,6 +225,8 @@
     <string name="engine_module_update_versions">Installed %1$s · Latest %2$s</string>
     <string name="engine_module_download_latest">Download latest version</string>
     <string name="engine_module_download">Download</string>
+    <string name="engine_module_outdated">Module update required</string>
+    <string name="engine_module_mismatch">Version mismatch. Uninstall the current module before switching.</string>
     <string name="engine_module_not_installed">Module not installed</string>
     <string name="engine_tab_rpgm">RPGM</string>
     <string name="engine_tab_gal">GAL</string>

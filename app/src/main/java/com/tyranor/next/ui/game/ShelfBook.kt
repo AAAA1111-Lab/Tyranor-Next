@@ -280,6 +280,7 @@ internal fun ShelfOpenBook(
     CompositionLocalProvider(LocalAppDialogHost provides pages) {
         GameActions(
             game = game,
+            editingEngineSettings = activeDetail == GameDetailDestination.EngineSettings,
             host = host,
             systemNnnRequest = systemNnnRequest,
             onGameUpdated = onGameUpdated,

@@ -30,8 +30,10 @@ object AgeExternalEngineModule : ExternalEngineModule {
     override val defaultAlias: String = "internal.age"
     override val supportedAliases: Set<String> = setOf("external.age")
 
-    override val updateSource = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-AGE", "v")
-    override val installUrl: String = "${updateSource.releasesUrl}/latest/download/Tyranor-Next-AGE.apk"
+    override val distribution = GitHubRelease(
+        source = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-AGE", "v"),
+        assetName = "Tyranor-Next-AGE.apk",
+    )
     override val minimumVersionCode: Long = AgeHostContract.VERSION_CODE
     override val requiresGameDirectoryPath: Boolean = true
 

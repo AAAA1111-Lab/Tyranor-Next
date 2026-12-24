@@ -19,7 +19,7 @@ abstract class RenPyRuntimeModule(
     override val id: String,
     override val displayName: String,
     override val packageName: String,
-    override val installUrl: String?,
+    override val distribution: ExternalLink,
     override val defaultAlias: String,
     override val supportedAliases: Set<String>,
 ) : ExternalEngineModule {
@@ -110,7 +110,7 @@ object RenPyExternalEngineModule : RenPyRuntimeModule(
     id = "renpy85",
     displayName = "Ren'Py 8.5.0",
     packageName = "cyou.joiplay.runtime.renpy.v8d4d1",
-    installUrl = "https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/RenPy-Plugin-8.5.apk",
+    distribution = ExternalLink("https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/RenPy-Plugin-8.5.apk"),
     defaultAlias = "internal.renpy",
     supportedAliases = setOf("external.renpy", "internal.renpy8"),
 ) {
@@ -123,7 +123,7 @@ object RenPy853ExternalEngineModule : RenPyRuntimeModule(
     id = "renpy853",
     displayName = "Ren'Py 8.5.3",
     packageName = "cyou.joiplay.runtime.renpy.v8d4d1",
-    installUrl = "https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/RenPyPlugin-8.5.3-1.02.00.apk",
+    distribution = ExternalLink("https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/RenPyPlugin-8.5.3-1.02.00.apk"),
     defaultAlias = "internal.renpy853",
     supportedAliases = setOf("external.renpy853"),
 ) {
@@ -135,7 +135,7 @@ object RenPy77ExternalEngineModule : RenPyRuntimeModule(
     id = "renpy77",
     displayName = "Ren'Py 7.7.1",
     packageName = "cyou.joiplay.runtime.renpy.v7d7d1",
-    installUrl = "https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/RenPy-Plugin-7.7.1.apk",
+    distribution = ExternalLink("https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/RenPy-Plugin-7.7.1.apk"),
     defaultAlias = "internal.renpy7",
     supportedAliases = setOf("external.renpy7", "internal.renpy77"),
 )

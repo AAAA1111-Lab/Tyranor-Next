@@ -67,8 +67,8 @@ class MajiroExternalEngineModuleTest {
             module.installUrl,
         )
         val release = JSONObject("""{"tag_name":"v0.1.0","assets":[{"name":"Tyranor-Next-Majiro.apk"}]}""")
-        assertEquals("0.1.0", ExternalEngineUpdateChecker.versionFromRelease(module.updateSource, release))
-        assertNull(ExternalEngineUpdateChecker.versionFromRelease(module.updateSource, JSONObject("""{"message":"Not Found"}""")))
+        assertEquals("0.1.0", ExternalEngineUpdateChecker.versionFromRelease(module.distribution.source, release))
+        assertNull(ExternalEngineUpdateChecker.versionFromRelease(module.distribution.source, JSONObject("""{"message":"Not Found"}""")))
         assertTrue(GameSaveManager.supportsFileSaves(EngineType.MAJIRO, 36))
     }
 

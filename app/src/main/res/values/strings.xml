@@ -225,6 +225,8 @@
     <string name="engine_module_update_versions">已安装 %1$s · 最新 %2$s</string>
     <string name="engine_module_download_latest">下载最新版本</string>
     <string name="engine_module_download">去下载</string>
+    <string name="engine_module_outdated">模块版本过旧，请更新</string>
+    <string name="engine_module_mismatch">版本不匹配，请先卸载当前模块再切换</string>
     <string name="engine_module_not_installed">模块未安装</string>
     <string name="engine_tab_rpgm">RPGM</string>
     <string name="engine_tab_gal">GAL</string>

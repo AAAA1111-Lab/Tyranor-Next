@@ -225,6 +225,8 @@
     <string name="engine_module_update_versions">インストール済み %1$s · 最新 %2$s</string>
     <string name="engine_module_download_latest">最新版をダウンロード</string>
     <string name="engine_module_download">ダウンロード</string>
+    <string name="engine_module_outdated">モジュールの更新が必要です</string>
+    <string name="engine_module_mismatch">バージョンが異なります。切り替える前に現在のモジュールをアンインストールしてください</string>
     <string name="engine_module_not_installed">モジュール未インストール</string>
     <string name="engine_tab_rpgm">RPGM</string>
     <string name="engine_tab_gal">GAL</string>

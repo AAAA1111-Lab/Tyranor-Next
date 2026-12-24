@@ -35,8 +35,7 @@ object RuffleExternalEngineModule : ExternalEngineModule {
         "internal.ruffle",
         "external.ruffle",
     )
-    override val installUrl: String =
-        "https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/RufflePlugin-1.02.00.apk"
+    override val distribution = ExternalLink("https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/RufflePlugin-1.02.00.apk")
     override val requiresGameDirectoryPath: Boolean = true
 
     /** SWF 游戏记录指向文件本身，启动前需换成其所在目录。 */

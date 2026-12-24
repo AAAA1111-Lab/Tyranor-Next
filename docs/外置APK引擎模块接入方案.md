@@ -353,13 +353,13 @@ EngineScanner.safUriToPath(uriText)
 
 ### 6.3 UI 调用边界
 
-UI 层可以调用：
+模块获取与更新的现行接入方式见[统一接入方案](外置APK引擎模块下载与更新统一接入方案.md)。UI 通过公共入口订阅状态和提交动作，原有布尔判断与 URL 跳转示例已移除。常用入口如下。
 
 ```kotlin
 ExternalEngineModuleRegistry.modules
 ExternalEngineModuleRegistry.moduleForEngine(engine)
-ExternalEngineLauncher.isPackageInstalled(context, module)
-ExternalEngineLauncher.openInstallPage(context, module)
+rememberExternalModuleStatuses(module) { listOf(ExternalModuleTarget(module)) }
+status.failure?.installTarget?.open(context, ExternalModuleAction.Install)
 ```
 
 UI 层禁止：

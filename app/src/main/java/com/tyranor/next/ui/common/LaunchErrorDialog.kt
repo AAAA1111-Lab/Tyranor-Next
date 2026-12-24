@@ -21,6 +21,8 @@ import com.tyranor.next.R
 import com.tyranor.next.core.engine.external.EmulatorTarget
 import com.tyranor.next.core.engine.external.ExternalEmulatorLauncher
 import com.tyranor.next.core.engine.external.ExternalEngineLauncher
+import com.tyranor.next.core.engine.external.ExternalModuleAction
+import com.tyranor.next.core.engine.external.ExternalModuleTarget
 import com.tyranor.next.core.game.launch.LaunchResult
 import com.tyranor.next.ui.common.notice.AppNotice
 
@@ -28,13 +30,13 @@ import com.tyranor.next.ui.common.notice.AppNotice
  * 启动失败展示态：文案 + 可选的外置目标安装引导。
  *
  * 外置模拟器/运行时未安装（或版本不支持外置启动）时携带 [installTarget]；
- * 外置 APK 引擎模块缺失/入口不兼容时携带 [installUrl]。UI 用 [LaunchErrorDialog]
+ * 外置 APK 引擎模块缺失/入口不兼容时携带 [moduleTarget]。UI 用 [LaunchErrorDialog]
  * 渲染出「去下载」动作；其余失败只有确认按钮。
  */
 data class LaunchErrorState(
     val message: String,
     val installTarget: EmulatorTarget? = null,
-    val installUrl: String? = null,
+    val moduleTarget: ExternalModuleTarget? = null,
 )
 
 /** 启动结果 → 展示态；成功返回 null。 */
@@ -52,9 +54,9 @@ fun LaunchResult.toErrorState(context: Context): LaunchErrorState? {
             }
         }
         ?.result?.target
-    val moduleInstallUrl = (this as? LaunchResult.Failure.ExternalModuleFailed)
-        ?.result?.installUrl
-    return LaunchErrorState(message, installTarget, moduleInstallUrl)
+    val moduleTarget = (this as? LaunchResult.Failure.ExternalModuleFailed)
+        ?.result?.installTarget
+    return LaunchErrorState(message, installTarget, moduleTarget)
 }
 
 /** 标题摇一下前的等待：让弹窗与标题入场基本落稳后再摇（这是编排时序，不是动画时长）。 */
@@ -65,7 +67,6 @@ private const val LAUNCH_ERROR_SHAKE_DELAY_MILLIS = 260L
 fun LaunchErrorDialog(state: LaunchErrorState, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val openDownloadFailedMessage = stringResource(R.string.engine_open_download_failed)
-    val installUrl = state.installUrl ?: state.installTarget?.installUrl
     // 「启动失败」标题在弹窗落稳时轻轻摇一下（操作被拒绝的即时反馈）；弹窗未关又换了一条失败信息时再摇一次。
     // shakeOnTrigger 第一次组合不抖、「普通」档不加节点
     var rejectShake by remember { mutableIntStateOf(0) }
@@ -88,11 +89,14 @@ fun LaunchErrorDialog(state: LaunchErrorState, onDismiss: () -> Unit) {
                 Text(message, style = MaterialTheme.typography.bodyMedium)
             }
         },
-        actions = if (installUrl != null) {
+        actions = if (state.moduleTarget != null || state.installTarget != null) {
             listOf(
                 DialogActionButton(stringResource(R.string.engine_module_download), DialogActionRole.Primary) {
-                    onDismiss()
-                    if (!ExternalEngineLauncher.openInstallPage(context, installUrl)) {
+                    val opened = state.moduleTarget?.open(context, ExternalModuleAction.Install)
+                        ?: state.installTarget?.let { ExternalEngineLauncher.openInstallPage(context, it) } == true
+                    if (opened) {
+                        onDismiss()
+                    } else if (state.installTarget != null) {
                         AppNotice.makeText(context, openDownloadFailedMessage, Toast.LENGTH_SHORT, AppNotice.Kind.Failure).show()
                     }
                 },
