@@ -31,7 +31,11 @@ internal class RpgMzGlobalInfo(
     fun repair(directory: File, standard: File? = null): Boolean {
         if (slots.isEmpty()) return false
         val target = File(directory, "global.bin")
-        val index = if (target.exists()) readIndex(target) ?: return false else JSONArray()
+        val index = if (target.exists()) {
+            readIndex(target) ?: throw IOException("Unreadable global index")
+        } else {
+            JSONArray()
+        }
         val title = (0 until index.length()).firstNotNullOfOrNull { index.optJSONObject(it)?.optString("title") }.orEmpty()
         var changed = false
         for ((id, standardWins) in slots) {

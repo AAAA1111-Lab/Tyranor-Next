@@ -218,7 +218,18 @@ object RpgSaveSync {
                 ?: standardScan.copies[slot].orEmpty()
                     .sortedWith(RpgSaveFormat.standardCandidateComparator(engine))
                     .firstOrNull { isSyncableSave(it, engine) }
-            val tyr = rawTyranor?.takeIf { isSyncableSave(it, engine) }
+            // 坏档仍是留底目标，不是可参与决胜的来源；实际 I/O 失败则中止本槽位。
+            val tyr = try {
+                rawTyranor?.takeIf { isSyncableSave(it, engine) && (!mz || normalizeMz(it, standard = false)) }
+            } catch (_: IOException) {
+                failed++
+                keepPrevious(slot)
+                continue
+            } catch (_: SecurityException) {
+                failed++
+                keepPrevious(slot)
+                continue
+            }
             if (std == null && tyr == null) {
                 if (rawStandard != null || rawTyranor != null) {
                     // 两侧都只剩坏档：不能静默跳过，保留清单历史等待用户处理
@@ -247,9 +258,8 @@ object RpgSaveSync {
             var tyrExistsNow = tyr != null
             var record = true
             try {
-                if (mz && tyr != null) normalizeMz(tyr, standard = false)
                 if (mz && std != null && !preferTyranor && (tyr != null || !existedOnTyranor)) {
-                    normalizeMz(std, standard = true)
+                    if (!normalizeMz(std, standard = true)) throw IOException("Invalid MZ payload")
                 }
                 when {
                     mz && !preferTyranor && std != null && tyr != null && sameContent(std, tyr, engine) -> skipped++
@@ -651,12 +661,13 @@ object RpgSaveSync {
         ?: throw IOException("Invalid MZ payload")
 
     // 旧版互通可能把标准文件直接改名为 .bin，或反向写出明文标准档。
-    private fun normalizeMz(file: File, standard: Boolean) {
+    private fun normalizeMz(file: File, standard: Boolean): Boolean {
         val bytes = file.readBytes()
         val json = RpgSaveFormat.decodeMzPayload(bytes)
-            ?.takeIf { it.size <= RpgSaveLimits.MAX_SAVE_BYTES } ?: throw IOException("Invalid MZ payload")
+            ?.takeIf { it.size <= RpgSaveLimits.MAX_SAVE_BYTES } ?: return false
         val normalized = if (standard) RpgSaveFormat.encodeMzPayload(bytes) else json
         if (normalized !== bytes) RpgMzGlobalInfo.replace(file, normalized, file.lastModified())
+        return true
     }
 
     private fun sameContent(a: File, b: File, engine: EngineType): Boolean = runCatching {
