@@ -172,6 +172,49 @@ class RpgSaveSyncMzAllFilesTest {
         assertEquals("{}", tyranor.resolve("file1.bin").readText())
     }
 
+    @Test
+    fun unrelatedFailureKeepsPluginDataForSuccessfulProgressAcrossRetry() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        fun sync() = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g")
+        val old = """[null,{"plugin":"old"}]"""
+        val fresh = """[null,{"plugin":"fresh"}]"""
+        tyranor.writeAt("file1.bin", "{}", 1000)
+        tyranor.writeAt("global.bin", old, 1000)
+        assertEquals(0, sync().failed)
+        tyranor.writeAt("file1.bin", """{"id":2}""", 6000)
+        tyranor.writeAt("global.bin", fresh, 6000)
+        val pc = standard.writeAt("global.rmmzsave", pcBytes(old).decodeToString(), 9000)
+        val bad = standard.writeAt("file2.rmmzsave", "broken", 9000)
+        assertEquals(1, sync().failed)
+        assertEquals("""{"id":2}""", standard.resolve("file1.rmmzsave").readPc())
+        bad.writeBytes(pcBytes("{}"))
+        assertEquals(0, sync().failed)
+        assertEquals(fresh, tyranor.resolve("global.bin").readText())
+        assertEquals(fresh, pc.readPc())
+        assertEquals(0, sync().changed)
+    }
+
+    @Test
+    fun restartBeforeGlobalOverwriteRestoresBothWinningEntries() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        val pending = state.pendingMzIndex("g")
+        val local = tyranor.writeAt("global.bin", """[null,{"id":1},{"id":0}]""", 1000)
+        val pc = standard.resolve("global.rmmzsave")
+        pc.writeBytes(pcBytes("""[null,{"id":0},{"id":2}]"""))
+        val index = RpgMzGlobalInfo(pc, local)
+        index.select("file1", standardWins = false)
+        index.select("file2", standardWins = true)
+        assertTrue(index.stageBeforeOverwrite(tyranor, pc, local, pending))
+        assertTrue(pending.isFile)
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g")
+        assertEquals(0, result.failed)
+        assertEquals("""[null,{"id":1},{"id":2}]""", local.readText())
+        assertEquals(local.readText(), pc.readPc())
+        assertTrue(!pending.exists())
+    }
+
     private fun slotJson(side: String, key: String): String {
         val entry = """{"id":"$side-$key"}"""
         return if (key == "global") "[null,$entry]" else entry

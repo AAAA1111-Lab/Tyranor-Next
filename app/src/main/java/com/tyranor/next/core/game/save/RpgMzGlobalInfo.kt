@@ -37,6 +37,39 @@ internal class RpgMzGlobalInfo(
         } else {
             JSONArray()
         }
+        val data = merge(directory, index) ?: return false
+        val time = System.currentTimeMillis()
+        if (pending != null) {
+            val previous = if (target.exists()) target.readBytes() else byteArrayOf()
+            stage(pending, fingerprint(directory, previous), data)
+        }
+        replace(target, data, time)
+        if (standard != null) replace(standard, RpgSaveFormat.encodeMzPayload(data), time)
+        pending?.delete()
+        return true
+    }
+
+    // global 按整体时间决胜前，先保住已同步进度对应的插件字段。
+    fun stageBeforeOverwrite(directory: File, winner: File, loser: File, pending: File): Boolean {
+        if (slots.isEmpty() || pc == null || local == null) return false
+        val previous = RpgSaveFormat.decodeMzPayload(winner.readBytes()) ?: return false
+        val other = RpgSaveFormat.decodeMzPayload(loser.readBytes()) ?: return false
+        if (previous.contentEquals(other)) return false
+        val index = readIndex(winner) ?: throw IOException("Unreadable global index")
+        val data = merge(directory, index) ?: return false
+        // 中断时输方可能尚未被覆盖，也可能已与胜方对齐。两种状态均可续写。
+        val identities = fingerprint(directory, previous) + TWO_SNAPSHOTS + fingerprint(directory, other)
+        stage(pending, identities, data)
+        return true
+    }
+
+    private fun stage(pending: File, identities: ByteArray, data: ByteArray) {
+        if (data.size > RpgSaveLimits.MAX_SAVE_BYTES) throw IOException("MZ payload too large")
+        val body = identities + data
+        replace(pending, MessageDigest.getInstance("SHA-256").digest(body) + body, System.currentTimeMillis(), MAX_PENDING_BYTES)
+    }
+
+    private fun merge(directory: File, index: JSONArray): ByteArray? {
         val title = (0 until index.length()).firstNotNullOfOrNull { index.optJSONObject(it)?.optString("title") }.orEmpty()
         var changed = false
         for ((id, standardWins) in slots) {
@@ -48,19 +81,8 @@ internal class RpgMzGlobalInfo(
             index.put(id, selected)
             changed = true
         }
-        if (!changed) return false
-        val data = index.toString().encodeToByteArray()
-        val time = System.currentTimeMillis()
-        // 普通同步已对齐两侧 global。先记录合并结果和旧索引身份，避免部分提交后按平局重选旧条目。
-        if (pending != null) {
-            val previous = if (target.exists()) target.readBytes() else byteArrayOf()
-            val body = fingerprint(directory, previous) + data
-            replace(pending, MessageDigest.getInstance("SHA-256").digest(body) + body, time, MAX_PENDING_BYTES)
-        }
-        replace(target, data, time)
-        if (standard != null) replace(standard, RpgSaveFormat.encodeMzPayload(data), time)
-        pending?.delete()
-        return true
+        if (!changed) return null
+        return index.toString().encodeToByteArray()
     }
 
     private fun readIndex(file: File?): JSONArray? {
@@ -106,7 +128,9 @@ internal class RpgMzGlobalInfo(
 
     companion object {
         private const val DIGEST_BYTES = 32
-        private const val MAX_PENDING_BYTES = RpgSaveLimits.MAX_SAVE_BYTES + 2 * DIGEST_BYTES
+        // 旧记录在两个摘要后直接跟 JSON 数组；零字节标记带有另一侧快照的记录。
+        private const val TWO_SNAPSHOTS: Byte = 0
+        private const val MAX_PENDING_BYTES = RpgSaveLimits.MAX_SAVE_BYTES + 3 * DIGEST_BYTES + 1
 
         private fun fingerprint(directory: File, data: ByteArray): ByteArray =
             MessageDigest.getInstance("SHA-256").apply {
@@ -124,14 +148,21 @@ internal class RpgMzGlobalInfo(
                 throw IOException("Damaged pending index")
             }
             val previous = record.copyOfRange(DIGEST_BYTES, 2 * DIGEST_BYTES)
-            val data = record.copyOfRange(2 * DIGEST_BYTES, record.size)
+            var offset = 2 * DIGEST_BYTES
+            val alternate = if (record[offset] == TWO_SNAPSHOTS) {
+                offset += 1 + DIGEST_BYTES
+                if (record.size <= offset) throw IOException("Invalid pending index")
+                record.copyOfRange(offset - DIGEST_BYTES, offset)
+            } else null
+            val data = record.copyOfRange(offset, record.size)
             val target = File(directory, "global.bin")
             val missing = mutableListOf<File>()
             for (file in listOf(target, standard)) {
                 if (file.length() > RpgSaveLimits.MAX_SAVE_BYTES) throw IOException("MZ payload too large")
                 val current = if (file.exists()) RpgSaveFormat.decodeMzPayload(file.readBytes()) else byteArrayOf()
                 if (data.contentEquals(current)) continue
-                if (current == null || !previous.contentEquals(fingerprint(directory, current))) {
+                val identity = current?.let { fingerprint(directory, it) }
+                if (identity == null || (!previous.contentEquals(identity) && !identity.contentEquals(alternate))) {
                     // 用户更换目录或写入了另一版索引，交回正常冲突处理。
                     pending.delete()
                     return false

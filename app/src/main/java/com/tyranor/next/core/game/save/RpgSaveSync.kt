@@ -227,6 +227,9 @@ object RpgSaveSync {
             previous[slot]?.let { nextState[slot] = it }
         }
 
+        // global 必须在进度槽位决胜后处理。其他槽位失败不应取消已成功槽位的索引合并。
+        var globalReady = "global" !in standardFiles && "global" !in tyranorFiles
+        var stagedIndex = false
         for (slot in (standardFiles.keys + tyranorFiles.keys).sorted()) {
             val rawStandard = standardFiles[slot]
             val rawTyranor = tyranorFiles[slot]
@@ -278,6 +281,13 @@ object RpgSaveSync {
                 val brokenStandard = mz && std != null && !preferTyranor && (tyr != null || !existedOnTyranor) &&
                     !normalizeMz(std, standard = true)
                 if (brokenStandard && standardWins) throw IOException("Invalid MZ payload")
+                if (slot == "global" && index != null && pending != null && !preferTyranor &&
+                    std != null && tyr != null && !brokenStandard
+                ) {
+                    stagedIndex = index.stageBeforeOverwrite(
+                        tyranorDir, if (standardWins) std else tyr, if (standardWins) tyr else std, pending,
+                    )
+                }
                 when {
                     mz && !preferTyranor && std != null && tyr != null && sameContent(std, tyr, engine) -> skipped++
                     std != null && tyr != null && preferTyranor -> {
@@ -443,6 +453,7 @@ object RpgSaveSync {
                 }
                 // 两侧都不存在的槽位不记录，避免「删档后被再次导入」
                 if (stdExistsNow || tyrExistsNow) {
+                    if (slot == "global") globalReady = tyrExistsNow && stdExistsNow
                     if (tyrExistsNow) index?.select(slot, standardWins)
                     nextState[slot] = slotState(stdMtime, tyrMtime, stdExistsNow, tyrExistsNow)
                 }
@@ -450,9 +461,14 @@ object RpgSaveSync {
         }
 
         // 清单提交失败必须如实上报：否则「同步成功」却丢了下一次的新建/已删除判定依据
-        if (index != null && failed == 0) {
+        if (index != null && globalReady) {
             try {
-                if (index.repair(tyranorDir, standardGlobal, pending)) {
+                val repaired = if (stagedIndex && pending != null) {
+                    RpgMzGlobalInfo.resume(tyranorDir, standardGlobal, pending)
+                } else {
+                    index.repair(tyranorDir, standardGlobal, pending)
+                }
+                if (repaired) {
                     toStandard++
                     nextState["global"] = slotState(standardGlobal.lastModified(), File(tyranorDir, "global.bin").lastModified(), true, true)
                 }
