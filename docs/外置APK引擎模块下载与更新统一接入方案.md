@@ -68,6 +68,8 @@ Ren’Py 8.5.0 接受 versionCode 10100–10199，8.5.3 接受至少 10200。引
 
 **第四步，返回前台复查。** 外部跳转成功只代表 Intent 已交给系统。恢复前台时重读包信息，用新版本重新比较缓存中的发布版本。用户取消或未完成安装时保留实际状态，升级到最新版后清除旧提示。授权、游戏启动和存档流程保持原样。
 
+引擎页模块弹窗的已安装条目额外支持长按卸载：`canUninstall` 为真（系统支持且已安装；同包多版本只限模块版本区间接受已安装 versionCode 的条目，单包单模块已安装含版本过旧均可）时拉起系统卸载界面（`ACTION_DELETE` + `EXTRA_RETURN_RESULT`），弹窗保持打开，返回前台按上一步复查刷新；确认卸载后条目变为「模块未安装」并清除更新提示，取消则保留已安装判断、查更完成后恢复更新提示。卸载动作与获取/更新分开（`ExternalModuleAction` 仍只有 Install / Update），仅用于引擎页模块弹窗，不扩展到设置页共用状态行、游戏操作抽屉与启动失败弹窗，也不涉及内置引擎/版本、外置模拟器和工具页模块管理已提供的第三方运行时模块卸载。详见[长按卸载方案](外置APK引擎模块长按卸载方案.md)。
+
 UI 保留现有 `AppAlertDialog`、`AppNavItem`、`DialogActionButton` 与退场回调。游戏操作沿用 `GameActions` 和书页规则。新增失败通过类型化结果映射三语言文案，协程取消原样传播。
 
 ## 4. 分批交付与验收
@@ -82,7 +84,7 @@ UI 保留现有 `AppAlertDialog`、`AppNavItem`、`DialogActionButton` 与退场
 1. 按[外置 APK 引擎模块接入方案](外置APK引擎模块接入方案.md)完成启动协议、注册表、Manifest 可见性和引擎页分类。增加版本时补充版本路由与安装状态汇总。
 2. 选择一种来源声明。需要主 App 查更时提供仓库、标签前缀与固定文件名，否则提供原始外部链接。页面不拼接 URL，不添加按引擎区分的跳转分支。
 3. 扩展 `ExternalEngineModuleRegistryTest`、`ExternalEngineManifestQueriesTest`、`ExternalEngineLauncherVersionTest` 和 `ExternalEngineUpdateCheckerTest`。覆盖 ID 唯一、同包区间互斥、目标最低版本、标签不匹配、预发布、无 APK、请求合并和旧结果失效。
-4. 在设备上验证四类入口的目的地、无可处理应用、外跳后未安装、已安装、已升级和卸载后的刷新。核对手机和平板、深浅色与关闭动画，单独复核 MAGES. 按钮顺序。
+4. 在设备上验证四类入口的目的地、无可处理应用、外跳后未安装、已安装、已升级和卸载后的刷新；引擎页模块弹窗的已安装条目长按拉起系统卸载、取消后保持已安装，同包多版本仅区间内条目可长按，新增或调整同包版本时复核。核对手机和平板、深浅色与关闭动画，单独复核 MAGES. 按钮顺序。
 5. 实施时同步更新规格、架构说明、README、变更记录及涉及的三语言文案。执行 `./gradlew testDebugUnitTest :app:lintDebug --no-daemon` 和 `tools/` 下的 `check-hardcoded-ui-strings.py`、`check-dialog-actions.py`、`check-motion-boundaries.py`、`check-shelf-book-boundaries.py`。设备测试条件见 [androidTest 说明](../app/src/androidTest/README.md)。
 
 ## 5. 实施与验收记录（2026-12-24）

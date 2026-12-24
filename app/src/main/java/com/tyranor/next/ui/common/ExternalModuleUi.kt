@@ -1,7 +1,10 @@
 package com.tyranor.next.ui.common
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -15,6 +18,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.tyranor.next.R
 import com.tyranor.next.core.engine.external.ExternalEngineErrorCode
 import com.tyranor.next.core.engine.external.ExternalEngineLauncher
+import com.tyranor.next.core.engine.external.ExternalEngineModule
 import com.tyranor.next.core.engine.external.ExternalModuleAction
 import com.tyranor.next.core.engine.external.ExternalModuleStatus
 import com.tyranor.next.core.engine.external.ExternalModuleTarget
@@ -72,4 +76,31 @@ internal fun ExternalModuleTarget.open(context: Context, action: ExternalModuleA
         AppNotice.makeText(context, R.string.engine_open_download_failed, Toast.LENGTH_SHORT, AppNotice.Kind.Failure).show()
     }
     return opened
+}
+
+/** 拉起系统卸载界面；卸载完成后由返回前台的 RESUME 重查刷新状态。 */
+@Composable
+internal fun rememberExternalModuleUninstaller(): (ExternalEngineModule) -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
+    return remember(context, launcher) {
+        { module ->
+            val launched = try {
+                launcher.launch(ExternalEngineLauncher.buildUninstallIntent(module))
+                true
+            } catch (_: ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+            if (!launched) {
+                AppNotice.makeText(
+                    context,
+                    R.string.engine_module_management_uninstall_failed,
+                    Toast.LENGTH_SHORT,
+                    AppNotice.Kind.Failure,
+                ).show()
+            }
+        }
+    }
 }

@@ -231,6 +231,13 @@ object ExternalEngineLauncher {
             request.orientation
         }
 
+    /** 构造系统卸载 Intent；只接受注册表中的模块对象。 */
+    internal fun buildUninstallIntent(module: ExternalEngineModule): Intent {
+        require(module in ExternalEngineModuleRegistry.modules) { "Unregistered external engine module: ${module.id}" }
+        return Intent(Intent.ACTION_DELETE, Uri.fromParts("package", module.packageName, null))
+            .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+    }
+
     fun openInstallPage(context: Context, target: ExternalModuleTarget, action: ExternalModuleAction): Boolean =
         target.url(action)?.let { openInstallPage(context, it) } == true
 
