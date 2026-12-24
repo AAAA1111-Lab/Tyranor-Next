@@ -106,6 +106,26 @@ class EngineScannerManualGameTest {
     }
 
     @Test
+    fun magesLanguageChoiceFollowsTheSameDirectoryAsTheLibraryRecord() {
+        val path = "/storage/emulated/0/Games/MO6"
+        val saf = "content://com.android.externalstorage.documents/tree/primary%3AGames/document/primary%3AGames%2FMO6"
+        val key: (String) -> String = { if (it == saf) path else it }
+        val ja = "mo6tw-pc"
+        val zh = "mo6tw-pc-zhs"
+        val choices = EngineScanner.Detection(EngineType.IMPACTO, 95, ja, launchTargetChoices = listOf(ja, zh))
+        for ((old, current) in listOf(saf to path, path to saf)) {
+            val saved = game(old, EngineType.IMPACTO).copy(launchTarget = ja)
+            val index = EngineScanner.SavedDirectoryIndex(listOf(saved), key)
+            val target = index.find(current, directory = true)?.launchTarget
+            assertEquals(ja, EngineScanner.selectLaunchTarget(choices, target, "zh-CN"))
+            val remaining = choices.copy(launchTarget = zh, launchTargetChoices = listOf(zh))
+            assertEquals(zh, EngineScanner.selectLaunchTarget(remaining, target, "ja"))
+            val exact = saved.copy(uri = current, launchTarget = zh)
+            assertEquals(exact, EngineScanner.SavedDirectoryIndex(listOf(exact, saved), key).find(current, true))
+        }
+    }
+
+    @Test
     fun catalogChangesKeepOnlyExistingN2GamesUnderActiveRoots() {
         val n2 = game("/games/one", EngineType.N2SYSTEM)
         val other = game("/games/other", EngineType.MAJIRO)

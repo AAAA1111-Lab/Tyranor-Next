@@ -370,6 +370,30 @@ object EngineScanner {
         }
     }
 
+    private fun ScanGame.isScannedDirectory() = !engine.isManual && !AndroidAppGames.isAndroidApp(this) &&
+        !isRuntimeModuleBound() && engine !in CONSOLE_ROM_ENGINES
+
+    // 资料合并与 MAGES. 多语言 profile 必须命中同一旧行，避免沿用旧入口却切换宿主存档。
+    internal class SavedDirectoryIndex(
+        games: List<ScanGame>,
+        private val key: (String) -> String = ::scanKey,
+    ) {
+        private val exact = games.associateBy { it.uri }
+        private val directories by lazy(LazyThreadSafetyMode.NONE) {
+            games.filter { it.isScannedDirectory() }.associateBy { key(it.uri) }
+        }
+
+        fun find(uri: String, directory: Boolean): ScanGame? {
+            exact[uri]?.let { return it }
+            if (!directory) return null
+            val old = directories[key(uri)] ?: return null
+            return old.takeIf {
+                (old.uri.startsWith('/') && uri.startsWith("content://")) ||
+                    (uri.startsWith('/') && old.uri.startsWith("content://"))
+            }
+        }
+    }
+
     internal fun mergeRescanResults(
         savedGames: List<ScanGame>,
         scannedGames: List<ScanGame>,
@@ -384,18 +408,9 @@ object EngineScanner {
             // Existing enabled bindings survive a failed query. Restoring one requires discovery.
             enabledPackages
         }
-        val savedByUri = savedGames.associateBy { it.uri }
-        // 目录身份不能依赖上次识别的引擎，否则改判后的下一轮又会丢失档案和快捷入口。
-        // 原 URI 优先；只在 SAF / File 切换时复用同一路径的自动扫描目录。
-        fun ScanGame.isScannedDirectory() = !engine.isManual && !AndroidAppGames.isAndroidApp(this) &&
-            !isRuntimeModuleBound() && engine !in CONSOLE_ROM_ENGINES
-        val savedDirectories = savedGames.filter { it.isScannedDirectory() }.associateBy { key(it.uri) }
+        val index = SavedDirectoryIndex(savedGames, key)
         val merged = scannedGames.map { current ->
-            val saved = savedByUri[current.uri] ?: savedDirectories[key(current.uri)]?.takeIf { old ->
-                current.isScannedDirectory() &&
-                    ((old.uri.startsWith('/') && current.uri.startsWith("content://")) ||
-                        (current.uri.startsWith('/') && old.uri.startsWith("content://")))
-            } ?: return@map current
+            val saved = index.find(current.uri, current.isScannedDirectory()) ?: return@map current
             val identified = if (current.uri == saved.uri) current else current.copy(uri = saved.uri)
             mergeScannedGame(identified, saved, allowedModules, discoverySucceeded)
         }.distinctBy { it.uri }
@@ -888,7 +903,8 @@ object EngineScanner {
      */
     private fun scanLaunchTarget(context: Context, detected: Detection, gameUri: String): String {
         if (detected.launchTargetChoices.size < 2) return detected.launchTarget
-        val saved = GameLibraryFacade.loadGames(context).firstOrNull { it.uri == gameUri }?.launchTarget
+        val saved = SavedDirectoryIndex(GameLibraryFacade.loadGames(context))
+            .find(gameUri, directory = true)?.takeIf { it.engine == detected.engine }?.launchTarget
         return selectLaunchTarget(detected, saved, AppLocaleController.engineUiLanguageTag(context))
     }
 
