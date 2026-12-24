@@ -56,6 +56,10 @@ class ShiinaRioSaveLocationTest {
         Files.delete(marker.toPath())
         Files.createDirectory(marker.toPath())
         assertNull(location(game).directory)
+
+        val lowercase = temp.newFolder()
+        lowercase.write("savedata/shiinario/.migrated-savedata-v1", "")
+        assertEquals(lowercase.resolve("savedata/shiinario/scn"), location(lowercase).directory)
     }
 
     @Test

@@ -1466,7 +1466,11 @@ class GameSaveManager(private val context: Context) {
             ) { root, legacy ->
                 // 只看宿主写下的标记，不看宿主版本：没有标记时旧位置仍有效，宿主下次启动会再迁移。
                 namesIgnoringCase(root, "savedata")
-                    .map { "$it/${ShiinaRioHostContract.SAVE_HOST_DIRECTORY}" }
+                    .filter { File(root, it).isDirectory }
+                    .mapNotNull { savedata ->
+                        namesIgnoringCase(File(root, savedata), ShiinaRioHostContract.SAVE_HOST_DIRECTORY)
+                            .firstOrNull()?.let { "$savedata/$it" }
+                    }
                     .firstOrNull { hasMigrationMarker(File(root, it)) }
                     ?.let { "$it/scn" } ?: legacy
             }
