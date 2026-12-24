@@ -97,6 +97,7 @@ import com.tyranor.next.core.engine.external.ExternalModuleAction
 import com.tyranor.next.core.engine.external.ExternalModuleTarget
 import com.tyranor.next.ui.common.open
 import com.tyranor.next.ui.common.rememberExternalModuleStatuses
+import com.tyranor.next.ui.common.rememberExternalModuleUninstaller
 import com.tyranor.next.ui.common.summary
 import com.tyranor.next.ui.common.summaryRes
 import com.tyranor.next.core.game.launch.EngineLauncher
@@ -169,6 +170,7 @@ fun EngineScreen(
 ) {
     val latestOnCoachAnchorChanged = rememberUpdatedState(onCoachAnchorChanged)
     val context = LocalContext.current
+    val uninstallModule = rememberExternalModuleUninstaller()
     val engineOpenDownloadFailedMessage = stringResource(R.string.engine_open_download_failed)
     val engines = EngineLauncher.supportedEngines
     // 应用设置「显示引擎卡片图标」：关闭后条目只显示引擎名与状态图标
@@ -475,8 +477,10 @@ fun EngineScreen(
                 ) {
                     // 点条目 = 先让弹窗播完退场再执行动作；直接置空状态会把弹窗瞬间移出组合，退场动画一帧都来不及播
                     val bodyExit = LocalDialogBodyExit.current
+                    val uninstallLabel = stringResource(R.string.engine_module_management_uninstall)
                     engineDialogEntries(context, dialogEngine).forEachIndexed { index, entry ->
                         val status = if (module != null) statuses[entry.id] else null
+                        val canUninstall = status?.canUninstall == true
                         AppNavItem(
                             title = entry.title,
                             // 弹窗正文内的条目在正文升起后再逐条落位（只改图层，停稳即原样）
@@ -484,6 +488,11 @@ fun EngineScreen(
                             summary = if (module != null) status.summary() else stringResource(entry.summaryRes),
                             leadingIcon = R.drawable.ic_engine_chip,
                             containerColor = DialogItemSurface,
+                            onLongClickLabel = uninstallLabel.takeIf { canUninstall },
+                            onLongClick = if (canUninstall) {
+                                val entryModule = status?.target?.module
+                                if (entryModule != null) ({ uninstallModule(entryModule) }) else null
+                            } else null,
                         ) {
                             val action = {
                                 openAfterExit(status?.failure?.installTarget, ExternalModuleAction.Install)

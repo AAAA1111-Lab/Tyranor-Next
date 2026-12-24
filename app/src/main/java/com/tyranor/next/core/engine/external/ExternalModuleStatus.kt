@@ -9,9 +9,11 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 
 /** 可启动性由本机与目标决定，远端更新永远不覆盖本地失败原因。 */
-data class ExternalModuleStatus(
+internal data class ExternalModuleStatus(
     val target: ExternalModuleTarget,
     val failure: ExternalEngineLaunchResult?,
+    val installed: ExternalEngineLauncher.InstalledPackage? = null,
+    val canUninstall: Boolean = false,
     val update: ExternalEngineUpdate? = null,
 ) {
     val ready: Boolean get() = failure == null
@@ -34,12 +36,26 @@ internal fun externalModuleStatuses(
     check: suspend (ExternalEngineReleaseSource, String) -> ExternalEngineUpdate?,
 ): Flow<Map<String, ExternalModuleStatus>> = flow {
     val packages = mutableMapOf<String, ExternalEngineLauncher.InstalledPackage?>()
+    for (name in targets.map { it.module.packageName }.distinct()) {
+        if (name !in packages) packages[name] = lookup(name)
+    }
     val local = targets.associate { target ->
+        val module = target.module
         val failure = ExternalEngineLauncher.checkInstallation(target) { name ->
             if (name !in packages) packages[name] = lookup(name)
             packages[name]
         }
-        target.module.id to ExternalModuleStatus(target, failure)
+        val installed = packages[module.packageName]
+        val canUninstall = module.unsupportedSystemMessage() == null &&
+            installed != null &&
+            (module.packageName !in sharedModulePackages ||
+                ExternalEngineLauncher.versionCodeError(installed.code, module, target.launchTarget) == null)
+        module.id to ExternalModuleStatus(
+            target = target,
+            failure = failure,
+            installed = installed,
+            canUninstall = canUninstall,
+        )
     }
     emit(local)
     var latest = local
@@ -59,3 +75,9 @@ internal fun externalModuleStatuses(
         emit(latest)
     }
 }
+
+/** 全量注册表中同包对应多个不同模块 id 的包名集合（如共用包名的 Ren'Py 变体）。 */
+private val sharedModulePackages: Set<String> = ExternalEngineModuleRegistry.modules
+    .groupBy { it.packageName }
+    .filterValues { modules -> modules.map { it.id }.distinct().size > 1 }
+    .keys

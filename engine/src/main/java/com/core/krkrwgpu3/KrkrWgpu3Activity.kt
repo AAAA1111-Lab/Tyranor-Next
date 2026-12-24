@@ -27,7 +27,7 @@ class KrkrWgpu3Activity : NativeEngineActivity() {
 
     @SuppressLint("UnsafeDynamicallyLoadedCode")
     override fun onCreate(savedInstanceState: Bundle?) {
-        EnginePlayerOrientation.lockOnCreate(this, savedInstanceState)
+        EnginePlayerOrientation.followSensorOnCreate(this)
         super.onCreate(savedInstanceState)
         applyLauncherWindowTone()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

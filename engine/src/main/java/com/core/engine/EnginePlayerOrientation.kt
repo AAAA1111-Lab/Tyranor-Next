@@ -18,12 +18,15 @@ import java.util.WeakHashMap
 import java.util.function.IntConsumer
 
 /**
- * 内置引擎播放器会话方向锁工具。
+ * 内置引擎播放器方向策略工具。
  *
- * 主进程在拉起子进程前判定当前握持对应的具体横屏值（[ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE] 或
- * [ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE]）并通过 [LaunchContract.ORIENTATION] 传入；
- * 子进程在初始化阶段锁定该值并在整个会话期拦截后续方向请求，从而既能按入场朝向显示，
- * 又不在运行期内发生旋转或重建生命周期。
+ * - 会话锁定（Kirikiroid 1.3.9 / 1.3.4）：主进程在拉起子进程前判定当前握持对应的具体横屏值
+ *   （[ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE] 或 [ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE]）
+ *   并通过 [LaunchContract.ORIENTATION] 传入；子进程在初始化阶段锁定该值并在整个会话期拦截后续方向请求，
+ *   从而既能按入场朝向显示，又不在运行期内发生旋转或重建生命周期。
+ * - 横屏翻转（其余内置播放器）：子进程在初始化阶段切换为
+ *   [ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE]，窗口保持横屏并随握持在两个横屏方向间翻转；
+ *   运行期外部/SDL 方向请求同样收敛为该值，避免退化为竖屏。
  */
 object EnginePlayerOrientation {
     private const val TAG = "EngineOrientation"
@@ -31,6 +34,8 @@ object EnginePlayerOrientation {
 
     private val activityLocks: MutableMap<Any, Int> =
         Collections.synchronizedMap(WeakHashMap())
+    private val sensorFollowActivities: MutableSet<Any> =
+        Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
 
     /** 将传入的方向值归一化为具体单向横屏常量（`0` 或 `8`）。 */
     @JvmStatic
@@ -112,9 +117,20 @@ object EnginePlayerOrientation {
         displayFallback: () -> Int,
         writeState: (String, Int) -> Unit,
     ): Int {
+        if (isSensorFollowing(key)) return ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         val locked = resolveLocked(key, intentValue, displayFallback)
         writeState(STATE_LOCKED_ORIENTATION, locked)
         return locked
+    }
+
+    internal fun isSensorFollowing(key: Any): Boolean = sensorFollowActivities.contains(key)
+
+    internal fun enterSensorFollow(key: Any, applySetter: (Int) -> Unit): Int {
+        synchronized(sensorFollowActivities) { sensorFollowActivities.add(key) }
+        synchronized(activityLocks) { activityLocks.remove(key) }
+        val target = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        applySetter(target)
+        return target
     }
 
     internal fun refreshOnNewIntent(
@@ -122,6 +138,7 @@ object EnginePlayerOrientation {
         intentValue: Int?,
         displayFallback: () -> Int,
     ): Int {
+        if (isSensorFollowing(key)) return ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         // 刷新决策 = 同一四级决策去掉恢复与缓存两档：新 Intent 携带 extra 时按 extra 刷新，
         // 否则按当前显示兜底重判，绝不沿用旧缓存方向。
         val updated = resolveLockedTarget(
@@ -144,31 +161,44 @@ object EnginePlayerOrientation {
         displayFallback: () -> Int,
         forwardExtra: (String, Int) -> Unit,
     ): Int =
-        if (relaunchNeeded) {
-            refreshOnNewIntent(key, newIntentValue, displayFallback)
-        } else {
-            resolveLocked(key, activeIntentValue, displayFallback).also {
+        when {
+            isSensorFollowing(key) -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            relaunchNeeded -> refreshOnNewIntent(key, newIntentValue, displayFallback)
+            else -> resolveLocked(key, activeIntentValue, displayFallback).also {
                 forwardExtra(LaunchContract.ORIENTATION, it)
             }
         }
 
     /**
-     * 解析并缓存宿主 Activity 本次会话应锁定的具体横屏方向。
-     *
-     * 优先返回当前实例已锁定的方向；其次读取启动 Intent 下发的 [LaunchContract.ORIENTATION]；
-     * 若未携带该 extra（如直接测试拉起或未透传路径），再按当前显示横屏旋转角兜底。
+     * 解析宿主当前生效的方向策略值：会话锁定宿主返回本次会话锁定的具体横屏方向并写入缓存；
+     * 横屏翻转宿主返回 [ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE]。
      */
     @JvmStatic
     fun resolveForActivity(activity: Activity): Int =
-        resolveLocked(
+        resolveTargetForSession(
             key = activity,
             intentValue = activity.intent.orientationExtraOrNull(),
             displayFallback = { currentDisplayLandscapeOrientation(activity) },
         )
 
+    internal fun resolveTargetForSession(
+        key: Any,
+        intentValue: Int?,
+        displayFallback: () -> Int,
+    ): Int =
+        if (isSensorFollowing(key)) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            resolveLocked(
+                key = key,
+                intentValue = intentValue,
+                displayFallback = displayFallback,
+            )
+        }
+
     /**
-     * 在宿主 `onCreate` 中初始化或恢复并安全锁定方向；必须先于 `super.onCreate` 调用
-     * （多数宿主为首行，个别宿主在早退预检之后、仍保证先于 `super.onCreate`）。
+     * 在宿主 `onCreate` 中初始化或恢复并安全锁定方向（仅用于 Kirikiroid 1.3.9 / 1.3.4 的会话锁定策略）；
+     * 必须先于 `super.onCreate` 调用（多数宿主为首行，个别宿主在早退预检之后、仍保证先于 `super.onCreate`）。
      * `savedInstanceState` 携带已锁定方向时恢复优先于启动 Intent 与显示兜底。
      */
     @JvmStatic
@@ -186,7 +216,18 @@ object EnginePlayerOrientation {
             },
         )
 
-    /** 保存当前实例已锁定的方向，供系统因外设/配置重建时原样恢复。 */
+    /**
+     * 在其余内置播放器的 `onCreate` 中（先于 `super.onCreate`）启用横屏翻转：
+     * 以 [ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE] 允许窗口随握持切换正/反横屏。
+     * 实例重建时再次调用即可，无需保存或恢复具体方向。
+     */
+    @JvmStatic
+    fun followSensorOnCreate(activity: Activity): Int =
+        enterSensorFollow(key = activity) { target ->
+            applySafely(activity, target) { activity.setRequestedOrientation(it) }
+        }
+
+    /** 保存当前实例已锁定的方向，供系统因外设/配置重建时原样恢复；横屏翻转宿主不保存。 */
     @JvmStatic
     fun saveState(activity: Activity, outState: Bundle) {
         saveLockedState(
@@ -220,7 +261,7 @@ object EnginePlayerOrientation {
         )
     }
 
-    /** 在非 `setRequestedOrientation` 回调中安全重新断言已锁定的方向，并返回该值供宿主日志/透传复用。 */
+    /** 在非 `setRequestedOrientation` 回调中安全重新断言当前生效方向（锁定宿主为会话方向，翻转宿主为 `SENSOR_LANDSCAPE`），并返回该值供宿主日志/透传复用。 */
     @JvmStatic
     fun applyLocked(activity: Activity): Int {
         val target = resolveForActivity(activity)
@@ -231,9 +272,8 @@ object EnginePlayerOrientation {
     /**
      * 供各宿主覆盖 `setRequestedOrientation` 时统一调用，拦截运行期外部/SDL 方向切换请求并捕获受限窗口异常。
      *
-     * 本入口仅接受并维持启动期锁定的具体单向横屏方向（`0` 或 `8`），其余一切方向请求（如竖屏、
-     * `SENSOR`、视频/原生 SDK 重置）一律收敛为当前会话方向；若未来需支持竖屏玩法或可变方向，
-     * 必须新增显式白名单策略，不可直接放行传入参数。
+     * 会话锁定宿主仅接受并维持启动期锁定的具体单向横屏方向（`0` 或 `8`）；翻转宿主统一收敛为
+     * [ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE]。竖屏等其它方向请求一律忽略。
      */
     @JvmStatic
     fun applyWithSuper(activity: Activity, superSetter: IntConsumer) {
@@ -241,7 +281,7 @@ object EnginePlayerOrientation {
         applySafely(activity, target) { superSetter.accept(it) }
     }
 
-    /** 将宿主当前锁定的具体横屏方向透传给同任务的派生或回退 Intent。 */
+    /** 将宿主当前生效的方向策略值透传给同任务的派生或回退 Intent（锁定宿主为具体方向 `0`/`8`，翻转宿主为 `SENSOR_LANDSCAPE`）。 */
     @JvmStatic
     fun forwardToIntent(activity: Activity, target: Intent) {
         target.putExtra(LaunchContract.ORIENTATION, resolveForActivity(activity))
@@ -309,9 +349,10 @@ object EnginePlayerOrientation {
 
     /**
      * 安全执行方向设置：只吞 [RuntimeException] 家族（受限窗口/非全屏/宿主覆写实现的失败
-     * 均属该家族，方向锁定失败不阻断宿主启动）；若首次以反向横屏锁定失败，二次退回
-     * [ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE] 重试一次，防止在清单已放开 `sensorLandscape`
-     * 的受限 ROM 上退化为运行期随传感器自由旋转。[Error] 原样传播。
+     * 均属该家族，方向设置失败不阻断宿主启动）；若首次设置的是反向横屏，失败时二次退回
+     * [ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE] 重试一次，防止在受限 ROM 上退化为随传感器
+     * 自由旋转；[ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE] 失败时不回退固定方向，
+     * 仅吞掉异常并保留清单声明的翻转策略。[Error] 原样传播。
      */
     @JvmStatic
     internal fun applyOrientationSafely(
@@ -323,7 +364,9 @@ object EnginePlayerOrientation {
             setter(orientation)
         } catch (failure: RuntimeException) {
             onSwallowed(orientation, failure)
-            if (orientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE) {
+            if (orientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE &&
+                orientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            ) {
                 try {
                     setter(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
                 } catch (fallbackFailure: RuntimeException) {

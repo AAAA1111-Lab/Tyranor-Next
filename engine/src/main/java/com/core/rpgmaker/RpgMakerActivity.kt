@@ -198,7 +198,7 @@ class RpgMakerActivity : Activity() {
     ).joinToString("\u0000")
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        EnginePlayerOrientation.lockOnCreate(this, savedInstanceState)
+        EnginePlayerOrientation.followSensorOnCreate(this)
         super.onCreate(savedInstanceState)
         diagnosticContext = DiagnosticContext.fromIntent(intent)
         Diagnostics.bindHost(diagnosticContext)

@@ -153,7 +153,7 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
     private volatile boolean diagnosticFailureObserved;
 
     @Override protected void onCreate(Bundle saved) {
-        EnginePlayerOrientation.lockOnCreate(this, saved);
+        EnginePlayerOrientation.followSensorOnCreate(this);
         super.onCreate(saved);
         processVerified = isOwnEngineProcess();
         if (!processVerified) { finish(); return; }

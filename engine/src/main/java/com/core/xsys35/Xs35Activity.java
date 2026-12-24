@@ -110,7 +110,7 @@ public final class Xs35Activity extends SDLActivity {
         // 无条件赋值（含 null）：静态字段跨 Activity 实例保留，必须清掉上一次的旧路径。
         sSdlLibraryPath = sdl;
         sEngineLibraryPath = engine;
-        EnginePlayerOrientation.lockOnCreate(this, savedInstanceState);
+        EnginePlayerOrientation.followSensorOnCreate(this);
         super.onCreate(savedInstanceState);
         sdlReady = !SDLActivity.mBrokenLibraries;
         if (SDLActivity.mBrokenLibraries) {
@@ -230,13 +230,13 @@ public final class Xs35Activity extends SDLActivity {
      * xsystem35 以可缩放窗口创建 SDL 窗口且未设置 SDL_HINT_ORIENTATIONS，上游 SDL 在
      * 「无 hint + resizable」时会请求 SCREEN_ORIENTATION_FULL_USER（尊重系统旋转锁），
      * 设备锁定竖屏时活动会以竖屏渲染、游戏被信箱化。System3.x 游戏必须横屏，故覆盖
-     * 该扩展点始终锁定启动时判定的具体横屏方向。
+     * 该扩展点限制在横屏并按传感器翻转。
      */
     @Override
     public void setOrientationBis(int w, int h, boolean resizable, String hint) {
-        // applyLocked 内部即返回锁定值，不再重复 resolve（P3-14）。
+        // applyLocked 内部已解析当前策略值，不再重复 resolve（P3-14）。
         int orientation = EnginePlayerOrientation.applyLocked(this);
-        Log.v(TAG, "force locked landscape=" + orientation + " (w=" + w + ", h=" + h + ", resizable=" + resizable + ", hint=" + hint + ")");
+        Log.v(TAG, "force landscape orientation=" + orientation + " (w=" + w + ", h=" + h + ", resizable=" + resizable + ", hint=" + hint + ")");
     }
 
     @Override

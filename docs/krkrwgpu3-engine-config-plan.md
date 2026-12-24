@@ -93,7 +93,7 @@ intent.putExtra("darkMode", darkMode)
 | 低优先级 | `-lowpri` | 影响进程/线程优先级策略 | 内核支持，壳未暴露 | 暂不开放 |
 | 强制日志 | `-forcelog` | 强制日志输出 | 内核支持，壳未暴露 | 调试构建可加开关 |
 | 日志错误 | `-logerror` | 错误日志行为 | 内核支持，壳未暴露 | 调试构建可加开关 |
-| 启动期方向 | `orientation` extra | Android Activity 方向、加载期方向锁 | 已生效 | 保持默认 sensor landscape，允许未来每游戏覆盖 |
+| 启动期方向 | `orientation` extra | Android Activity 方向 | 宿主随传感器横屏翻转，不消费该 extra | 保持默认 sensor landscape，允许未来每游戏覆盖 |
 | 强制 focus | `focus=true` extra | 避免启动期 focus 丢失导致沉浸状态异常 | 已生效 | 保持 |
 | 主题色/深色模式 | `darkMode` / `themeColor*` extras | 输入框、窗口底色、系统栏颜色 | 已生效 | 保持与启动器主题同步 |
 

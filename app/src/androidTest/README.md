@@ -55,6 +55,8 @@ adb -s '<serial>' shell am instrument -w \
 
 `ExternalModuleEntryDeviceTest` 使用隔离包 `com.tyranor.next.ethornelltest`，运行时传入 `-e external_module_test true`，设备上需要缺少或未满足最低版本的 Godot 3 模块。用合成游戏记录检查游戏操作和启动失败弹窗发出的 `ACTION_VIEW`，仪器测试拦截外跳，不下载 APK。该检查不验证游戏兼容性。引擎页更新提示的设备用例见下节。
 
+`ExternalModuleUninstallDeviceTest` 使用隔离包 `com.tyranor.next.ethornelltest`，运行时传入 `-e external_module_uninstall_test true`，设备上需已安装满足最低版本的 EasyRPG 宿主 APK（独立宿主，不随隔离包附带）。用例直接渲染 `EngineScreen` 并打开 EasyRPG 模块弹窗，不经过 `MainScreen`，因此不需要 `MotionDeviceAcceptance` 参数；打开引擎页时通过 `core.net.testHttpRoundTrip` 模拟查更响应（404）避免真实网络。用例用 `ActivityMonitor` 拦截长按卸载发出的 `ACTION_DELETE`（返回 canceled，不实际卸载），断言 action、目标包 URI 与 `EXTRA_RETURN_RESULT`，并确认取消后弹窗仍在、条目仍为已安装。系统不支持与同包版本条目的门控由 JVM 用例覆盖。
+
 2026-12-24：TB375FC 真机（Android 16 / API 36）与 Pixel_10a 模拟器（Android 17 / API 37）各运行本类 2/2 通过；`MainEngineUpdateDeviceTest` 在平板侧栏（真机）与手机底栏（模拟器）各 1/1 通过。真机走查结论见[统一接入方案](../docs/外置APK引擎模块下载与更新统一接入方案.md)。
 
 ## 界面动效设备验收

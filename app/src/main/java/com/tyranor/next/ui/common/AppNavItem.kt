@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +83,8 @@ import com.tyranor.next.ui.common.motion.shelfBookMarker
  * @param summaryMaxLines 摘要最大行数；默认两行截断，长报错或绑定 id 展示可放开至 `Int.MAX_VALUE`
  * @param indication 点击按压反馈指示器；弹窗/抽屉内条目传 null 禁用
  * @param drawSurface 是否绘制条目自身的圆角背景与描边；位于已有卡片表面的子条目可传 false
+ * @param onLongClickLabel 长按动作的无障碍标签；[onLongClick] 非 null 时可用
+ * @param onLongClick 长按回调；提供时使用 combinedClickable，未提供保持 clickable
  * @param onClick 点击回调；传 null 表示不可用（灰色显示且不可点击）
  */
 @Composable
@@ -102,11 +105,13 @@ fun AppNavItem(
     summaryMaxLines: Int = 2,
     indication: Indication? = if (LocalAppDialogContent.current) null else LocalIndication.current,
     drawSurface: Boolean = true,
+    onLongClickLabel: String? = null,
+    onLongClick: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val inBook = LocalShelfBookLeaf.current
     val bookPalette = CurrentBookPaperPalette
-    val enabled = onClick != null
+    val enabled = onClick != null || onLongClick != null
     val targetContentAlpha = if (enabled) 1f else 0.4f
     // 可用 ↔ 不可用：「增强」档内容透明度弹簧过渡（标题 / 图标 / 箭头一起淡入淡出），「普通」档直接切换
     val contentAlpha = if (MotionMode.enhanced) {
@@ -126,7 +131,12 @@ fun AppNavItem(
     }
     val rowSurfaceModifier = when {
         inBook -> Modifier
-            .pressSquish(enabled = enabled, scale = PressSquishDefaults.RowScale, refuse = true)
+            .pressSquish(
+                enabled = enabled,
+                scale = PressSquishDefaults.RowScale,
+                charge = onLongClick != null,
+                refuse = true,
+            )
             .shelfBookMarker(interactionSource, bookPalette.marker)
             .then(
                 if (drawSurface) {
@@ -142,24 +152,51 @@ fun AppNavItem(
                     Modifier
                 },
             )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                onClick = { onClick?.invoke() },
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        enabled = enabled,
+                        onLongClickLabel = onLongClickLabel,
+                        onLongClick = onLongClick,
+                        onClick = { onClick?.invoke() },
+                    )
+                } else {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        enabled = enabled,
+                        onClick = { onClick?.invoke() },
+                    )
+                },
             )
         else -> Modifier
             .pressSquish(
                 enabled = enabled,
                 scale = if (drawSurface) PressSquishDefaults.CardScale else PressSquishDefaults.RowScale,
+                charge = onLongClick != null,
                 refuse = true,
             )
             .clip(AppItemShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = indication,
-                enabled = enabled,
-                onClick = { onClick?.invoke() },
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        interactionSource = interactionSource,
+                        indication = indication,
+                        enabled = enabled,
+                        onLongClickLabel = onLongClickLabel,
+                        onLongClick = onLongClick,
+                        onClick = { onClick?.invoke() },
+                    )
+                } else {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = indication,
+                        enabled = enabled,
+                        onClick = { onClick?.invoke() },
+                    )
+                },
             )
             .let { rowModifier ->
                 if (drawSurface) rowModifier.background(containerColor).glassBorder(AppItemShape) else rowModifier

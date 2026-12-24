@@ -93,7 +93,7 @@ Manifest（放在 `engine/src/main/AndroidManifest.xml`，字段对齐 FVP `FvpA
   - `onDestroy` 顺序：停 Choreographer → 收尾消息框 → 注销回调 → `destroy(handle)` → 清除宿主登记。主动关闭的宿主随后结束专用进程。
 - 触摸：用 `SenaFrameView` 的 `toFrame()` 反变换；从留黑区域开始的触摸被忽略。追踪中的触点移出后抬起时，在最后有效坐标发送取消。仅追踪一个触点，右键和键盘取决于对应可选导出。
 - 生命周期：`onPause` 停泵、释放输入并静音；`onResume` 恢复帧泵和主混音。前台时长沿用 App 的生命周期检查点，暂停时同步落盘。
-- 导航与方向：单实例再次打开同一游戏时保留原会话，收到另一款游戏的启动请求时显示提示。普通场景在 2 秒内按两次返回退出。宿主通过 `EnginePlayerOrientation` 锁定入场横屏方向。
+- 导航与方向：单实例再次打开同一游戏时保留原会话，收到另一款游戏的启动请求时显示提示。普通场景在 2 秒内按两次返回退出。宿主通过 `EnginePlayerOrientation` 进入横屏翻转（`sensorLandscape`）。
 
 ### 3.3 JNI 桥（自研）
 

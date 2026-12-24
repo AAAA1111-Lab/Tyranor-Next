@@ -33,9 +33,11 @@ public final class EngineOrientationDeviceTest {
             "com.core.ethornell.EthornellActivity",
             "com.core.cmvs.CmvsActivity",
             "com.core.fvp.FvpActivity",
+            "com.core.sena.SenaActivity",
             "com.core.games.FramebufferGameActivity",
             "com.core.xsys35.Xs35Activity",
             "com.core.xsys4.Xs4Activity",
+            "com.core.xsys4.Xs4AuditActivity",
             "com.core.xsys4.Xs4ManualActivity",
             "com.tyranor.runtime.systemnnn.PlayerActivity",
             "com.yuri.onscripter.ONScripter",
@@ -52,7 +54,7 @@ public final class EngineOrientationDeviceTest {
         for (String host : HOSTS) {
             ComponentName component = new ComponentName(app.getPackageName(), host);
             ActivityInfo info = manager.getActivityInfo(component, 0);
-            assertEquals(host + " must allow initial sensor landscape entry before activity lock",
+            assertEquals(host + " must declare sensorLandscape for entry or sensor flipping",
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, info.screenOrientation);
             if (Build.VERSION.SDK_INT >= 31) {
                 PackageManager.Property compatibility = manager.getProperty(

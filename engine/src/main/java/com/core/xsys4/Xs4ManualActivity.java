@@ -84,7 +84,7 @@ public final class Xs4ManualActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        EnginePlayerOrientation.lockOnCreate(this, savedInstanceState);
+        EnginePlayerOrientation.followSensorOnCreate(this);
         super.onCreate(savedInstanceState);
         File gameDir = absoluteFileExtra(EXTRA_GAME_ROOT);
         File manualDir = absoluteFileExtra(EXTRA_MANUAL_DIR);
