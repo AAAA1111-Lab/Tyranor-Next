@@ -216,7 +216,7 @@ index 7489c3f..32c3cad 100644
 +        vm.scenario_hints = Arc::clone(&self.scenario_hints);
          vm.system80_shared = Arc::clone(&self.system80_shared);
 diff --git a/crates/ethornell-vm/src/lib.rs b/crates/ethornell-vm/src/lib.rs
-index be4682c..dc6ad92 100644
+index be4682c..83e486d 100644
 --- a/crates/ethornell-vm/src/lib.rs
 +++ b/crates/ethornell-vm/src/lib.rs
 @@ -53,2 +53,11 @@ mod resource_io;
@@ -231,11 +231,15 @@ index be4682c..dc6ad92 100644
 +    Auto,
 +}
  mod stream_io;
-@@ -2467,2 +2476,4 @@ pub struct Vm {
+@@ -2467,5 +2476,7 @@ pub struct Vm {
      graph_text_encoding: Option<&'static encoding_rs::Encoding>,
 +    scenario_mode: ScenarioMode,
 +    scenario_hints: Arc<Mutex<scenario::DialogueHints>>,
      game_encodings: Option<(&'static encoding_rs::Encoding, &'static encoding_rs::Encoding)>,
+     /// Code pages of BCS strings and derived buffers, including their NUL terminators.
+-    guest_strings: BTreeMap<u32, (u32, &'static encoding_rs::Encoding)>,
++    guest_strings: BTreeMap<u32, (u32, &'static encoding_rs::Encoding, bool)>,
+     pub stack: Vec<Value>,
 @@ -2834,2 +2845,9 @@ impl Vm {
 
 +    pub fn set_scenario_mode(&mut self, mode: ScenarioMode) {
@@ -251,7 +255,38 @@ index be4682c..dc6ad92 100644
 -        if let Some(encoding) = self.guest_string_encoding(ptr) {
 +        if let Some(encoding) = self.guest_string_encoding(ptr).or_else(|| self.speaker_codec(&bytes)) {
              return Ok(encoding.decode_without_bom_handling(&bytes).0.into_owned());
-@@ -12211,2 +12229,33 @@ impl Vm {
+@@ -12117,2 +12135,14 @@ impl Vm {
+
++    // Only direct BCS literals use the system code page in resource slots.
++    // Copies and Sys81 conversions keep their own encoding.
++    fn bcs_resource_name(&self, value: &Value) -> Option<String> {
++        if self.scenario_mode == ScenarioMode::Native || !matches!(value, Value::Ptr(_) | Value::Int(_)) {
++            return None;
++        }
++        let ptr = value.as_i32() as u32;
++        let (_, _, true) = self.guest_strings.get(&self.value_key(ptr))? else { return None };
++        let raw = scenario::literal(&self.memory, self.memory_addr(ptr))?;
++        scenario::decode(self.system_encoding(), raw).map(|(_, name)| name)
++    }
++
+     fn normalize_sound_string_args(&mut self, group: u8, id: u16) -> VmResult<()> {
+@@ -12140,3 +12170,6 @@ impl Vm {
+             }
+-            let text = if matches!(
++            let original = self.operand_value(operand);
++            let text = if let Some(name) = self.bcs_resource_name(&original) {
++                name
++            } else if matches!(
+                 (group, id, from_top),
+@@ -12144,5 +12177,5 @@ impl Vm {
+             ) {
+-                self.value_as_sound_file_string(self.operand_value(operand))?
++                self.value_as_sound_file_string(original)?
+             } else {
+-                self.value_as_string_lossy(self.operand_value(operand))?
++                self.value_as_string_lossy(original)?
+             };
+@@ -12211,2 +12244,33 @@ impl Vm {
 
 +    // Native message formatting may copy the script literal into an untagged
 +    // window buffer. Inspect only display arguments, never paths or file keys.
@@ -285,32 +320,24 @@ index be4682c..dc6ad92 100644
 +    }
 +
      fn graph_message_encoding(&mut self, group: u8, id: u16) -> Option<&'static encoding_rs::Encoding> {
-@@ -12224,2 +12273,3 @@ impl Vm {
+@@ -12224,2 +12288,3 @@ impl Vm {
          };
 +        if let Some((codec, _)) = self.android_display_text(ptr) { return Some(codec); }
          self.guest_string_encoding(ptr).or_else(|| {
-@@ -12302,2 +12352,20 @@ impl Vm {
+@@ -12302,2 +12367,12 @@ impl Vm {
              );
-+            if matches!(original, Value::Int(_) | Value::Ptr(_)) {
-+                let ptr = original.as_i32() as u32;
-+                if text_slot && let Some((_, text)) = self.android_display_text(ptr) {
-+                    self.replace_operand(operand, Value::Str(text));
-+                    continue;
-+                }
-+                // Only BCS literals have both a dialogue shadow and tagged bytes.
-+                // Keep explicitly encoded dynamic buffers on their normal path.
-+                if !text_slot && self.scenario_mode != ScenarioMode::Native && ptr != 0
-+                    && matches!(self.mem_values.get(&self.value_key(ptr)), Some(Value::Str(_)))
-+                    && self.guest_string_encoding(ptr).is_some()
-+                    && let Some(raw) = scenario::literal(&self.memory, self.memory_addr(ptr))
-+                    && let Some((_, name)) = scenario::decode(self.system_encoding(), raw)
-+                {
-+                    self.replace_operand(operand, Value::Str(name));
-+                    continue;
-+                }
++            if !text_slot && let Some(name) = self.bcs_resource_name(&original) {
++                self.replace_operand(operand, Value::Str(name));
++                continue;
++            }
++            if text_slot && matches!(original, Value::Int(_) | Value::Ptr(_))
++                && let Some((_, text)) = self.android_display_text(original.as_i32() as u32)
++            {
++                self.replace_operand(operand, Value::Str(text));
++                continue;
 +            }
              let encoding = if text_slot {
-@@ -12760,6 +12828,5 @@ impl Vm {
+@@ -12760,6 +12835,5 @@ impl Vm {
      fn read_guest_string(&self, ptr: u32) -> VmResult<version_system::GuestStringBytes> {
 -        Ok(version_system::GuestStringBytes {
 -            bytes: self.read_shadowed_c_string_bytes(ptr)?,
@@ -320,7 +347,7 @@ index be4682c..dc6ad92 100644
 +        let encoding = self.guest_string_encoding(ptr).or_else(|| self.speaker_codec(&bytes));
 +        Ok(version_system::GuestStringBytes { bytes, encoding })
      }
-@@ -17544,2 +17611,18 @@ mod tests {
+@@ -17544,2 +17618,18 @@ mod tests {
 
 +    #[test]
 +    fn graph_text_android_mixed_window_buffers() {
@@ -339,8 +366,47 @@ index be4682c..dc6ad92 100644
 +    }
 +
      #[test]
+diff --git a/crates/ethornell-vm/src/records.rs b/crates/ethornell-vm/src/records.rs
+index 88c3463..6d9d65a 100644
+--- a/crates/ethornell-vm/src/records.rs
++++ b/crates/ethornell-vm/src/records.rs
+@@ -66,3 +66,3 @@ impl Vm {
+         let address = self.value_key(ptr);
+-        let (_, &(end, encoding)) = self.guest_strings.range(..=address).next_back()?;
++        let (_, &(end, encoding, _)) = self.guest_strings.range(..=address).next_back()?;
+         (address < end).then_some((end, encoding))
+@@ -79,2 +79,8 @@ impl Vm {
+         encoding: &'static encoding_rs::Encoding,
++    ) {
++        self.tag_guest_string(ptr, size, encoding, false);
++    }
++
++    pub(super) fn tag_guest_string(
++        &mut self, ptr: u32, size: usize, encoding: &'static encoding_rs::Encoding, bcs_literal: bool,
+     ) {
+@@ -88,3 +94,3 @@ impl Vm {
+             .for_each(drop);
+-        self.guest_strings.insert(start, (end, encoding));
++        self.guest_strings.insert(start, (end, encoding, bcs_literal));
+     }
+@@ -107,3 +113,3 @@ impl Vm {
+         let end = start.saturating_add(size as u32);
+-        if let Some((&previous, &(previous_end, _))) = self.guest_strings.range(..start).next_back()
++        if let Some((&previous, &(previous_end, _, _))) = self.guest_strings.range(..start).next_back()
+             && previous_end > start
+@@ -124,2 +130,3 @@ impl Vm {
+         let dst_start = self.value_key(dst);
++        if src_start == dst_start { return; }
+         let end = src_start.saturating_add(size as u32);
+@@ -133,4 +140,4 @@ impl Vm {
+             .range(src_start..end)
+-            .filter(|(_, (string_end, _))| *string_end <= end)
+-            .map(|(&start, &(end, encoding))| (start, end, encoding))
++            .filter(|(_, (string_end, _, _))| *string_end <= end)
++            .map(|(&start, &(end, encoding, _))| (start, end, encoding))
+             .collect();
 diff --git a/crates/ethornell-vm/src/scenario.rs b/crates/ethornell-vm/src/scenario.rs
-index a827933..7f18ad8 100644
+index a827933..ce910ae 100644
 --- a/crates/ethornell-vm/src/scenario.rs
 +++ b/crates/ethornell-vm/src/scenario.rs
 @@ -2,2 +2,3 @@ use crate::{Value, Vm, VmResult};
@@ -556,9 +622,9 @@ index a827933..7f18ad8 100644
 +                        if let [BcsValue::Str(arg)] = command.args.as_mut_slice() { arg.clone_from(&text); }
 +                        string_ref.text = text;
 +                    }
-+                    self.remember_guest_string(addr, raw.to_bytes_with_nul().len(), codec);
++                    self.tag_guest_string(addr, raw.to_bytes_with_nul().len(), codec, true);
                  }
-@@ -422,2 +584,116 @@ mod tests {
+@@ -422,2 +584,120 @@ mod tests {
 
 +    fn dialogue_fixture(lines: &[(&str, &'static Encoding)]) -> Vec<u8> {
 +        let mut bytes = BCS_MAGIC.to_vec();
@@ -595,7 +661,11 @@ index a827933..7f18ad8 100644
 +            let buffer = vm.alloc_heap(16);
 +            vm.write_raw_c_string_bytes(buffer, "背景".as_bytes()).unwrap();
 +            vm.remember_guest_string(buffer, "背景".len() + 1, UTF_8);
++            vm.copy_buffer(addr(0), addr(0), 7).unwrap();
 +            for resource in [Value::Ptr(addr(0)), Value::Int(addr(0) as i32)] {
++                vm.stack = vec![Value::Ptr(buffer), resource.clone()];
++                vm.normalize_sound_string_args(0xa0, 0x20).unwrap();
++                assert_eq!(vm.stack, [Value::Str("背景".into()), Value::Str("日本語".into())]);
 +                vm.stack = vec![Value::Ptr(buffer), resource];
 +                vm.normalize_graph_string_args(0x92, 0x14).unwrap();
 +                assert_eq!(vm.stack, [Value::Str("背景".into()), Value::Str("日本語".into())]);
@@ -675,6 +745,20 @@ index a827933..7f18ad8 100644
 +    }
 +
      #[test]
+diff --git a/crates/ethornell-vm/src/version_system.rs b/crates/ethornell-vm/src/version_system.rs
+index 2af954b..8184410 100644
+--- a/crates/ethornell-vm/src/version_system.rs
++++ b/crates/ethornell-vm/src/version_system.rs
+@@ -688,2 +688,9 @@ mod tests {
+         assert_eq!(vm.read_c_string_bytes(512).unwrap(), bytes);
++
++        vm.set_scenario_mode(crate::ScenarioMode::Manual);
++        vm.stack = vec![Value::Ptr(512), Value::Str("背景".into())];
++        vm.try_builtin_sys_with_api(&mut Host, 0x81, 0x21).unwrap();
++        vm.stack = vec![Value::Ptr(512), Value::Int(512)];
++        vm.normalize_graph_string_args(0x92, 0x14).unwrap();
++        assert_eq!(vm.stack, vec![Value::Str("背景".into()); 2]);
+     }
 diff --git a/platform/android/include/ABI.md b/platform/android/include/ABI.md
 index 4cb2734..ea63df7 100644
 --- a/platform/android/include/ABI.md

@@ -2,8 +2,21 @@
 
 ## 2026-12-24 · 0013 Android 剧情编码
 
-- Tyn 1.87 使用 Android ABI v2。基于 `28c5294` 重放 0001–0003、0006–0013 后，424 个输入一致。arm64-v8a 运行库 SHA-256 `d619efbfcda0f929db6210c7c2cb31dfd0cc95c51384f62a592d3ff391f778e0`。本地静态校验通过，`release_ready=false`。新库未上机。
-- 原生测试通过 1,032 项、忽略 15 项，macOS 字体查找 1 项失败，基线可复现。覆盖拒绝旧 ABI、手动 UTF-8 / Big5 / GBK 下的日文 BCS 资源名、UTF-8 动态缓冲区和中文对白。
+- 1.87 Debug（基线 `398d424b`），Pixel 8 模拟器，Android 15 / API 35，arm64-v8a。设备 APK SHA-256 `f6091d273bb1c4846488a810c540c8f9f90b92b4ad4f10071a42b87128cacff4`，解压库 SHA-256 `3391fe14426cd65605c1db3d2a263223fecd724d9170fb3d09d59e7390d703db`，与本地一致。基于 `28c5294` 重放 0001–0003、0006–0013，424 个输入一致。Debug 和 Release 静态校验通过，`release_ready=false`。
+- 从 1.86 ABI v1 覆盖安装，缓存更新为 `abi2:` 前缀。通过 `loadAbiBuildInfoAndRejectInvalidTokens` 核对 15 个导出与 ABI v2。本地仪器测试指定旧库，自动和手动 Shift-JIS 均在创建会话前收到 `Ethornell ABI mismatch`。再覆盖降级至 1.86 Debug、升级回 1.87 Debug，两次探针分别加载 ABI v1、v2，均通过。
+- 本机缺少 Android CLI 及其审查技能，使用 ADB、AndroidJUnitRunner 和 `EthornellPrivateActivityTest` 本地副本（延长观察上限、截图后结束观察）。将原目录完整复制到设备，逐文件比对路径和大小，核对主要脚本归档 SHA-256。下表为实际对白及回看截图抽查，未通关，未测实体设备或平板。深色模式对比使用 1.86 原版和 1.87 新版。
+- 模拟器重启后，自动选择的 host GLES 在《樱之诗》两次启动时报告 `EGL_BAD_ALLOC`，未进入剧情。切回 Lavapipe + SwANGLE 后，《樱之诗》和《美好的每一天》各有一次启动未在 15 秒内收到创建确认，重试后进入剧情。游戏结果仅代表该软件渲染环境。
+- 原生测试 1,032 项通过、15 项忽略，macOS 字体查找 `installed_face_is_found_by_family_name` 失败，基线可复现。新增覆盖 Sys81 UTF-8 缓冲区、原址复制和音频资源名，保留自动识别阈值。
+
+| 游戏 | 自动对白和回看 | 手动对照 |
+| --- | --- | --- |
+| 一夜之后（ONE NIGHT AFTER）汉化完整版 | 中文，娜娜 | UTF-8，正文可读，部分姓名出现问号 |
+| 秽翼的尤斯蒂娅 | 中文，年轻人 | GBK，中文正常 |
+| 向日葵的教会与长长的暑假 | 中文，阳介 | GBK，正文可读，回看姓名括号乱码 |
+| 樱之诗（サクラノ詩 －櫻の森の上を舞う－） | 日文，直哉 | Shift-JIS，日文正常 |
+| Making*Lovers | 日文，亜子与父亲 | Shift-JIS，日文正常 |
+| 美好的每一天 ～不连续的存在～ 全语音 HD 版 | 日文，屋顶独白 | Shift-JIS，日文正常 |
+
 - 以下实测使用此前的运行库，SHA-256 `fb6b3b5cdde9d3e545b5dc9f0611cd10ceb07999e8193a5415a021b0aa8c295f`。
 - Tyn 1.86 Debug（`a95b6749`），Pixel 8 模拟器（Android 15 / API 35，arm64）。用延长观察时间的 Activity 测试启动目录副本，核对文件名、大小、主要剧情归档及设备运行库摘要。自动模式下，《秽翼的尤斯蒂娅》《向日葵的教会与长长的暑假》《一夜之后（ONE NIGHT AFTER）》汉化完整版的中文对白和回看正常，《樱之诗（サクラノ詩 －櫻の森の上を舞う－）》《Making*Lovers》《美好的每一天 ～不连续的存在～》全语音 HD 版的日文对白和回看正常。
 - 《一夜之后（ONE NIGHT AFTER）》按说明安装 gemini-4-carbon 简中补丁，快速读档前后同页回看截图一致。离线检查 160 份脚本，22,545 处带引号对白均识别为 UTF-8。118 处 UTF-8 脚本路径（`.bs5`）沿用日文编码，未计入对白。未测实体设备或完整通关。
