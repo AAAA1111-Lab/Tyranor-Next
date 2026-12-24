@@ -498,18 +498,18 @@ class GameSaveManager(private val context: Context) {
                 }
             }
         }
-        return listDirectorySaveFiles(game.engine, resolveSaveLocation(game),
+        return listDirectorySaveFiles(game, resolveSaveLocation(game),
             strict || game.engine == EngineType.RUNTIME_MODULE, expectedDirectory)
     }
 
     private fun listDirectorySaveFiles(
-        engine: EngineType,
+        game: ScanGame,
         location: SaveLocation,
         strict: Boolean = false,
         expectedDirectory: File? = null,
     ): List<File> {
         val resolved = location.directory ?: return emptyList()
-        val strictPaths = strict || migratesSavesOnExternalLaunch(engine)
+        val strictPaths = strict || migratesSavesOnExternalLaunch(game.engine)
         val directory = if (strictPaths) checkedSyncDirectory(resolved) else resolved
         if (expectedDirectory != null && directory != checkedSyncDirectory(expectedDirectory)) {
             throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
@@ -520,7 +520,7 @@ class GameSaveManager(private val context: Context) {
             return emptyList()
         }
         return buildList {
-            collectFiles(directory, this, excludeFor(engine), location.mirrorForced, strictPaths)
+            collectFiles(directory, this, excludeFor(game), location.mirrorForced, strictPaths)
         }
     }
 
@@ -541,7 +541,7 @@ class GameSaveManager(private val context: Context) {
         }
         val location = resolveSaveLocation(game)
         val files = if (game.engine == EngineType.ETHORNELL) listSaveFiles(game)
-        else listDirectorySaveFiles(game.engine, location)
+        else listDirectorySaveFiles(game, location)
         return SaveListSnapshot(location, files.size)
     }
 
@@ -719,7 +719,7 @@ class GameSaveManager(private val context: Context) {
         ZipOutputStream(output).use { zip ->
             val entries = mutableSetOf<String>()
             val count = writeZipContents(
-                source, source, zip, entries, excludeFor(game.engine), rename,
+                source, source, zip, entries, excludeFor(game), rename,
                 location.mirrorForced, strictPaths, encodePayload, standardNameOnly,
             )
             if (count == 0) throw GameSaveException(SaveErrorCode.NO_EXPORTABLE_FILES)
@@ -838,24 +838,28 @@ class GameSaveManager(private val context: Context) {
         val transaction = SaveImportTransaction(destination, game.uri, physicalIdentity = requiresPhysicalSaveHandoff(game.engine))
         transaction.recoverBackup(backup,
             restoreCommitted = {
-                if (restoresExcludedFromBackup(game.engine)) restoreExcludedFromBackup(backup, destination, game.engine)
+                if (restoresExcludedFromBackup(game.engine)) restoreExcludedFromBackup(backup, destination, game)
             },
             copyMissingResources = {
-                if (restoresExcludedFromBackup(game.engine)) copyMissingExcluded(backup, destination, game.engine, destination)
+                if (restoresExcludedFromBackup(game.engine)) copyMissingExcluded(backup, destination, excludeFor(game), recoverableFor(game), destination)
             },
         )
     }
 
-    private fun copyMissingExcluded(source: File, destination: File, engine: EngineType, root: File) {
+    private fun copyMissingExcluded(
+        source: File, destination: File, exclude: (String) -> Boolean, recoverable: (String) -> Boolean, root: File,
+    ) {
         SavePathSafety.requireSafeRoot(destination, root)
         source.listFiles()?.forEach { child ->
             if (java.nio.file.Files.isSymbolicLink(child.toPath())) throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
             val target = File(destination, child.name)
-            if (recoverableImportResource(engine, child.name)) {
+            if (recoverable.skips(child)) {
                 copyMissingImportResource(child, target, root) { name ->
                     name == SaveImportTransaction.MARKER || isTransientTmpName(name.lowercase(Locale.ROOT))
                 }
-            } else if (child.isDirectory && !excludeFor(engine)(child.name)) copyMissingExcluded(child, target, engine, root)
+            } else if (child.isDirectory && !exclude.skips(child)) {
+                copyMissingExcluded(child, target, exclude.inside(child), recoverable.inside(child), root)
+            }
         } ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
     }
 
@@ -929,9 +933,9 @@ class GameSaveManager(private val context: Context) {
             val validated = if (restoresInterruptedImportOnLaunch(game.engine)) extractValidated() else null
             recoverImportBackup(game, destination, backup)
             val restoreExcluded: ((File, File) -> Unit)? = if (restoresExcludedFromBackup(game.engine)) {
-                { previous, target -> restoreExcludedFromBackup(previous, target, game.engine) }
+                { previous, target -> restoreExcludedFromBackup(previous, target, game) }
             } else null
-            return importSaveDirectory(destination, excludeFor(game.engine), restoreExcluded,
+            return importSaveDirectory(destination, excludeFor(game), restoreExcluded,
                 transaction = SaveImportTransaction(destination, game.uri, physicalIdentity = requiresPhysicalSaveHandoff(game.engine)),
                 beforeCommit = { pinnedRuntime?.let { requireRuntimeSaveIdentity(game, it) } },
                 onDirectoryCommitted = onDirectoryCommitted) {
@@ -961,9 +965,9 @@ class GameSaveManager(private val context: Context) {
             // 与存档互通同步互斥（H3）：删除与并发同步交错会产生半删状态
             val directory = syncSaveDirectory(game)
             val restoreExcluded: ((File, File) -> Unit)? = if (restoresExcludedFromBackup(game.engine)) {
-                { backup, target -> restoreExcludedContents(backup, target, { name -> recoverableImportResource(game.engine, name) }, rejectExisting = true) }
+                { backup, target -> restoreExcludedContents(backup, target, recoverableFor(game), rejectExisting = true) }
             } else null
-            deleteSaveDirectory(directory, excludeFor(game.engine), restoreExcluded)
+            deleteSaveDirectory(directory, excludeFor(game), restoreExcluded)
         }
         runtimeBefore?.let { requireRuntimeSaveIdentity(game, it) }
         deleted = true
@@ -1320,9 +1324,10 @@ class GameSaveManager(private val context: Context) {
      * 这里不再清理，避免在 backupConsumed 判定前销毁可保留的旧存档。
      */
     @Throws(IOException::class)
-    private fun restoreExcludedFromBackup(backup: File, destination: File, engine: EngineType) {
+    private fun restoreExcludedFromBackup(backup: File, destination: File, game: ScanGame) {
+        val engine = game.engine
         if (keepsHostEntries(engine)) {
-            return restoreExcludedContents(backup, destination, { recoverableImportResource(engine, it) }, rejectExisting = true)
+            return restoreExcludedContents(backup, destination, recoverableFor(game), rejectExisting = true)
         }
         val moved = mutableListOf<Pair<File, File>>()
         try {
@@ -1354,6 +1359,15 @@ class GameSaveManager(private val context: Context) {
         }
     }
 
+    private fun excludeFor(game: ScanGame): (String) -> Boolean =
+        HostSaveFilter.of(game.engine, game.launchTarget) ?: excludeFor(game.engine)
+
+    /** 导入或清空时要从备份移回的文件。 */
+    private fun recoverableFor(game: ScanGame): (String) -> Boolean =
+        HostSaveFilter.of(game.engine, game.launchTarget)?.recoverable()
+            ?: { name -> recoverableImportResource(game.engine, name) }
+
+    /** ShiinaRio、MAGES. 和 Minori 还要看相对位置，由 [HostSaveFilter] 判断。 */
     private fun excludeFor(engine: EngineType): (String) -> Boolean = { name ->
         val lower = name.lowercase(Locale.ROOT)
         // MV/MZ 的语义目录名：original/（转化/同步留底）、deleted/（互通删除归置），
@@ -1364,9 +1378,6 @@ class GameSaveManager(private val context: Context) {
             isTransientTmpName(lower) ||
             isMajiroTemporary(engine, lower) ||
             (engine == EngineType.AGE && isAgeHostEntry(name)) ||
-            (engine == EngineType.SHIINARIO && isShiinaRioHostEntry(name)) ||
-            (engine == EngineType.IMPACTO && isImpactoHostEntry(name)) ||
-            (engine == EngineType.MINORI && isMinoriHostEntry(name)) ||
             (engine == EngineType.ARTEMIS && isArtemisResourceName(name)) ||
             // AVG32/UK2 存档目录即游戏根：白名单之外的文件（含游戏资源）一律排除，
             // 导入交换后由 restoresExcludedFromBackup 从备份移回。
@@ -1385,17 +1396,6 @@ class GameSaveManager(private val context: Context) {
 
     /** UK2 存档文件名：引擎落盘为 `<根>/FLAGnn.DAT`（内部名 `flagNN.dat1` 经虚拟扩展名映射）。 */
     private val UK2_SAVE_NAME_RE = Regex("""^flag\d{2}\.dat$""")
-
-    /**
-     * 同步/转化的半成品临时文件（`<名>.sync_tmp.<nano>` / `<名>.fmt_tmp.<nano>`），不参与列表/导出/导入。
-     * 仅当标记后跟纯数字后缀（System.nanoTime 形态）才判定为临时文件，避免误伤名称中
-     * 恰好包含这些子串的合法存档（审查意见：导入时被跳过的合法文件会随目录交换丢失）。
-     */
-    private fun isTransientTmpName(lower: String): Boolean =
-        isImportRecoveryTemporary(lower) || listOf(".sync_tmp.", ".fmt_tmp.").any { marker ->
-            val suffix = lower.substringAfterLast(marker, "")
-            suffix.isNotEmpty() && suffix.all(Char::isDigit)
-        }
 
     /**
      * 导入交换后需要从备份移回「被排除项」的引擎：Artemis 引擎资源、AVG32/UK2 的游戏文件
@@ -1422,6 +1422,17 @@ class GameSaveManager(private val context: Context) {
     }
 
     companion object {
+        /**
+         * 同步/转化的半成品临时文件（`<名>.sync_tmp.<nano>` / `<名>.fmt_tmp.<nano>`），不参与列表/导出/导入。
+         * 仅当标记后跟纯数字后缀（System.nanoTime 形态）才判定为临时文件，避免误伤名称中
+         * 恰好包含这些子串的合法存档（审查意见：导入时被跳过的合法文件会随目录交换丢失）。
+         */
+        internal fun isTransientTmpName(lower: String): Boolean =
+            isImportRecoveryTemporary(lower) || listOf(".sync_tmp.", ".fmt_tmp.").any { marker ->
+                val suffix = lower.substringAfterLast(marker, "")
+                suffix.isNotEmpty() && suffix.all(Char::isDigit)
+            }
+
         /** 独立存档按游戏目录名或 URI 放在应用私有目录的引擎；CMVS 不依赖游戏目录，单独处理。 */
         private val SCOPED_SAVE_ENGINES = setOf(
             EngineType.KIRIKIRI, EngineType.ONS, EngineType.XSYS35, EngineType.XSYS4,
@@ -1542,9 +1553,6 @@ class GameSaveManager(private val context: Context) {
             )
         }
 
-        /** 这些名称不会是 ShiinaRio 的方案目录，出现即说明包里是整个 `savedata/` 或其他引擎的存档。 */
-        private val SAVEDATA_HOST_NAMES =
-            listOf("savedata", ShiinaRioHostContract.SAVE_HOST_DIRECTORY, "MAGES", "Minori")
         private val IMPACTO_PROFILE_RE = Regex("[A-Za-z0-9][A-Za-z0-9_-]*")
         private val IMPACTO_CONFLICT_COPY_RE = Regex(""".+\.private-[0-9a-f]{8}""")
         private val IMPACTO_WRITE_PROBE_RE = Regex("""\.tyn-migrate-\d+\.tmp""")
@@ -1686,9 +1694,9 @@ class GameSaveManager(private val context: Context) {
                 ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
             var deleted = 0
             for (child in children) {
-                if (exclude(child.name)) continue
+                if (exclude.skips(child)) continue
                 if (child.isDirectory && !Files.isSymbolicLink(child.toPath())) {
-                    deleted += clearSaveDirectory(child, exclude)
+                    deleted += clearSaveDirectory(child, exclude.inside(child))
                     if (child.listFiles()?.isEmpty() == true && !child.delete()) {
                         throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
                     }
@@ -1714,7 +1722,7 @@ class GameSaveManager(private val context: Context) {
             SavePathSafety.requirePlainDirectoryEntry(destination)
             val moved = mutableListOf<Pair<File, File>>()
             try {
-                fun restoreRecursive(currentBackup: File, currentDest: File) {
+                fun restoreRecursive(currentBackup: File, currentDest: File, exclude: (String) -> Boolean) {
                     SavePathSafety.requireSafeRoot(currentBackup, backup)
                     SavePathSafety.requireSafeRoot(currentDest, destination)
                     // 不可读的备份目录不是「无可恢复」：必须保留备份并报错（#11）
@@ -1722,7 +1730,7 @@ class GameSaveManager(private val context: Context) {
                         ?: throw IOException("Backup directory unreadable: " + currentBackup.path)
                     children.forEach { child ->
                         if (Files.isSymbolicLink(child.toPath())) throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
-                        if (exclude(child.name)) {
+                        if (exclude.skips(child)) {
                             val target = File(currentDest, child.name)
                             if (Files.isSymbolicLink(target.toPath()) || (rejectExisting && target.exists())) {
                                 throw GameSaveException(SaveErrorCode.RESOURCE_RESTORE_CONFLICT)
@@ -1732,11 +1740,11 @@ class GameSaveManager(private val context: Context) {
                             moved += child to target
                         } else if (child.isDirectory) {
                             val subDest = File(currentDest, child.name)
-                            restoreRecursive(child, subDest)
+                            restoreRecursive(child, subDest, exclude.inside(child))
                         }
                     }
                 }
-                restoreRecursive(backup, destination)
+                restoreRecursive(backup, destination, exclude)
             } catch (t: Throwable) {
                 moved.forEach { (backupFile, destinationFile) ->
                     runCatching { if (!destinationFile.renameTo(backupFile)) destinationFile.copyRecursively(backupFile, overwrite = true) }
@@ -1961,11 +1969,11 @@ class GameSaveManager(private val context: Context) {
         ): Int {
             var copied = 0
             source.listFiles().orEmpty().forEach { child ->
-                if (exclude(child.name)) return@forEach
+                if (exclude.skips(child)) return@forEach
                 val target = File(destination, child.name)
                 if (child.isDirectory) {
                     if (!target.exists() && !target.mkdirs()) throw GameSaveException(SaveErrorCode.CREATE_SAVE_DIR_NAMED, detail = child.name)
-                    copied += copyDirectoryContents(child, target, exclude)
+                    copied += copyDirectoryContents(child, target, exclude.inside(child))
                 } else if (child.isFile) {
                     target.parentFile?.let {
                         if (!it.exists() && !it.mkdirs()) throw GameSaveException(SaveErrorCode.CREATE_SAVE_DIR_NAMED, detail = child.name)
@@ -1988,10 +1996,10 @@ class GameSaveManager(private val context: Context) {
             val children = directory.listFiles()
             if (strict && children == null) throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
             children.orEmpty().forEach { child ->
-                if (exclude(child.name)) return@forEach
+                if (exclude.skips(child)) return@forEach
                 if (strict && Files.isSymbolicLink(child.toPath())) throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
                 when {
-                    child.isDirectory -> collectFiles(child, out, exclude, mirrorForced, strict)
+                    child.isDirectory -> collectFiles(child, out, exclude.inside(child), mirrorForced, strict)
                     child.isFile && includesSaveFile(child, mirrorForced) -> out.add(child)
                 }
             }
@@ -2014,12 +2022,12 @@ class GameSaveManager(private val context: Context) {
             val children = directory.listFiles()
             if (strict && children == null) throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
             children.orEmpty().forEach { child ->
-                if (exclude(child.name)) return@forEach
+                if (exclude.skips(child)) return@forEach
                 if (strict && Files.isSymbolicLink(child.toPath())) throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
                 if (child.isDirectory) {
                     if (strict) SavePathSafety.requireSafeRoot(child)
                     written += writeZipContents(
-                        root, child, zip, entries, exclude, rename, mirrorForced, strict,
+                        root, child, zip, entries, exclude.inside(child), rename, mirrorForced, strict,
                         encodePayload, shouldEncode,
                     )
                 } else if (child.isFile && includesSaveFile(child, mirrorForced)) {
@@ -2103,7 +2111,7 @@ class GameSaveManager(private val context: Context) {
                     ?.takeIf { it.isDirectory && it.name == "scn" }
                     ?: extracted
                 val schemes = root.listFiles() ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
-                if (schemes.any { child -> child.isDirectory && SAVEDATA_HOST_NAMES.any { child.name.equals(it, ignoreCase = true) } }) {
+                if (schemes.any { child -> child.isDirectory && HostSaveFilter.isShiinaRioReserved(child.name) }) {
                     throw GameSaveException(SaveErrorCode.FOREIGN_SAVE_ARCHIVE)
                 }
                 if (schemes.isEmpty() || schemes.any { !it.isDirectory || it.name == "scn" ||
@@ -2139,8 +2147,8 @@ class GameSaveManager(private val context: Context) {
         }
 
         /**
-         * 只接受能确认属于本引擎的包。带 `savedata/` 起的包装时，后面各级必须逐级对应；内容根不得有
-         * 其他引擎或 profile 的目录，并且至少有一个宿主会写的存档文件。
+         * 只接受能确认属于本引擎的包。带 `savedata/` 起的包装时，后面各级必须逐级对应；内容根以下逐项核对，
+         * 每一项都须是 [HostSaveFilter] 认得的存档或宿主自用文件，并且至少有一个存档。
          */
         private fun unwrapSavedataHost(extracted: File, engine: EngineType, profile: String): File {
             fun foreign(): Nothing = throw GameSaveException(SaveErrorCode.FOREIGN_SAVE_ARCHIVE)
@@ -2157,37 +2165,19 @@ class GameSaveManager(private val context: Context) {
                     unwrapping = true
                 } else if (unwrapping) foreign()
             }
-            val children = root.listFiles() ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
-            val isMinori = engine == EngineType.MINORI
-            // Minori 的存档没有子目录；MAGES. 上游的多数 profile 把存档放在 `jpn/` 下。
-            if (children.any { it.isDirectory && !(if (isMinori) isMinoriHostEntry(it.name) else it.name.equals("jpn", ignoreCase = true)) }) {
-                foreign()
+            var saves = 0
+            fun check(directory: File, filter: HostSaveFilter) {
+                val children = directory.listFiles() ?: throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
+                for (child in children) {
+                    if (filter.isHostEntry(child.name)) continue
+                    if (Files.isSymbolicLink(child.toPath()) || filter.skips(child)) foreign()
+                    if (child.isDirectory) check(child, filter.inside(child.name)) else saves++
+                }
             }
-            val recognized: (File) -> Boolean = if (isMinori) {
-                { MINORI_SAVE_FILE_RE.matches(it.name) }
-            } else {
-                val names = impactoSaveFileNames(profile);
-                { if (names == null) !isImpactoHostEntry(it.name) else it.name.lowercase(Locale.ROOT) in names }
-            }
-            val candidates = if (isMinori) children.asSequence() else root.walkTopDown()
-            if (candidates.none { it.isFile && recognized(it) }) foreign()
+            check(root, checkNotNull(HostSaveFilter.of(engine, profile)))
+            if (saves == 0) foreign()
             return root
         }
-
-        private val MINORI_SAVE_FILE_RE = Regex(
-            """(eden(PM)?\d{4}|quicksave)\.sav|system\.dat|readflags\.bin|(cgseen|settings|quickbar)\.tsv""",
-            RegexOption.IGNORE_CASE,
-        )
-
-        /** 与宿主各 profile 的 `savedata.lua` 对应。宿主清单新增的 profile 在这里未知，返回 null，只核对目录结构。 */
-        private fun impactoSaveFileNames(profile: String): Set<String>? = when (profile) {
-            "cclcc" -> setOf("savedata.dat")
-            "cclcc-switch" -> setOf("savedata_cc.dat", "systemdata_cc.dat", "mdata_cc.dat")
-            "chn-pc", "chn-pc-zhs" -> setOf("system")
-            "chlcc", "darling", "dash", "rne", "mo6tw", "mo6tw-pc", "mo6tw-pc-zhs", "mo6tw-pc-zht", "sg-pc", "sg0-pc" ->
-                setOf("system.dat")
-            else -> null
-        }?.plus("debug-states.bin")
 
         /** 存档目录内的语义子目录名（互通留底/删除归置），导入剥壳时不得穿越。 */
         private fun isSemanticSaveDirName(name: String): Boolean =

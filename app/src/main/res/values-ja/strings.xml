@@ -759,7 +759,7 @@
     <string name="save_error_resource_restore_conflict">削除を取り消しました：インポートトランザクション内のゲームリソースを保護するため（復元の競合またはディレクトリ判読不可）、セーブは削除されていません。解消してから再試行してください</string>
     <string name="save_error_no_files_in_zip">ZIP 内にセーブファイルが見つかりません</string>
     <string name="save_error_age_host_archive">このバックアップは AGE ホストで作成されました。AGE ホストで復元してください。</string>
-    <string name="save_error_foreign_save_archive">この ZIP は現在のゲームのセーブデータではないか、別のゲームのセーブデータが混ざっているため、インポートしませんでした。このゲームからエクスポートしたバックアップを選択してください</string>
+    <string name="save_error_foreign_save_archive">認識できるセーブデータが見つからないか、ZIP に他のファイルが混ざっているため、インポートしませんでした。このゲームからエクスポートしたバックアップを選択してください</string>
     <string name="save_error_read_import_zip">インポート ZIP を読み取れません</string>
     <string name="save_error_duplicate_zip_entry">ZIP に重複ファイルが含まれています：%1$s</string>
     <string name="save_error_too_many_zip_files">ZIP 内のファイル数が多すぎます</string>
@@ -1064,7 +1064,7 @@
     <string name="engine_settings_minori_screen_effects">画面効果</string>
     <string name="engine_settings_minori_sprite_animation">立ち絵演出</string>
     <string name="engine_settings_minori_quick_bar">画面上のクイックバー</string>
-    <string name="external_minori_settings_hint">「ゲーム内の設定に従う」の項目は送信せず、ゲーム内で変更した値を保持します。その他の項目は起動のたびにゲーム内設定を上書きしますが、新しい Minori ホストが必要です（旧版ではゲーム言語のみ反映されます）。速度は数値が大きいほど速くなります。新しいホストはセーブデータをゲームフォルダの savedata/Minori/ に保存し、「セーブ管理」で管理できます。旧版のセーブデータはホスト内にあるため、上書き更新してゲームを起動し、移行してください。セーブデータがゲームフォルダに作成されたことを確認するまで、ホストをアンインストールしないでください。</string>
+    <string name="external_minori_settings_hint">「ゲーム内の設定に従う」の項目は送信せず、ゲーム内で変更した値を保持します。その他の項目は起動のたびにゲーム内設定を上書きしますが、新しい Minori ホストが必要です（旧版ではゲーム言語のみ反映されます）。速度は数値が大きいほど速くなります。新しいホストはセーブデータをゲームフォルダの savedata/Minori/ に保存し、「セーブ管理」で管理できます。旧版のセーブデータはホスト内にあるため、上書き更新してゲームを起動し、移行してください。ホストをアンインストールする前に、ゲーム内で進行状況を確認してください。ゲームフォルダのセーブデータは最新とは限りません。フォルダに書き込めない場合、新しい進行状況はホスト内に残り、アンインストールすると失われます。</string>
     <string name="external_majiro_settings_hint">自動では利用可能な中国語化を優先します。音量は起動時に反映され、ゲーム内設定に従う場合は上書きしません。セーブ先はゲームフォルダ内の savedata です。</string>
     <string name="external_host_language">ゲーム言語</string>
     <string name="external_host_language_auto">自動（中国語化があれば中国語）</string>
@@ -1226,7 +1226,7 @@
     <string name="engine_settings_impacto_log_debug">デバッグ</string>
     <string name="engine_settings_impacto_log_trace">トレース</string>
     <string name="engine_settings_impacto_note">これらの設定はゲームを起動するたびにエンジン設定へ書き込まれ、エンジン内蔵の設定画面の同名項目を上書きします。解像度・表示モード・レンダラー・オーディオバックエンドは Android とホストで固定のため用意していません。ホスト 0.1.2 以降が必要です。Memories Off 6 ~T-Wave~ の Windows／Steam 版はホスト 0.2.0 以降が必要です。</string>
-    <string name="engine_settings_impacto_module_description">MAGES. エンジンは別の Impacto ホスト APK（MAGES. エンジンのオープンソース再実装 impacto）で動作します。以下の設定は既定で全体設定に従います。新しいホストはセーブデータをゲームフォルダの savedata/MAGES/ に保存し、「セーブ管理」で管理できます。旧版のセーブデータはホスト内にあるため、上書き更新してゲームを起動し、移行してください。セーブデータがゲームフォルダに作成されたことを確認するまで、ホストをアンインストールしないでください。</string>
+    <string name="engine_settings_impacto_module_description">MAGES. エンジンは別の Impacto ホスト APK（MAGES. エンジンのオープンソース再実装 impacto）で動作します。以下の設定は既定で全体設定に従います。新しいホストはセーブデータをゲームフォルダの savedata/MAGES/ に保存し、「セーブ管理」で管理できます。旧版のセーブデータはホスト内にあるため、上書き更新してゲームを起動し、移行してください。ホストをアンインストールする前に、ゲーム内で進行状況を確認してください。ゲームフォルダのセーブデータは最新とは限りません。フォルダに書き込めない場合、新しい進行状況はホスト内に残り、アンインストールすると失われます。</string>
     <string name="engine_settings_yuris_title">YU-RIS エンジン設定</string>
     <string name="engine_settings_yuris_card">YU-RIS 外部モジュール</string>
     <string name="engine_settings_yuris_module_status">モジュールの状態</string>
