@@ -9,6 +9,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.Locale
 
 /** global 的时间戳不能代表每个进度槽位。覆盖前保留两侧索引，按各槽位的胜方取插件信息。 */
@@ -28,10 +29,14 @@ internal class RpgMzGlobalInfo(
     }
 
     @Throws(IOException::class)
-    fun repair(directory: File, standard: File? = null): Boolean {
+    fun repair(directory: File, standard: File? = null, pending: File? = null): Boolean {
         if (slots.isEmpty()) return false
         val target = File(directory, "global.bin")
-        val index = if (target.exists()) readIndex(target) ?: return false else JSONArray()
+        val index = if (target.exists()) {
+            readIndex(target) ?: throw IOException("Unreadable global index")
+        } else {
+            JSONArray()
+        }
         val title = (0 until index.length()).firstNotNullOfOrNull { index.optJSONObject(it)?.optString("title") }.orEmpty()
         var changed = false
         for ((id, standardWins) in slots) {
@@ -46,8 +51,15 @@ internal class RpgMzGlobalInfo(
         if (!changed) return false
         val data = index.toString().encodeToByteArray()
         val time = System.currentTimeMillis()
+        // 普通同步已对齐两侧 global。先记录合并结果和旧索引身份，避免部分提交后按平局重选旧条目。
+        if (pending != null) {
+            val previous = if (target.exists()) target.readBytes() else byteArrayOf()
+            val body = fingerprint(directory, previous) + data
+            replace(pending, MessageDigest.getInstance("SHA-256").digest(body) + body, time, MAX_PENDING_BYTES)
+        }
         replace(target, data, time)
         if (standard != null) replace(standard, RpgSaveFormat.encodeMzPayload(data), time)
+        pending?.delete()
         return true
     }
 
@@ -93,8 +105,49 @@ internal class RpgMzGlobalInfo(
     }
 
     companion object {
-        fun replace(target: File, data: ByteArray, time: Long) {
-            if (data.size > RpgSaveLimits.MAX_SAVE_BYTES) throw IOException("MZ payload too large")
+        private const val DIGEST_BYTES = 32
+        private const val MAX_PENDING_BYTES = RpgSaveLimits.MAX_SAVE_BYTES + 2 * DIGEST_BYTES
+
+        private fun fingerprint(directory: File, data: ByteArray): ByteArray =
+            MessageDigest.getInstance("SHA-256").apply {
+                update(directory.canonicalPath.encodeToByteArray())
+                update(0.toByte())
+            }.digest(data)
+
+        fun resume(directory: File, standard: File, pending: File): Boolean {
+            if (!pending.exists()) return false
+            if (pending.length() !in (2 * DIGEST_BYTES + 1L)..MAX_PENDING_BYTES) throw IOException("Invalid pending index")
+            val record = pending.readBytes()
+            val digest = MessageDigest.getInstance("SHA-256")
+            digest.update(record, DIGEST_BYTES, record.size - DIGEST_BYTES)
+            if (!digest.digest().contentEquals(record.copyOfRange(0, DIGEST_BYTES))) {
+                throw IOException("Damaged pending index")
+            }
+            val previous = record.copyOfRange(DIGEST_BYTES, 2 * DIGEST_BYTES)
+            val data = record.copyOfRange(2 * DIGEST_BYTES, record.size)
+            val target = File(directory, "global.bin")
+            val missing = mutableListOf<File>()
+            for (file in listOf(target, standard)) {
+                if (file.length() > RpgSaveLimits.MAX_SAVE_BYTES) throw IOException("MZ payload too large")
+                val current = if (file.exists()) RpgSaveFormat.decodeMzPayload(file.readBytes()) else byteArrayOf()
+                if (data.contentEquals(current)) continue
+                if (current == null || !previous.contentEquals(fingerprint(directory, current))) {
+                    // 用户更换目录或写入了另一版索引，交回正常冲突处理。
+                    pending.delete()
+                    return false
+                }
+                missing += file
+            }
+            val time = System.currentTimeMillis()
+            for (file in missing) {
+                replace(file, if (file == target) data else RpgSaveFormat.encodeMzPayload(data), time)
+            }
+            pending.delete()
+            return missing.isNotEmpty()
+        }
+
+        fun replace(target: File, data: ByteArray, time: Long, limit: Long = RpgSaveLimits.MAX_SAVE_BYTES) {
+            if (data.size > limit) throw IOException("MZ payload too large")
             val parent = target.parentFile ?: throw IOException("Missing save directory")
             if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Missing save directory")
             val tmp = File.createTempFile("mz-", ".tmp", parent)

@@ -64,7 +64,7 @@ object RpgSaveSync {
         val exported: Int = 0,
         /** 两侧都有、标准侧较新而覆盖 Tyranor 的**槽位数**。 */
         val toTyranor: Int = 0,
-        /** 两侧都有、Tyranor 较新而覆盖标准侧的**槽位数**。 */
+        /** 覆盖标准侧的槽位数，含 MZ 合并索引的写回或续写。 */
         val toStandard: Int = 0,
         /** 标准侧文件归入 `deleted/` 的**文件数**（含跨目录规范名冲突的隔离）。 */
         val movedToDeleted: Int = 0,
@@ -189,16 +189,33 @@ object RpgSaveSync {
 
         val preferredStandardDir = standardDirs.first()
         val standardScan = collectStandard(standardDirs, engine)
-        val standardFiles = standardScan.selected
         val quarantinedDuplicates = standardScan.quarantined
-        val tyranorFiles = collectTyranor(tyranorDir, engine)
-
         val mz = engine == EngineType.RPG_MZ
+        val pending = if (mz) stateStore.pendingMzIndex(gameKey) else null
+        val standardGlobal = standardScan.selected["global"]?.takeIf { RpgSaveFormat.standardCopyIndex(it.name, engine) == 0 }
+            ?: File(preferredStandardDir, "global.rmmzsave")
+        val resumed = try {
+            when {
+                pending == null || !pending.exists() -> false
+                preferTyranor -> {
+                    if (!pending.delete()) return Result(failed = 1)
+                    false
+                }
+                else -> RpgMzGlobalInfo.resume(tyranorDir, standardGlobal, pending)
+            }
+        } catch (_: IOException) {
+            return Result(failed = 1)
+        } catch (_: SecurityException) {
+            return Result(failed = 1)
+        }
+        // 恢复可能新建 global，快照必须取恢复后的两侧内容。
+        val standardFiles = if (resumed) standardScan.selected + ("global" to standardGlobal) else standardScan.selected
+        val tyranorFiles = collectTyranor(tyranorDir, engine)
         val index = if (mz) RpgMzGlobalInfo(standardFiles["global"], tyranorFiles["global"], preferTyranor) else null
         var imported = 0
         var exported = 0
         var toTyranor = 0
-        var toStandard = 0
+        var toStandard = if (resumed) 1 else 0
         var movedToDeleted = quarantinedDuplicates
         var skipped = 0
         var failed = 0
@@ -218,7 +235,18 @@ object RpgSaveSync {
                 ?: standardScan.copies[slot].orEmpty()
                     .sortedWith(RpgSaveFormat.standardCandidateComparator(engine))
                     .firstOrNull { isSyncableSave(it, engine) }
-            val tyr = rawTyranor?.takeIf { isSyncableSave(it, engine) }
+            // 坏档仍是留底目标，不是可参与决胜的来源；实际 I/O 失败则中止本槽位。
+            val tyr = try {
+                rawTyranor?.takeIf { isSyncableSave(it, engine) && (!mz || normalizeMz(it, standard = false)) }
+            } catch (_: IOException) {
+                failed++
+                keepPrevious(slot)
+                continue
+            } catch (_: SecurityException) {
+                failed++
+                keepPrevious(slot)
+                continue
+            }
             if (std == null && tyr == null) {
                 if (rawStandard != null || rawTyranor != null) {
                     // 两侧都只剩坏档：不能静默跳过，保留清单历史等待用户处理
@@ -247,10 +275,9 @@ object RpgSaveSync {
             var tyrExistsNow = tyr != null
             var record = true
             try {
-                if (mz && tyr != null) normalizeMz(tyr, standard = false)
-                if (mz && std != null && !preferTyranor && (tyr != null || !existedOnTyranor)) {
-                    normalizeMz(std, standard = true)
-                }
+                val brokenStandard = mz && std != null && !preferTyranor && (tyr != null || !existedOnTyranor) &&
+                    !normalizeMz(std, standard = true)
+                if (brokenStandard && standardWins) throw IOException("Invalid MZ payload")
                 when {
                     mz && !preferTyranor && std != null && tyr != null && sameContent(std, tyr, engine) -> skipped++
                     std != null && tyr != null && preferTyranor -> {
@@ -316,7 +343,7 @@ object RpgSaveSync {
                                     preserveLoserSide = true,
                                     // 副本代表可能来自 original/ 恢复、mtime 被复制刷新成较旧：
                                     // 覆盖前留底，避免静默丢掉一份内容不同的 PC 侧副本
-                                    mustPreserve = !hadPrevious ||
+                                    mustPreserve = brokenStandard || !hadPrevious ||
                                         RpgSaveFormat.standardCopyIndex(std.name, engine) != 0,
                                     engine = engine,
                                 )
@@ -424,10 +451,9 @@ object RpgSaveSync {
 
         // 清单提交失败必须如实上报：否则「同步成功」却丢了下一次的新建/已删除判定依据
         if (index != null && failed == 0) {
-            val standardGlobal = standardFiles["global"]?.takeIf { it.isFile && RpgSaveFormat.standardCopyIndex(it.name, engine) == 0 }
-                ?: File(preferredStandardDir, "global.rmmzsave")
             try {
-                if (index.repair(tyranorDir, standardGlobal)) {
+                if (index.repair(tyranorDir, standardGlobal, pending)) {
+                    toStandard++
                     nextState["global"] = slotState(standardGlobal.lastModified(), File(tyranorDir, "global.bin").lastModified(), true, true)
                 }
             } catch (_: IOException) {
@@ -597,7 +623,10 @@ object RpgSaveSync {
         copies.forEach { copy ->
             if (!copy.isFile) return@forEach
             if (sameContent(winner, copy, engine)) {
-                // 字节一致：只对齐时间戳，避免下一轮无谓反向覆盖
+                // JSON 一致不代表标准副本已采用 PC 文本编码。
+                if (engine == EngineType.RPG_MZ && !normalizeMz(copy, standard = true)) {
+                    throw IOException("Invalid MZ payload")
+                }
                 if (copy.lastModified() != winnerMtime) copy.setLastModified(winnerMtime)
                 return@forEach
             }
@@ -642,21 +671,21 @@ object RpgSaveSync {
         }
     }
 
-    /**
-     * mtime 相同时判断两侧内容是否一致：先比长度（廉价，能挡掉多数差异），长度相同再比 SHA-256。
-     * 读取失败时返回 false（视为不同）——后续走原子复制，不会截断损坏任一副本。
-     */
-    private fun mzJson(file: File): ByteArray = RpgSaveFormat.decodeMzPayload(file.readBytes())
-        ?.takeIf { it.size <= RpgSaveLimits.MAX_SAVE_BYTES }
-        ?: throw IOException("Invalid MZ payload")
+    private fun mzJson(file: File): ByteArray {
+        if (!isSyncableSave(file, EngineType.RPG_MZ)) throw IOException("Invalid MZ save size")
+        return RpgSaveFormat.decodeMzPayload(file.readBytes())
+            ?.takeIf { it.size <= RpgSaveLimits.MAX_SAVE_BYTES }
+            ?: throw IOException("Invalid MZ payload")
+    }
 
     // 旧版互通可能把标准文件直接改名为 .bin，或反向写出明文标准档。
-    private fun normalizeMz(file: File, standard: Boolean) {
+    private fun normalizeMz(file: File, standard: Boolean): Boolean {
         val bytes = file.readBytes()
         val json = RpgSaveFormat.decodeMzPayload(bytes)
-            ?.takeIf { it.size <= RpgSaveLimits.MAX_SAVE_BYTES } ?: throw IOException("Invalid MZ payload")
+            ?.takeIf { it.size <= RpgSaveLimits.MAX_SAVE_BYTES } ?: return false
         val normalized = if (standard) RpgSaveFormat.encodeMzPayload(bytes) else json
         if (normalized !== bytes) RpgMzGlobalInfo.replace(file, normalized, file.lastModified())
+        return true
     }
 
     private fun sameContent(a: File, b: File, engine: EngineType): Boolean = runCatching {

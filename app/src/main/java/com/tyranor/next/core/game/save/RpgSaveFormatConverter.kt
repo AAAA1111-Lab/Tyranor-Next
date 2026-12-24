@@ -141,6 +141,7 @@ object RpgSaveFormatConverter {
                     archived += invalid to backup
                 }
                 if (readableTargets.any { file -> effectiveNames.any { isEffectiveTarget(file, outputDir, it) } }) {
+                    index?.select(slot, standardWins = false)
                     var slotFailures = 0
                     ordered.forEachIndexed { index, source ->
                         if (preserve(source, engine)) {
