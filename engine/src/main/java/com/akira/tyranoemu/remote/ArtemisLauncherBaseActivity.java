@@ -87,7 +87,7 @@ public abstract class ArtemisLauncherBaseActivity extends com.ies_net.artemis.Ar
     @Override
     public final void onCreate(Bundle bundle) {
         EngineHostDiagnostic.bind(this);
-        EnginePlayerOrientation.lockOnCreate(this, bundle);
+        EnginePlayerOrientation.followSensorOnCreate(this);
         Log.i("YukiArtemis", "onCreate enter pid=" + android.os.Process.myPid());
         Intent intent = getIntent();
         officialGraphics = intent != null && !"artemis-clean".equals(intent.getStringExtra(LaunchContract.ENGINE_LIB_NAME));

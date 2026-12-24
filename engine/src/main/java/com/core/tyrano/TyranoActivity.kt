@@ -144,7 +144,7 @@ class TyranoActivity : Activity() {
     ).joinToString("\u0000")
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        EnginePlayerOrientation.lockOnCreate(this, savedInstanceState)
+        EnginePlayerOrientation.followSensorOnCreate(this)
         super.onCreate(savedInstanceState)
         processOwnerAtCreate = processOwner.incrementAndGet()
         diagnosticContext = DiagnosticContext.fromIntent(intent)

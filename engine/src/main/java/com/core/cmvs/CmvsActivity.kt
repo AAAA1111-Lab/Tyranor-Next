@@ -91,7 +91,7 @@ class CmvsActivity : NativeActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        EnginePlayerOrientation.lockOnCreate(this, savedInstanceState)
+        EnginePlayerOrientation.followSensorOnCreate(this)
         val launchConfig = File(filesDir, "launch.cfg")
         val expectedToken = intent?.getStringExtra(LaunchContract.CMVS_LAUNCH_TOKEN).orEmpty()
         val actualToken = readLaunchToken()

@@ -134,7 +134,7 @@ public final class SiglusActivity extends AppCompatActivity implements
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         EngineHostDiagnostic.bind(this);
-        EnginePlayerOrientation.lockOnCreate(this, savedInstanceState);
+        EnginePlayerOrientation.followSensorOnCreate(this);
         super.onCreate(savedInstanceState);
 
         requestedChain = GraphicsFilterGate.requestedChain(

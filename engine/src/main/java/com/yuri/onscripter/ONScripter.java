@@ -201,7 +201,7 @@ public class ONScripter extends SDLActivity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         EngineHostDiagnostic.bind(this);
-        EnginePlayerOrientation.lockOnCreate(this, savedInstanceState);
+        EnginePlayerOrientation.followSensorOnCreate(this);
         gameRoot = firstNonEmpty(
                 getIntent().getStringExtra(LaunchContract.PATH),
                 getIntent().getStringExtra(LaunchContract.GAME_PATH),

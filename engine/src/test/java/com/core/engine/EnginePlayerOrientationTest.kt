@@ -330,6 +330,114 @@ class EnginePlayerOrientationTest {
     }
 
     @Test
+    fun sensorFlipSessionUsesSensorLandscapeAndSkipsLockedState() {
+        val host = Any()
+        EnginePlayerOrientation.lockOnCreate(
+            key = host,
+            restored = null,
+            intentValue = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            displayFallback = { ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE },
+            applySetter = {},
+        )
+        val applied = mutableListOf<Int>()
+        val target = EnginePlayerOrientation.enterSensorFollow(host) { applied += it }
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, target)
+        assertEquals(listOf(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE), applied)
+        assertTrue(EnginePlayerOrientation.isSensorFollowing(host))
+
+        // 翻转模式忽略 Intent extra 与显示兜底，不写入会话锁定缓存。
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            EnginePlayerOrientation.resolveTargetForSession(
+                key = host,
+                intentValue = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+                displayFallback = { error("displayFallback must not be consulted when sensor flipping") },
+            ),
+        )
+        // 翻转模式不保存锁定方向，热切换同步也不写缓存或透传锁定值。
+        val saved = mutableMapOf<String, Int>()
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            EnginePlayerOrientation.saveLockedState(
+                key = host,
+                intentValue = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+                displayFallback = { error("displayFallback must not be consulted when sensor flipping") },
+                writeState = { k, v -> saved[k] = v },
+            ),
+        )
+        assertTrue(saved.isEmpty())
+        val forwarded = mutableMapOf<String, Int>()
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            EnginePlayerOrientation.syncOnNewIntent(
+                key = host,
+                relaunchNeeded = false,
+                activeIntentValue = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+                newIntentValue = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                displayFallback = { error("displayFallback must not be consulted when sensor flipping") },
+                forwardExtra = { k, v -> forwarded[k] = v },
+            ),
+        )
+        assertTrue(forwarded.isEmpty())
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            EnginePlayerOrientation.syncOnNewIntent(
+                key = host,
+                relaunchNeeded = true,
+                activeIntentValue = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                newIntentValue = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                displayFallback = { error("displayFallback must not be consulted when sensor flipping") },
+                forwardExtra = { k, v -> forwarded[k] = v },
+            ),
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            EnginePlayerOrientation.refreshOnNewIntent(
+                key = host,
+                intentValue = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                displayFallback = { error("displayFallback must not be consulted when sensor flipping") },
+            ),
+        )
+    }
+
+    @Test
+    fun lockedSessionRemainsConcreteLandscapeUnderSessionTarget() {
+        val host = Any()
+        EnginePlayerOrientation.lockOnCreate(
+            key = host,
+            restored = null,
+            intentValue = ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            displayFallback = { ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE },
+            applySetter = {},
+        )
+        assertFalse(EnginePlayerOrientation.isSensorFollowing(host))
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            EnginePlayerOrientation.resolveTargetForSession(
+                key = host,
+                intentValue = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+                displayFallback = { ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE },
+            ),
+        )
+    }
+
+    @Test
+    fun applyOrientationSafelyDoesNotLockFlipWhenSensorLandscapeFails() {
+        val attempts = mutableListOf<Int>()
+        val swallowed = mutableListOf<Int>()
+        EnginePlayerOrientation.applyOrientationSafely(
+            orientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            setter = { target ->
+                attempts += target
+                throw IllegalStateException("sensor orientation rejected")
+            },
+            onSwallowed = { orientation, _ -> swallowed += orientation },
+        )
+        assertEquals(listOf(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE), attempts)
+        assertEquals(listOf(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE), swallowed)
+    }
+
+    @Test
     fun applyOrientationSafelySwallowsOnlyRuntimeExceptions() {
         // 反向与兜底均因受限窗口抛 RuntimeException 时都吞掉且不阻断启动；标准横屏失败不重复自试。
         val bothAttempts = mutableListOf<Int>()

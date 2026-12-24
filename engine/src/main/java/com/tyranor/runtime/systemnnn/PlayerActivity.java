@@ -126,7 +126,7 @@ public final class PlayerActivity extends Activity implements GameRunner.Listene
     @Override public void onCreate(Bundle saved) {
         // Concurrent player tasks share this process; a process crash has no single launch owner.
         Diagnostics.bindHost(new DiagnosticContext("SYSTEMNNN"));
-        EnginePlayerOrientation.lockOnCreate(this, saved);
+        EnginePlayerOrientation.followSensorOnCreate(this);
         super.onCreate(saved);
         uiContext=EngineUiText.localizedContext(this);
         Intent i=getIntent();
