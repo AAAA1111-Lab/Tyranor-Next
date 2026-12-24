@@ -8,6 +8,7 @@ import com.tyranor.next.core.settings.AppearanceStyle
 import kotlin.math.abs
 
 val EthornellCoverColor = Color(0xFF526F95)
+val Ai5WinCoverColor = Color(0xFF1F3A93)
 
 // 主色
 val Blue40 = Color(0xFF307DEF)

@@ -89,7 +89,7 @@
 | Majiro               | 游戏根目录有 Majiro V1/V2/V3 格式的 `.arc` 或 `start.mjo` | 外置 APK 引擎模块 |
 | Minori               | 根目录存在 `scr.paz` 与至少 2 个伴生核心 `.paz`（`bg/sys/bgm/voice/se/mov/st.paz`，忽略大小写），且全部通过 PAZ（v1+ 36 字节 / v0 4 字节）XOR 与 8 字节对齐头部校验 | 外置 APK 引擎模块 |
 | N2System             | 优先匹配宿主清单，未安装时使用内置表。具备脚本和配套资源的表外目录标注为未验证，可尝试启动，不保证可玩 | 外置 N2System 宿主 APK（Android 11+，[v0.1.0](https://github.com/SIRENA-Core/Tyranor-Next-N2System/releases/tag/v0.1.0) 起，可在引擎页获取和检查更新）。全局与单游戏引擎设置可调画面拉伸、帧率上限、交换手柄确认 / 取消键与渲染后端偏好 |
-| AI5WIN               | 根目录存在 `AI5WIN.INI` / `AI5ENG.INI` / `syuusaku.ini` / `aiwin.ini`（忽略大小写）且同目录有 `.arc` / `.awd` 封包、`START.MES` 或 AI5 系 EXE；按配置名与 `TITLE`（含 Shift_JIS）推断 `--game` 档案（`yuno` / `yuno-eng` / `shuusaku` 等） | 外置 AI5WIN 宿主 APK（[v0.1.2](https://github.com/SIRENA-Core/Tyranor-Next-AI5WIN/releases/tag/v0.1.2) 起，可在引擎页获取和检查更新），共享存储由宿主引导授权；存档写游戏目录 |
+| AI5WIN               | 根目录存在 `AI5WIN.INI` / `AI5ENG.INI` / `syuusaku.ini` / `aiwin.ini`（忽略大小写）且同目录有 `.arc` / `.awd` 封包、`START.MES` 或 AI5 系 EXE；按 `[CONFIG]` 的 `TITLE`（含 Shift_JIS）推断 `--game` 档案（`yuno` / `yuno-eng` / `shuusaku` 等） | 外置 AI5WIN 宿主 APK（[v0.1.2](https://github.com/SIRENA-Core/Tyranor-Next-AI5WIN/releases/tag/v0.1.2) 起，可在引擎页获取和检查更新），校验宿主签名证书；共享存储由宿主引导授权；存档写游戏目录 |
 | PSP                  | `.pbp`、`.cso`、`.iso`、`.chd`                                         | 外置模拟器 |
 | Nintendo Switch      | `.nsp`、`.xci`、`.nca`、`.nro`                                         | 外置模拟器 |
 

@@ -35,6 +35,7 @@
 
 - `GitHubRelease(source, assetName)` 复用 `ExternalEngineReleaseSource`。从同一仓库派生获取链接 `${source.releasesUrl}/latest/download/$assetName` 和可选更新链接 `source.releasesUrl`。
 - `ExternalLink(url)` 保留指定的 HTTPS 地址，主 App 不检查更新。没有来源的模块不显示获取操作。
+- 可选发布者约束：覆写 `publisherCertificateSha256` 声明允许的安装包签名证书 SHA-256（小写十六进制）。非空时安装状态与启动门禁在包名和版本之外先校验签名证书，匹配不到时返回 `PACKAGE_PUBLISHER_MISMATCH` 并保留获取入口；空集合保持既有仅按包名与版本判定的行为。当前 AI5WIN 模块固定校验官方宿主签名证书，更换宿主签名密钥时须同步更新。
 
 以 [EasyRPG](../app/src/main/java/com/tyranor/next/core/engine/external/EasyRpgExternalEngineModule.kt) 为例，以下是声明示意。
 

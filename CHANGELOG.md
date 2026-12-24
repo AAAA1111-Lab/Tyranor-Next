@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- 新增 AI5WIN 外置 APK 引擎模块（[Tyranor-Next-AI5WIN](https://github.com/SIRENA-Core/Tyranor-Next-AI5WIN) v0.1.2 起，`versionCode` ≥ 3）：扫描按 ai5-sdl2 的 `AI5WIN.INI` / `AI5ENG.INI` / `syuusaku.ini` / `aiwin.ini` 与封包特征识别，并从 `TITLE`（含 Shift_JIS）推断 `--game` 档案；接入统一获取、安装检测与更新检查（固定直链 `Tyranor-Next-AI5WIN.apk`）。启动下发 `GAME_DIR` / 可选 `GAME`，共享存储由宿主引导授权；存档写游戏目录，不提供统一存档管理或引擎设置。
+- 新增 AI5WIN 外置 APK 引擎模块（[Tyranor-Next-AI5WIN](https://github.com/SIRENA-Core/Tyranor-Next-AI5WIN) v0.1.2 起，`versionCode` ≥ 3）：扫描按 ai5-sdl2 的 `AI5WIN.INI` / `AI5ENG.INI` / `syuusaku.ini` / `aiwin.ini` 与封包特征识别，并从 `TITLE`（含 Shift_JIS）推断 `--game` 档案；接入统一获取、安装检测与更新检查（固定直链 `Tyranor-Next-AI5WIN.apk`）。启动下发 `GAME_DIR` / 可选 `GAME` 并按宿主签名证书校验发布者（拒绝同包名非官方 APK），共享存储由宿主引导授权；存档写游戏目录，不提供统一存档管理或引擎设置。
 - 修复 RPG Maker MZ 标准档导入、导出和双向互通的编码问题，兼容旧版裸 zlib 与明文档，补全缺失的基础槽位索引。修复其他槽位同步失败时，已同步进度的插件信息可能退回旧值的问题。
 - 调整内置播放器方向策略：Kirikiroid2（1.3.9 / 1.3.4）继续按启动时握持方向全程锁定；其余内置播放器（含视频窗口与 System4 手册）改为横屏内随握持自动翻转，已接入方向拦截的宿主将运行期外部方向请求收敛为横屏翻转，不会进入竖屏。
 - 新增 N2System 外置 APK 引擎模块（Android 11+），接入统一获取、安装检测与更新检查。扫描优先读取宿主清单，内置 v0.1.0 的 6 条识别规则；表外目录可尝试启动。支持全局及单游戏设置，存档由宿主管理。

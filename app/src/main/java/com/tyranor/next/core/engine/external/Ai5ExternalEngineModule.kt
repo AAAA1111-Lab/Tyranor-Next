@@ -33,6 +33,9 @@ object Ai5ExternalEngineModule : ExternalEngineModule {
 
     /** v0.1.2（versionCode 3）起宿主固定使用资产名并提供共享存储授权引导。 */
     override val minimumVersionCode: Long = Ai5HostContract.MINIMUM_VERSION_CODE
+
+    /** 只接受官方发布签名证书签名的同包名 APK，拒绝占用包名的非官方宿主。 */
+    override val publisherCertificateSha256: Set<String> = Ai5HostContract.PUBLISHER_CERT_SHA256
     override val requiresGameDirectoryPath: Boolean = true
     override val grantsLaunchUriPermissions = false
     override val acceptsGraphicsExtras = false
@@ -135,6 +138,11 @@ internal object Ai5HostContract {
     const val LAUNCH_ACTIVITY = "com.tyranor.next.ai5.Ai5LaunchActivity"
     const val ACTION_LAUNCH = "com.tyranor.next.action.LAUNCH_AI5"
     const val MINIMUM_VERSION_CODE = 3L
+
+    /** Tyranor-Next-AI5WIN 当前固定发布签名证书 SHA-256（v0.1.2 同证书）；更换宿主签名密钥时须同步更新。 */
+    val PUBLISHER_CERT_SHA256: Set<String> = setOf(
+        "8026fe474711003f4bf2c3223abb03cf72b37d46bf3af4083fb57d342dce9ab7",
+    )
 
     const val EXTRA_GAME_DIR = "GAME_DIR"
     const val EXTRA_GAME = "GAME"

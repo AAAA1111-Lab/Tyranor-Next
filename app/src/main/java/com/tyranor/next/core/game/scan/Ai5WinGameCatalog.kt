@@ -56,27 +56,38 @@ internal object Ai5WinGameCatalog {
     private fun normalizeTitle(title: String): String =
         title.trim().replace('～', '~').replace('〜', '~').replace('\u00a0', ' ')
 
-    /** 从 INI 头部提取 `TITLE=` 值；UTF-8 非法时依次尝试 CP932 / Shift_JIS。 */
+    /**
+     * 从 INI 头部 `[CONFIG]` 节提取 `TITLE=` 值；与 ai5-sdl2 的 inih 回调一致，
+     * 只认 `[CONFIG]` 节内的 TITLE，多个 TITLE 取最后一个；UTF-8 非法时依次尝试 CP932 / Shift_JIS。
+     * 返回 null 表示 `[CONFIG]` 中没有 TITLE 键；空字符串表示键存在但值为空。
+     */
     internal fun parseTitle(head: ByteArray?): String? {
         if (head == null || head.isEmpty()) return null
         // 跳过 UTF-8 BOM 后再按 ISO_8859_1 一行行读（每字节一一映射，便于之后还原原始字节）。
         val offset = if (head.size >= 3 && head[0] == 0xEF.toByte() && head[1] == 0xBB.toByte() && head[2] == 0xBF.toByte()) 3 else 0
         val text = String(head, offset, head.size - offset, Charsets.ISO_8859_1)
-        val line = text.lineSequence().firstOrNull { raw ->
-            val trimmed = raw.trimStart(' ', '\t')
-            val equals = trimmed.indexOf('=')
-            equals > 0 && trimmed.substring(0, equals).trim().equals("TITLE", ignoreCase = true)
-        } ?: return null
-        val equalsIndex = line.indexOf('=')
-        if (equalsIndex < 0) return null
-        val rawValue = line.substring(equalsIndex + 1).trimEnd('\r')
-        val rawBytes = ByteArray(rawValue.length) { rawValue[it].code.toByte() }
-        val bytes = trimAsciiSpaces(rawBytes)
-        if (bytes.isEmpty()) return null
+        var section: String? = null
+        var titleBytes: ByteArray? = null
+        for (raw in text.lineSequence()) {
+            val line = raw.trimStart(' ', '\t').trimEnd('\r')
+            if (line.isEmpty() || line.startsWith(';') || line.startsWith('#')) continue
+            if (line.startsWith('[')) {
+                val close = line.indexOf(']')
+                if (close > 1) section = line.substring(1, close).trim()
+                continue
+            }
+            if (!section.equals("CONFIG", ignoreCase = true)) continue
+            val equals = line.indexOf('=')
+            if (equals <= 0 || !line.substring(0, equals).trim().equals("TITLE", ignoreCase = true)) continue
+            val rawValue = line.substring(equals + 1)
+            titleBytes = trimAsciiSpaces(ByteArray(rawValue.length) { rawValue[it].code.toByte() })
+        }
+        val bytes = titleBytes ?: return null
+        if (bytes.isEmpty()) return ""
         for (charset in TITLE_CHARSETS) {
             decodeStrict(bytes, charset)?.let { return it }
         }
-        return String(bytes, Charsets.UTF_8).trim().takeIf { it.isNotBlank() }
+        return String(bytes, Charsets.UTF_8).trim()
     }
 
     private fun trimAsciiSpaces(bytes: ByteArray): ByteArray {
@@ -94,7 +105,6 @@ internal object Ai5WinGameCatalog {
             .decode(ByteBuffer.wrap(bytes))
             .toString()
             .trim()
-            .takeIf { it.isNotBlank() }
     } catch (_: CharacterCodingException) {
         null
     }

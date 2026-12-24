@@ -166,7 +166,7 @@ System4 使用 xsystem4 `4caecfd` 与 Android 宿主补丁。游戏库的「启�
 
 JoiPlay 外置模块与模拟器必须先安装；主 App 显示安装状态及获取入口。第三方 APK 运行时模块同样由用户自行安装，但主 App 不提供下载/安装器，只在「引擎模块管理」中列出并管理启用状态。启动前检查目标、权限和目录，失败由类型化结果映射 UI 文案。设置中的“自动”按当前运行时规则解析，不承诺回退能修复不受支持的脚本或资源。
 
-外置 APK 引擎模块的获取与可选更新分开。引擎页、已有模块状态行的设置页及游戏操作按本机包和所需版本显示状态。缺包、版本过旧或同包版本不匹配时可打开对应获取链接，启动失败也保留所选模块和目标的引导。系统不支持时隐藏获取和更新操作。游戏操作使用单游戏生效版本，Ren’Py 自动模式在权限不足而无法核实版本时不按旧记录推荐下载，书内修改版本后返回目录重新判断。
+外置 APK 引擎模块的获取与可选更新分开。引擎页、已有模块状态行的设置页及游戏操作按本机包和所需版本显示状态。缺包、版本过旧或同包版本不匹配时可打开对应获取链接，启动失败也保留所选模块和目标的引导。声明了 `publisherCertificateSha256` 的模块（当前为 AI5WIN）在安装状态与启动门禁中独立校验已安装 APK 的签名证书：同包名但发布者签名不一致的 APK 返回 `PACKAGE_PUBLISHER_MISMATCH`，不启动，提示卸载后重新获取官方模块。系统不支持时隐藏获取和更新操作。游戏操作使用单游戏生效版本，Ren’Py 自动模式在权限不足而无法核实版本时不按旧记录推荐下载，书内修改版本后返回目录重新判断。
 
 已安装的 MAGES.、EasyRPG、YU-RIS、ShiinaRio、AGE、Majiro、Minori、N2System、AI5WIN 检查 GitHub 正式发布。「下载最新版本」打开项目 Releases 页，版本过旧时仍可通过原获取入口打开固定文件名直链。固定外链和 Ren’Py 8.6 不参与主 App 查更。所有下载和安装交给外部应用处理，外跳失败可重试。回到前台重新查包，查更失败不改变本地可用性，外跳成功不等于已安装。
 
@@ -278,7 +278,7 @@ MAGES. 引擎（经开源重新实现项目 impacto）由外置 Impacto 宿主 A
 ### AI5WIN 外置 APK 引擎模块
 
 - 扫描：根目录存在 `AI5ENG.INI`、`AI5WIN.INI`、`syuusaku.ini` 或 `aiwin.ini`（忽略大小写）且同目录有 `.arc` / `.awd` 封包、`START.MES` 或 AI5 系 EXE 时识别为 AI5WIN（置信度 96），排在既有引擎之后，不截断附带根 `index.html` 的目录。配置优先顺序与 ai5-sdl2 一致（`AI5ENG.INI` → `AI5WIN.INI` → `syuusaku.ini` → `aiwin.ini`），`TITLE=` 值按 UTF-8 / Shift_JIS（CP932）解码并映射到 release 宿主实现了运行档案的 `--game` 值；`TITLE` 存在但未命中时不推断 `GAME`，以 `DIR` 入库交由宿主识别；仅缺 `TITLE` 时按文件名兜底（`AI5ENG.INI` → `yuno-eng`，`syuusaku.ini` / `aiwin.ini` → `shuusaku`）。
-- 启动：显式拉起 `com.tyranor.next.ai5` / `com.tyranor.next.ai5.Ai5LaunchActivity`（Action `com.tyranor.next.action.LAUNCH_AI5`），按宿主契约下发 `GAME_DIR`（规范化绝对目录路径）与可选 `GAME`（`--game` 档案）裸 key extras；需要共享存储访问并使用物理目录（`Android/data` 只允许宿主自身包目录，拒绝 `Android/obb`）。宿主 v0.1.2 起在共享存储未授权时弹窗引导「所有文件访问」（Android 11+）或存储权限（Android 8–10），授权返回后自动继续启动。
+- 启动：显式拉起 `com.tyranor.next.ai5` / `com.tyranor.next.ai5.Ai5LaunchActivity`（Action `com.tyranor.next.action.LAUNCH_AI5`），按宿主契约下发 `GAME_DIR`（规范化绝对目录路径）与可选 `GAME`（`--game` 档案）裸 key extras；需要共享存储访问并使用物理目录（`Android/data` 只允许宿主自身包目录，拒绝 `Android/obb`）。宿主 v0.1.2 起在共享存储未授权时弹窗引导「所有文件访问」（Android 11+）或存储权限（Android 8–10），授权返回后自动继续启动。安装门禁除 `versionCode` 外还校验宿主签名证书 SHA-256（与 v0.1.2 固定签名一致），同包名但签名不一致的 APK 判定为发布者不匹配（`PACKAGE_PUBLISHER_MISMATCH`），不启动并提示卸载后重装官方模块。
 - 存档与设置：宿主与 ai5-sdl2 把存档写入游戏目录（如 `FLAGnn`），主 App 不提供统一文件存档管理或 WebDAV 同步；当前不提供全局/单游戏引擎设置。
 
 ### 第三方 APK 运行时模块
