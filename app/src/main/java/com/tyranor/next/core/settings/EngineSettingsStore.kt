@@ -1698,6 +1698,15 @@ object EngineSettingsStore {
     fun saveMajiro(context: Context, settings: MajiroSettings) {
         prefs(context).edit().putString(KEY_MAJIRO_SETTINGS, settings.toJson().toString()).apply()
     }
+    private const val KEY_N2SYSTEM_SETTINGS = "n2system_settings"
+
+    fun loadN2System(context: Context): N2SystemSettings =
+        N2SystemSettings.fromStoredJson(prefs(context).getString(KEY_N2SYSTEM_SETTINGS, null))
+            .withFallback(N2SystemSettings.Defaults)
+
+    fun saveN2System(context: Context, settings: N2SystemSettings) {
+        prefs(context).edit().putString(KEY_N2SYSTEM_SETTINGS, settings.toJson().toString()).apply()
+    }
 
     private const val KEY_SHIINARIO_SETTINGS = "shiinario_settings"
 

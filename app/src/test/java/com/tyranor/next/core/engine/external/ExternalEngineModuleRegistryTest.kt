@@ -29,6 +29,7 @@ class ExternalEngineModuleRegistryTest {
             YurisExternalEngineModule to ("YU-RIS" to "yuris-host-"),
             ShiinaRioExternalEngineModule to ("ShiinaRio" to "v"),
             AgeExternalEngineModule to ("AGE" to "v"),
+            N2SystemExternalEngineModule to ("N2System" to "v"),
             MajiroExternalEngineModule to ("Majiro" to "v"),
             MinoriExternalEngineModule to ("Minori" to "v"),
         )
@@ -52,9 +53,11 @@ class ExternalEngineModuleRegistryTest {
                 )
             }
         }
-        val unsupported = ExternalModuleTarget(MajiroExternalEngineModule)
-        assertNull(unsupported.url(ExternalModuleAction.Install, sdk = 29))
-        assertNull(unsupported.url(ExternalModuleAction.Update, sdk = 29))
+        for (module in listOf(MajiroExternalEngineModule, N2SystemExternalEngineModule)) {
+            val unsupported = ExternalModuleTarget(module)
+            assertNull(unsupported.url(ExternalModuleAction.Install, sdk = 29))
+            assertNull(unsupported.url(ExternalModuleAction.Update, sdk = 29))
+        }
     }
 
     @Test

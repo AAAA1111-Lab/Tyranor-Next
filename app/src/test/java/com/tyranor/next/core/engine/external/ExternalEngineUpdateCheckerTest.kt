@@ -17,6 +17,16 @@ class ExternalEngineUpdateCheckerTest {
     private val source = ImpactoExternalEngineModule.distribution.source
 
     @Test
+    fun n2SystemUsesThePublishedTagAndApk() {
+        val source = requireNotNull(N2SystemExternalEngineModule.updateSource)
+        val published = release(tag = "v0.1.0", asset = "Tyranor-Next-N2System.apk")
+        assertEquals("0.1.0", ExternalEngineUpdateChecker.versionFromRelease(source, published))
+        assertNull(ExternalEngineUpdateChecker.versionFromRelease(source, release()))
+        assertNull(ExternalEngineUpdateChecker.versionFromRelease(source, release(tag = "v0.1.0", asset = "LICENSE")))
+        assertNull(ExternalEngineUpdateChecker.versionFromRelease(source, published.put("prerelease", true)))
+    }
+
+    @Test
     fun releaseTagMatchesTheHostVersionAndRequiresAnApk() {
         assertEquals("https://github.com/SIRENA-Core/Tyranor-Next-MAGES/releases", source.releasesUrl)
         assertEquals("0.3.1", ExternalEngineUpdateChecker.versionFromRelease(source, release()))
