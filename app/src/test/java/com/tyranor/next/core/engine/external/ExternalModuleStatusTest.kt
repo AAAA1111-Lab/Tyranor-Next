@@ -58,7 +58,7 @@ class ExternalModuleStatusTest {
 
         val snapshots = externalModuleStatuses(
             listOf(target),
-            lookup = { InstalledPackage(3, "0.1.2") },
+            lookup = { InstalledPackage(3, "0.1.2", Ai5HostContract.PUBLISHER_CERT_SHA256) },
             check = { source, installed ->
                 assertEquals(Ai5ExternalEngineModule.distribution.source, source)
                 ExternalEngineUpdate(installed, "0.1.3")
@@ -68,6 +68,14 @@ class ExternalModuleStatusTest {
         assertNull(snapshots.first().update)
         assertEquals(ExternalEngineUpdate("0.1.2", "0.1.3"), snapshots.last().update)
         assertTrue(snapshots.last().ready)
+
+        val spoofed = externalModuleStatuses(
+            listOf(target),
+            lookup = { InstalledPackage(3, "0.1.2", setOf("00".repeat(32))) },
+            check = { _, _ -> null },
+        ).toList().single().getValue(Ai5ExternalEngineModule.id)
+        assertEquals(ExternalEngineErrorCode.PACKAGE_PUBLISHER_MISMATCH, spoofed.failure?.error)
+        assertTrue(spoofed.canInstall)
     }
 
     @Test

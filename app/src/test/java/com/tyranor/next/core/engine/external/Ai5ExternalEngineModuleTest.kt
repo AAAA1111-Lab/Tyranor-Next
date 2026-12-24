@@ -32,6 +32,8 @@ class Ai5ExternalEngineModuleTest {
         assertEquals("com.tyranor.next.action.LAUNCH_AI5", module.action)
         assertEquals("com.tyranor.next.ai5.Ai5LaunchActivity", Ai5HostContract.LAUNCH_ACTIVITY)
         assertEquals(3L, module.minimumVersionCode)
+        assertEquals(Ai5HostContract.PUBLISHER_CERT_SHA256, module.publisherCertificateSha256)
+        assertEquals(64, Ai5HostContract.PUBLISHER_CERT_SHA256.single().length)
         assertEquals(ExternalEngineErrorCode.PACKAGE_OUTDATED, ExternalEngineLauncher.versionCodeError(2L, module))
         assertNull(ExternalEngineLauncher.versionCodeError(3L, module))
         assertEquals(

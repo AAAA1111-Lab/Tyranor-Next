@@ -88,6 +88,26 @@ class EngineScannerAi5WinTest {
     }
 
     @Test
+    fun onlyConfigSectionTitleIsUsed() {
+        val ini = "[WINDOW]\r\nTITLE=Isaku98\r\n[CONFIG]\r\nTITLE=DOUKYUSEI\r\nSTARTMES=start.mes\r\n"
+            .toByteArray(Charsets.UTF_8)
+        val root = fixture(mapOf("AI5WIN.INI" to ini), setOf("MES.ARC"))
+        assertEquals("doukyuusei", EngineScanner.detectEngine(root).launchTarget)
+
+        val otherSectionOnly = "[WINDOW]\r\nTITLE=Isaku98\r\n".toByteArray(Charsets.UTF_8)
+        val outside = fixture(mapOf("AI5WIN.INI" to otherSectionOnly), setOf("MES.ARC"))
+        assertEquals(EngineScanner.LAUNCH_TARGET_GAME_DIR, EngineScanner.detectEngine(outside).launchTarget)
+
+        // 多个 [CONFIG] TITLE 时与宿主 inih 回调一致，取最后一个。
+        val repeated = "[CONFIG]\r\nTITLE=Isaku98\r\nTITLE=DOUKYUSEI\r\n".toByteArray(Charsets.UTF_8)
+        assertEquals("doukyuusei", Ai5WinGameCatalog.profileFor("ai5win.ini", repeated))
+
+        // [CONFIG] 中有 TITLE 键但值为空时不按文件名兜底。
+        assertEquals(null, Ai5WinGameCatalog.profileFor("syuusaku.ini", "[CONFIG]\r\nTITLE=\r\n".toByteArray()))
+        assertEquals("shuusaku", Ai5WinGameCatalog.profileFor("syuusaku.ini", ByteArray(0)))
+    }
+
+    @Test
     fun titleWithUtf8BomIsParsed() {
         val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
         val ini = bom + titleIni("～この世の果てで恋を唄う少女～", Charsets.UTF_8)

@@ -27,6 +27,27 @@ class ExternalEngineLauncherVersionTest {
     }
 
     @Test
+    fun ai5WinRejectsUnofficialPublisherSeparatelyFromVersion() {
+        val target = ExternalModuleTarget(Ai5ExternalEngineModule)
+        val official = ExternalEngineLauncher.InstalledPackage(
+            3, "0.1.2", Ai5HostContract.PUBLISHER_CERT_SHA256,
+        )
+        assertNull(ExternalEngineLauncher.checkInstallation(target) { official })
+
+        val spoofed = ExternalEngineLauncher.InstalledPackage(3, "0.1.2", setOf("00".repeat(32)))
+        val mismatch = ExternalEngineLauncher.checkInstallation(target) { spoofed }
+        assertEquals(ExternalEngineErrorCode.PACKAGE_PUBLISHER_MISMATCH, mismatch?.error)
+        assertEquals(target, mismatch?.installTarget)
+
+        // 未声明发布者约束的模块保持既有按包名与版本判定。
+        assertNull(
+            ExternalEngineLauncher.checkInstallation(ExternalModuleTarget(RenPyExternalEngineModule)) {
+                ExternalEngineLauncher.InstalledPackage(10100, "1.0", emptySet())
+            },
+        )
+    }
+
+    @Test
     fun samePackageVersionsAreNotInterchangeable() {
         assertNull(ExternalEngineLauncher.versionCodeError(10100L, RenPyExternalEngineModule))
         assertEquals(
