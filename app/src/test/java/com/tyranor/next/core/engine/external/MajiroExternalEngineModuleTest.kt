@@ -28,7 +28,7 @@ class MajiroExternalEngineModuleTest {
         val graphics = com.tyranor.next.core.engine.graphics.GraphicsLaunchPolicy.disabledExtras()
         assertEquals(5, graphics.size)
         for (module in ExternalEngineModuleRegistry.modules) {
-            val standard = module.engine == EngineType.MAJIRO
+            val standard = module.engine in setOf(EngineType.MAJIRO, EngineType.N2SYSTEM)
             assertEquals(if (standard) 0x10000000 else 0x10000003, ExternalEngineLauncher.dispatchFlags(module))
             val present = setOf(graphics.keys.first())
             assertEquals(if (standard) emptyMap() else graphics - present,
@@ -37,10 +37,10 @@ class MajiroExternalEngineModuleTest {
     }
 
     @Test
-    fun blocksOnlyMajiroBeforeAndroid11() {
+    fun blocksStandardModulesBeforeAndroid11() {
         for (module in ExternalEngineModuleRegistry.modules) {
             for (sdk in 26..30) {
-                assertEquals(module.engine == EngineType.MAJIRO && sdk < 30, module.unsupportedSystemMessage(sdk) != null)
+                assertEquals(module.engine in setOf(EngineType.MAJIRO, EngineType.N2SYSTEM) && sdk < 30, module.unsupportedSystemMessage(sdk) != null)
             }
         }
     }

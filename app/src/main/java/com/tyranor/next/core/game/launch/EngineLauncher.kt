@@ -151,6 +151,7 @@ object EngineLauncher {
         EngineType.AGE,
         EngineType.MINORI,
         EngineType.MAJIRO,
+        EngineType.N2SYSTEM,
         // YURIS 走外置宿主；CatSystem2 经外置 Winlator（GAL 分组），引擎页条目点击进入引擎专属弹窗
         EngineType.YURIS,
         EngineType.CATSYSTEM2,
@@ -1615,7 +1616,10 @@ object EngineLauncher {
             }
         }
 
-        if (requiresPhysicalSaveHandoff(game.engine)) return GamePathUtils.resolveMajiroDirectory(context, uriText)
+        // N2System 不托管存档，但与 Majiro 一样允许宿主直接写入所选目录。
+        if (requiresPhysicalSaveHandoff(game.engine) || game.engine == EngineType.N2SYSTEM) {
+            return GamePathUtils.resolveMajiroDirectory(context, uriText)
+        }
         return GamePathUtils.resolveLocalDirectory(context, uriText, allowSafOnly = game.engine == EngineType.KIRIKIRI)
     }
 }

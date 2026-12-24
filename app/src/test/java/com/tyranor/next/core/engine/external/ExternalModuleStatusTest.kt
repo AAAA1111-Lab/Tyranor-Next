@@ -16,6 +16,35 @@ import org.junit.Test
 
 class ExternalModuleStatusTest {
     @Test
+    fun n2SystemKeepsItsInstallTargetAndChecksUpdatesOnlyAfterInstallation() = runBlocking {
+        // 本地 JVM 的 SDK_INT 为 0，在模块边界模拟 Android 11。
+        val module = object : ExternalEngineModule by N2SystemExternalEngineModule {
+            override fun unsupportedSystemMessage(sdk: Int) = N2SystemExternalEngineModule.unsupportedSystemMessage(30)
+        }
+        val target = ExternalModuleTarget(module, "game-dir")
+        val missing = externalModuleStatuses(
+            listOf(target),
+            lookup = { assertEquals("com.tyranor.next.n2system", it); null },
+            check = { _, _ -> error("uninstalled host must not check for updates") },
+        ).toList().single().getValue(module.id)
+        assertTrue(missing.canInstall)
+        assertEquals(target, missing.failure?.installTarget)
+
+        val snapshots = externalModuleStatuses(
+            listOf(target),
+            lookup = { InstalledPackage(1, "0.1.0") },
+            check = { source, installed ->
+                assertEquals(N2SystemExternalEngineModule.distribution.source, source)
+                ExternalEngineUpdate(installed, "0.2.0")
+            },
+        ).toList().map { it.getValue(module.id) }
+        assertTrue(snapshots.first().ready)
+        assertNull(snapshots.first().update)
+        assertEquals(ExternalEngineUpdate("0.1.0", "0.2.0"), snapshots.last().update)
+        assertTrue(snapshots.last().ready)
+    }
+
+    @Test
     fun samePackageHasOneLookupButSeparateVersionDecisionsEvenWhenMissing() = runBlocking {
         val old = ExternalModuleTarget(RenPyExternalEngineModule)
         val current = ExternalModuleTarget(RenPy853ExternalEngineModule)

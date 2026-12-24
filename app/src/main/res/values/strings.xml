@@ -837,6 +837,7 @@
     <string name="game_dir_patch_error_generic">未知错误</string>
     <string name="scan_unnamed_game">未命名游戏</string>
     <string name="scan_impacto_unsupported_title">%1$s · MAGES. 游戏（暂不支持）</string>
+    <string name="scan_n2system_unverified_title">%1$s · N2System（未验证，可尝试启动）</string>
     <string name="scan_unnamed_directory">未命名目录</string>
 
     <string name="auth_hikarinagi_client_id_missing">Hikarinagi Client ID 未配置</string>
@@ -1037,10 +1038,17 @@
     <string name="external_minori_module_name">Minori</string>
     <string name="external_majiro_requires_android_11">Majiro 外置模块需要 Android 11 或更高版本。</string>
     <string name="external_majiro_module_name">Majiro</string>
+    <string name="external_n2system_requires_android_11">N2System 外置模块需要 Android 11 或更高版本。</string>
+    <string name="external_n2system_module_name">N2System</string>
     <string name="engine_settings_minori_title">Minori 引擎设置</string>
     <string name="engine_settings_majiro_title">Majiro 引擎设置</string>
     <string name="engine_settings_minori_card">Minori 外置模块</string>
     <string name="engine_settings_majiro_card">Majiro 外置模块</string>
+    <string name="engine_settings_n2system_title">N2System 引擎设置</string>
+    <string name="engine_settings_n2system_card">N2System 外置模块</string>
+    <string name="engine_settings_n2system_swap">交换手柄确认 / 取消键</string>
+    <string name="engine_settings_n2system_gles">优先 OpenGL ES 3</string>
+    <string name="engine_settings_n2system_module_description">更新 N2System 外置模块后，重新扫描即可识别模块新增的游戏。</string>
     <string name="engine_settings_host_runtime">游戏设置</string>
     <string name="engine_settings_host_follow_game">跟随游戏内设置</string>
     <string name="engine_settings_minori_restore_follow_game">恢复跟随游戏内设置</string>

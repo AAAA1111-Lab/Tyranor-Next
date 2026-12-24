@@ -50,7 +50,7 @@ internal fun missingRequiredSaveKey(engine: EngineType, key: String?): Boolean =
     requiresPhysicalSaveHandoff(engine) && key == null
 
 internal fun storagePermissionCandidate(engine: EngineType, path: String?, mapUri: () -> String?): String? =
-    path ?: if (requiresPhysicalSaveHandoff(engine)) mapUri() else null
+    path ?: if (requiresPhysicalSaveHandoff(engine) || engine == EngineType.N2SYSTEM) mapUri() else null
 
 internal fun requiresDurableLaunch(engine: EngineType, runtimeModulePackageName: String?): Boolean =
     runtimeModulePackageName != null || requiresPhysicalSaveHandoff(engine)
