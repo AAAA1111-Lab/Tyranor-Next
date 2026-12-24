@@ -185,15 +185,15 @@ class RpgSaveSyncTest {
     @Test
     fun mzMappingIsUsedForMzEngine() {
         val (standard, tyranor) = dirs()
-        standard.writeAt("global.rmmzsave", "MZ", 1_000)
-        tyranor.writeAt("file1.bin", "MZ-1", 2_000)
+        standard.writeAt("global.rmmzsave", "[]", 1_000)
+        tyranor.writeAt("file1.bin", "{}", 2_000)
 
         val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g")
 
         assertEquals(1, result.imported)
         assertEquals(1, result.exported)
-        assertEquals("MZ", tyranor.resolve("global.bin").readText())
-        assertEquals("MZ-1", standard.resolve("file1.rmmzsave").readText())
+        assertEquals("[]", tyranor.resolve("global.bin").readText())
+        assertEquals("{}", RpgSaveFormat.decodeMzPayload(standard.resolve("file1.rmmzsave").readBytes())?.decodeToString())
     }
 
     @Test

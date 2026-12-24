@@ -190,6 +190,7 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
 
     fun clear(gameKey: String) = synchronized(INTEROP_LOCK) {
         runCatching { fileFor(gameKey).delete() }
+        runCatching { pendingMzIndex(gameKey).delete() }
         // 游戏从库里真正移除时一并清掉手动版本标记：标记只服务于「下一轮同步」，
         // 游戏都没了还留着，会让同一 uri 被重新添加后凭空执行一次「以 Tyranor 为准」的定向同步。
         // 注意同步失败/进程被杀的路径不会走这里，标记因此天然跨失败保留。
@@ -415,6 +416,8 @@ class RpgSaveSyncState(private val storeDir: File, private val manualStoreDir: F
             }
         }.getOrDefault(false)
     }
+
+    internal fun pendingMzIndex(gameKey: String) = File(storeDir, sha1(gameKey) + ".mz-pending")
 
     private fun fileFor(gameKey: String): File = File(storeDir, sha1(gameKey) + MANIFEST_SUFFIX)
 
