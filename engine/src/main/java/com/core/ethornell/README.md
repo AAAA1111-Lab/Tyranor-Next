@@ -32,7 +32,7 @@ acceptance.
 
 The current bundled arm64-v8a runtime uses source revision `28c5294`.
 The provenance manifest records the exact library bytes and the applied patch chain.
-The Android C ABI remains v1 with 15 exports. The JNI bridge reuses the same
+Patch 0013 changes scenario encoding to ABI v2 and keeps all 15 exports. The JNI bridge reuses the same
 Application global reference and checks its identity on subsequent creates.
 Only `ETHORNELL_CONFIG_HIDPI_TEXT` (bit 3) is controlled by the HiDPI extra.
 When executable and resource profiles are inconclusive, the runtime validates
@@ -135,7 +135,7 @@ JNI uses RegisterNatives, bounded standard UTF-8 conversion, shim registry handl
 RTLD_NOW/LOCAL fixed SONAME loading, exact v1 structures, and explicit borrowed window
 ownership. `engine/src/main/cpp/ethornell_android.h` is copied byte-for-byte from
 `ethornell-rs/platform/android/include/ethornell_android.h`; compare hashes whenever
-updating the runtime. ABI v1 retains ndk-context for the isolated process lifetime;
+updating the runtime. ABI v2 retains ndk-context for the isolated process lifetime;
 the shim retains one Application GlobalRef across session destroy/create failures,
 and releases it only on safe library unload or VM/process teardown.
 

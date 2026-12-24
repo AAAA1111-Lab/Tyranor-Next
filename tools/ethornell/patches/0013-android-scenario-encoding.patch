@@ -96,9 +96,19 @@ index 3553139..719b8c1 100644
 +
      #[test]
 diff --git a/crates/ethornell-mobile/src/lib.rs b/crates/ethornell-mobile/src/lib.rs
-index 8ac0796..19a16bf 100644
+index 8ac0796..8b97b0c 100644
 --- a/crates/ethornell-mobile/src/lib.rs
 +++ b/crates/ethornell-mobile/src/lib.rs
+@@ -18,3 +18,3 @@ use std::{
+ };
+-const ABI: u32 = 1;
++const ABI: u32 = 2;
+ const CONFIG_HIDPI_TEXT: u32 = 1 << 3;
+@@ -299,3 +299,3 @@ pub unsafe extern "C" fn ethornell_android_build_info(out: *mut u8, capacity: u3
+             concat!(
+-                "ethornell host ABI=1 source=",
++                "ethornell host ABI=2 source=",
+                 env!("ETHORNELL_SOURCE_REV"),
 @@ -354,3 +354,3 @@ pub unsafe extern "C" fn ethornell_android_create(config: *const ConfigV1, out:
              || config.flags & !(7 | CONFIG_HIDPI_TEXT) != 0
 -            || config.text_encoding > 1
@@ -120,6 +130,19 @@ index 8ac0796..19a16bf 100644
 -        match HostRuntime::create(config) {
 +        match HostRuntime::create_with_scenario(config, scenario) {
              Ok(runtime) => {
+@@ -696,5 +704,5 @@ mod tests {
+         };
+-        let config = ConfigV1 {
++        let mut config = ConfigV1 {
+             struct_size: std::mem::size_of::<ConfigV1>() as u32,
+-            abi_version: ABI,
++            abi_version: 1,
+             resource_root: sv(&resource),
+@@ -709,2 +717,4 @@ mod tests {
+         let mut h = 0;
++        assert_eq!(unsafe { ethornell_android_create(&config, &mut h) }, BAD_ABI);
++        config.abi_version = ABI;
+         assert_eq!(unsafe { ethornell_android_create(&config, &mut h) }, 0);
 diff --git a/crates/ethornell-render/src/font_fallback.rs b/crates/ethornell-render/src/font_fallback.rs
 index caeae97..fc2149d 100644
 --- a/crates/ethornell-render/src/font_fallback.rs
@@ -193,7 +216,7 @@ index 7489c3f..32c3cad 100644
 +        vm.scenario_hints = Arc::clone(&self.scenario_hints);
          vm.system80_shared = Arc::clone(&self.system80_shared);
 diff --git a/crates/ethornell-vm/src/lib.rs b/crates/ethornell-vm/src/lib.rs
-index be4682c..d2795c6 100644
+index be4682c..dc6ad92 100644
 --- a/crates/ethornell-vm/src/lib.rs
 +++ b/crates/ethornell-vm/src/lib.rs
 @@ -53,2 +53,11 @@ mod resource_io;
@@ -266,16 +289,28 @@ index be4682c..d2795c6 100644
          };
 +        if let Some((codec, _)) = self.android_display_text(ptr) { return Some(codec); }
          self.guest_string_encoding(ptr).or_else(|| {
-@@ -12302,2 +12352,8 @@ impl Vm {
+@@ -12302,2 +12352,20 @@ impl Vm {
              );
-+            if text_slot && matches!(original, Value::Int(_) | Value::Ptr(_))
-+                && let Some((_, text)) = self.android_display_text(original.as_i32() as u32)
-+            {
-+                self.replace_operand(operand, Value::Str(text));
-+                continue;
++            if matches!(original, Value::Int(_) | Value::Ptr(_)) {
++                let ptr = original.as_i32() as u32;
++                if text_slot && let Some((_, text)) = self.android_display_text(ptr) {
++                    self.replace_operand(operand, Value::Str(text));
++                    continue;
++                }
++                // Only BCS literals have both a dialogue shadow and tagged bytes.
++                // Keep explicitly encoded dynamic buffers on their normal path.
++                if !text_slot && self.scenario_mode != ScenarioMode::Native && ptr != 0
++                    && matches!(self.mem_values.get(&self.value_key(ptr)), Some(Value::Str(_)))
++                    && self.guest_string_encoding(ptr).is_some()
++                    && let Some(raw) = scenario::literal(&self.memory, self.memory_addr(ptr))
++                    && let Some((_, name)) = scenario::decode(self.system_encoding(), raw)
++                {
++                    self.replace_operand(operand, Value::Str(name));
++                    continue;
++                }
 +            }
              let encoding = if text_slot {
-@@ -12760,6 +12816,5 @@ impl Vm {
+@@ -12760,6 +12828,5 @@ impl Vm {
      fn read_guest_string(&self, ptr: u32) -> VmResult<version_system::GuestStringBytes> {
 -        Ok(version_system::GuestStringBytes {
 -            bytes: self.read_shadowed_c_string_bytes(ptr)?,
@@ -285,7 +320,7 @@ index be4682c..d2795c6 100644
 +        let encoding = self.guest_string_encoding(ptr).or_else(|| self.speaker_codec(&bytes));
 +        Ok(version_system::GuestStringBytes { bytes, encoding })
      }
-@@ -17544,2 +17599,18 @@ mod tests {
+@@ -17544,2 +17611,18 @@ mod tests {
 
 +    #[test]
 +    fn graph_text_android_mixed_window_buffers() {
@@ -305,7 +340,7 @@ index be4682c..d2795c6 100644
 +
      #[test]
 diff --git a/crates/ethornell-vm/src/scenario.rs b/crates/ethornell-vm/src/scenario.rs
-index a827933..0eeb41f 100644
+index a827933..7f18ad8 100644
 --- a/crates/ethornell-vm/src/scenario.rs
 +++ b/crates/ethornell-vm/src/scenario.rs
 @@ -2,2 +2,3 @@ use crate::{Value, Vm, VmResult};
@@ -523,7 +558,7 @@ index a827933..0eeb41f 100644
 +                    }
 +                    self.remember_guest_string(addr, raw.to_bytes_with_nul().len(), codec);
                  }
-@@ -422,2 +584,93 @@ mod tests {
+@@ -422,2 +584,116 @@ mod tests {
 
 +    fn dialogue_fixture(lines: &[(&str, &'static Encoding)]) -> Vec<u8> {
 +        let mut bytes = BCS_MAGIC.to_vec();
@@ -544,8 +579,31 @@ index a827933..0eeb41f 100644
 +    fn load_dialogue(vm: &mut Vm, lines: &[(&str, &'static Encoding)]) -> BcsProgram {
 +        let bytes = dialogue_fixture(lines);
 +        let (mut program, fallback) = vm.parse_scenario(&bytes).unwrap();
++        vm.memory[0x1000..0x1000 + bytes.len()].copy_from_slice(&bytes);
 +        vm.shadow_bcs_string_refs(0x1000, &bytes, &mut program.commands, fallback);
 +        program
++    }
++
++    #[test]
++    fn manual_dialogue_encoding_does_not_change_bcs_resources() {
++        for codec in [UTF_8, BIG5, GBK] {
++            let mut vm = Vm::new();
++            vm.set_scenario_mode(ScenarioMode::Manual);
++            vm.set_game_encodings(SHIFT_JIS, codec);
++            let program = load_dialogue(&mut vm, &[("日本語", SHIFT_JIS), ("「你好」", codec)]);
++            let addr = |i: usize| 0x1000 + program.commands[i].string_refs[0].offset;
++            let buffer = vm.alloc_heap(16);
++            vm.write_raw_c_string_bytes(buffer, "背景".as_bytes()).unwrap();
++            vm.remember_guest_string(buffer, "背景".len() + 1, UTF_8);
++            for resource in [Value::Ptr(addr(0)), Value::Int(addr(0) as i32)] {
++                vm.stack = vec![Value::Ptr(buffer), resource];
++                vm.normalize_graph_string_args(0x92, 0x14).unwrap();
++                assert_eq!(vm.stack, [Value::Str("背景".into()), Value::Str("日本語".into())]);
++            }
++            vm.stack = vec![Value::Ptr(addr(1))];
++            vm.normalize_graph_string_args(0x92, 0x1f).unwrap();
++            assert_eq!(vm.stack, [Value::Str("「你好」".into())]);
++        }
 +    }
 +
 +    #[test]
@@ -617,10 +675,31 @@ index a827933..0eeb41f 100644
 +    }
 +
      #[test]
+diff --git a/platform/android/include/ABI.md b/platform/android/include/ABI.md
+index 4cb2734..ea63df7 100644
+--- a/platform/android/include/ABI.md
++++ b/platform/android/include/ABI.md
+@@ -1,2 +1,5 @@
+-# Ethornell Android host ABI v1
++# Ethornell Android host ABI v2
++
++Version 2 keeps the v1 layout but changes text_encoding: 0 selects automatic
++scenario decoding and 4 forces Shift-JIS. Reject v1 before creating a session.
+
+@@ -9,3 +12,3 @@ marked unsafe Send to satisfy the host.
+
+-The JNI shim owns Application GlobalRef (process lifetime, because v1 has no
++The JNI shim owns Application GlobalRef (process lifetime, because v2 has no
+ context-shutdown API) and ANativeWindow references. It must
 diff --git a/platform/android/include/ethornell_android.h b/platform/android/include/ethornell_android.h
-index 4c45a95..32110b3 100644
+index 4c45a95..60f7be9 100644
 --- a/platform/android/include/ethornell_android.h
 +++ b/platform/android/include/ethornell_android.h
+@@ -6,3 +6,3 @@ extern "C" {
+ #endif
+-#define ETHORNELL_ANDROID_ABI_VERSION 1u
++#define ETHORNELL_ANDROID_ABI_VERSION 2u
+ #define ETHORNELL_CONFIG_HIDPI_TEXT 8u
 @@ -15,3 +15,3 @@ typedef struct {
      EthornellStringV1 resource_root, user_root, font_path;
 -    uint32_t text_encoding; /* 0=CP932/SJIS, 1=CP936/GBK */

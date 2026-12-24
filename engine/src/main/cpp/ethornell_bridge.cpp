@@ -1,4 +1,4 @@
-// ABI source: ethornell-rs/platform/android/include/ethornell_android.h (v1).
+// ABI source: ethornell-rs/platform/android/include/ethornell_android.h (v2).
 // The adjacent vendored header is byte-identical; never redeclare ABI structures here.
 #include "ethornell_android.h"
 #include "ethornell_diagnostic.h"
@@ -106,7 +106,7 @@ bool load(JNIEnv* env) {
 #define RESOLVE(name) api_##name = reinterpret_cast<decltype(api_##name)>(dlsym(candidate, "ethornell_android_" #name)); valid = valid && api_##name != nullptr;
     REQUIRED_API_LIST(RESOLVE)
 #undef RESOLVE
-    // A legacy 14-symbol library stays loadable, but kind-5 dialogs are unavailable.
+    // A 14-symbol library with matching ABI stays loadable, but kind-5 dialogs are unavailable.
     api_request_payload = reinterpret_cast<RequestPayloadApi>(dlsym(candidate, "ethornell_android_request_payload"));
     if (!valid || api_abi_version() != ETHORNELL_ANDROID_ABI_VERSION) {
         api_request_payload = nullptr; payloadSymbolAvailable = false;
@@ -214,7 +214,7 @@ jlong create(JNIEnv* env, jclass, jobject context, jstring root, jstring user, j
     if (nextToken == std::numeric_limits<uint64_t>::max()) { fail(env, "Ethornell handle budget exhausted"); return 0; }
     std::string r, u, f;
     if (!utf8(env, root, r, true) || !utf8(env, user, u, true) || !utf8(env, font, f, false)) return 0;
-    // ABI v1 borrows one Application for the lifetime of the engine process.
+    // ABI v2 borrows one Application for the lifetime of the engine process.
     jclass contextClass = env->GetObjectClass(context);
     if (!contextClass) return 0;
     jmethodID getApp = env->GetMethodID(contextClass, "getApplicationContext", "()Landroid/content/Context;");
@@ -361,7 +361,7 @@ void destroy(JNIEnv* env, jclass, jlong token) {
     if (!acknowledgement(env, api_destroy(s->nativeHandle))) return; // no ACK => retain borrow until process teardown
     if (s->window) ANativeWindow_release(s->window);
     sessions.erase(static_cast<uint64_t>(token));
-    // ABI v1 retains ndk-context for this isolated process; the GlobalRef must match that lifetime.
+    // ABI v2 retains ndk-context for this isolated process; the GlobalRef must match that lifetime.
 }
 void setLibraryPath(JNIEnv* env, jclass, jstring path) {
     std::string value;

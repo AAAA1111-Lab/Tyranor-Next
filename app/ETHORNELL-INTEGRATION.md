@@ -25,17 +25,14 @@ Resource root is read-only to the runtime policy. Never reinterpret `content://`
 
 ## Host ABI: 15 exports, kind 5 and JSON dialogs
 
-The vendored ABI header and prebuilt library are pinned to upstream `0cfff1d`
-(`ethornell_android.h` SHA-256 `566f475c...`) plus one documented local compatibility
-patch (`tools/ethornell/patches/0001-user-data-double-bgi-resource.patch`, SHA-256 `77b99d93...`).
-The current `libethornell.so` SHA-256 is `043fef05...` (27,259,224 bytes), and
-provenance records `dirty=true` with `local_patches=1`. `verify_provenance.py --local-static`
-(including exact native bytes in the debug and release APKs) passes, but strict source
-verification is **not** passed and cannot pass while the build is dirty
-(`release_ready=false`). ABI version remains `1`; the interface is additive:
+The bundled runtime uses upstream `28c5294` with the [local patches](../tools/ethornell/patches/README.md).
+See [provenance](../engine/src/main/jniLibs/arm64-v8a/libethornell.provenance.json) for hashes.
+Local static verification does not establish release readiness. ABI v2 keeps the
+15 exports and struct layouts, but changes the encoding values. The runtime pack
+stamp separates versions and JNI rejects mismatched libraries before creation.
 
 - 15 exports: the original 14 are mandatory, and `ethornell_android_request_payload` is
-  resolved separately. A legacy 14-symbol library remains loadable only with kind-5 support
+  resolved separately. A 14-symbol library with matching ABI loads with kind-5 support
   disabled; release artifacts must carry all 15.
 - Event kind 5 is a host-side input-dialog request. The event text is the dialog type; the
   complete JSON payload is fetched with `request_payload` on the engine owner thread. The

@@ -30,7 +30,7 @@ engine/src/main/cpp/ethornell_android.h
 
 `verify_provenance.py` 消费引擎 `platform/android/build.sh` 的真实 JSON 字段，不创建假 manifest，不回填 `dirty=false`。strict 额外要求 builder 声明下述版本化 inventory policy；旧产物缺该字段只可做本地静态检查，不能进入 strict 成功路径。必需字段：
 
-- `abi: 1`、`target: "aarch64-linux-android"`、`api: 26`、`ndk: "28.0.13004108"`、非空 `rustc` 版本。
+- `abi` 与随库头文件一致（当前为 2）、`target: "aarch64-linux-android"`、`api: 26`、`ndk: "28.0.13004108"`、非空 `rustc` 版本。
 - `source_revision`：完整 40 位小写 Git SHA；`dirty`：真正的 JSON boolean。
 - `source_inventory_policy: "cargo-workspace-build-inputs-v1"`：strict 必须显式声明，未知 policy 失败。本地 legacy 检查缺省该字段时明确记为 `undeclared-legacy-pending`，不声称已核验源码。
 - `source_file_sha256`：构建时按 policy 选取的完整文件清单，包含根 `Cargo.toml` / `Cargo.lock` 和 `platform/android/include/ethornell_android.h`，每项为小写 SHA256。

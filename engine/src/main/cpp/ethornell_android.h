@@ -4,7 +4,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define ETHORNELL_ANDROID_ABI_VERSION 1u
+#define ETHORNELL_ANDROID_ABI_VERSION 2u
 #define ETHORNELL_CONFIG_HIDPI_TEXT 8u
 /* All calls except abi_version/build_info/init_context/last_error run on the
  * creating engine thread. Strings are borrowed for the duration of the call,
