@@ -161,7 +161,8 @@ class ShiinaRioSaveLocationTest {
         val scn = location(temp.newFolder()).directory!!
         val old = scn.write("作品/slot.dat", "old")
         for (path in listOf("slot.dat", "scn/slot.dat", "scn/scn/作品/slot.dat", ".tyranor/openshiina/scn/作品/slot.dat",
-            "savedata/ShiinaRio/scn/作品/slot.dat", "ShiinaRio/scn/作品/slot.dat")) {
+            "savedata/PC.sav", "savedata/ShiinaRio/scn/作品/slot.dat", "ShiinaRio/scn/作品/slot.dat",
+            "MAGES/sg-pc/SYSTEM.DAT", "Minori/eden0001.sav")) {
             val invalid = temp.newFolder()
             invalid.write(path)
             val error = assertThrows(GameSaveException::class.java) {
@@ -169,7 +170,8 @@ class ShiinaRioSaveLocationTest {
                     GameSaveManager.unwrapOuterDirs(invalid, EngineType.SHIINARIO)
                 }
             }
-            assertEquals(SaveErrorCode.NO_FILES_IN_ZIP, error.code)
+            val foreign = listOf("savedata", "ShiinaRio", "MAGES", "Minori").any { path.startsWith("$it/") }
+            assertEquals(path, if (foreign) SaveErrorCode.FOREIGN_SAVE_ARCHIVE else SaveErrorCode.NO_FILES_IN_ZIP, error.code)
             assertEquals("old", old.readText())
         }
     }

@@ -62,6 +62,28 @@ class HostCreatedSaveLocationTest {
         game.write("savedata/MAGES/sg-pc/.tyn-migrate-123456.tmp")
         assertTrue(mages(game).available)
         assertTrue(minori(game).available)
+        // 多数 MAGES. profile 的存档在 jpn/ 下。
+        val nested = game.write("savedata/MAGES/sg-pc/jpn/.tyn-migrate-SYSTEM.DAT.tmp")
+        assertFalse(mages(game).available)
+        assertTrue(nested.delete())
+        assertTrue(mages(game).available)
+    }
+
+    @Test
+    fun interruptedMinoriImportRestoresTheOriginalSpelling() {
+        val game = temp.newFolder()
+        val original = game.resolve("SaveData/MINORI")
+        original.write("eden0001.sav", "old")
+        assertEquals(original, minori(game).directory)
+        SaveImportTransaction(original, "game").prepare(temp.newFolder())
+        assertTrue(original.renameTo(game.resolve("SaveData/MINORI.import_backup")))
+
+        val pending = minori(game)
+        assertEquals(original.path, pending.directory!!.path)
+        assertTrue(pending.available)
+        SaveImportTransaction(pending.directory!!, "other", physicalIdentity = true).restoreMissingForLaunch()
+        assertEquals("old", original.resolve("eden0001.sav").readText())
+        assertEquals(listOf("MINORI"), game.resolve("SaveData").list()!!.toList())
     }
 
     @Test
@@ -121,51 +143,122 @@ class HostCreatedSaveLocationTest {
                 if (engine == EngineType.MINORI) directory.write("backup/1-save.dat") else directory.write("SYSTEM.private-0a1b2c3d"),
             )
             val before = kept.associateWith { it.readText() }
-            directory.write("SYSTEM", "old")
+            val save = if (engine == EngineType.MINORI) "eden0001.sav" else "jpn/SYSTEM.DAT"
+            directory.write(save, "old")
             directory.write("stale.dat")
             val files = mutableListOf<File>()
             GameSaveManager.collectFiles(directory, files, exclude, strict = true)
-            assertEquals(setOf("SYSTEM", "stale.dat"), files.map { it.name }.toSet())
+            assertEquals(setOf(save, "stale.dat"), files.map { it.relativeTo(directory).invariantSeparatorsPath }.toSet())
 
             val extracted = temp.newFolder()
-            extracted.write("$path/SYSTEM", "restored")
+            extracted.write("$path/$save", "restored")
             val restore = { previous: File, target: File ->
                 GameSaveManager.restoreExcludedContents(previous, target, exclude, rejectExisting = true)
             }
             assertEquals(1, GameSaveManager.importSaveDirectory(directory, exclude, restore) {
                 GameSaveManager.unwrapOuterDirs(extracted, engine, "sg-pc")
             })
-            assertEquals("restored", directory.resolve("SYSTEM").readText())
+            assertEquals("restored", directory.resolve(save).readText())
             assertFalse(directory.resolve("stale.dat").exists())
             assertEquals(1, GameSaveManager.deleteSaveDirectory(directory, exclude, restore))
-            assertFalse(directory.resolve("SYSTEM").exists())
+            assertFalse(directory.resolve(save).exists())
             // 清空后目录仍在，可以继续导入或恢复历史版本。
             assertTrue(directory.isDirectory)
             before.forEach { (file, content) -> assertEquals(content, file.readText()) }
         }
     }
 
+    private fun File.snapshot() = walkTopDown().filter { it.isFile }
+        .associate { it.relativeTo(this).invariantSeparatorsPath to it.readText() }
+
     @Test
-    fun rejectsArchivesWithForeignOrMissingSaves() {
+    fun rejectedArchivesLeaveEverythingUntouched() {
         val invalid = listOf(
-            EngineType.IMPACTO to listOf("savedata/PC.sav", "savedata/MAGES/sg-pc/SYSTEM"),
-            EngineType.IMPACTO to listOf("MAGES/chlcc/SYSTEM"),
-            EngineType.IMPACTO to listOf("sg-pc/SYSTEM", "chlcc/SYSTEM"),
-            EngineType.IMPACTO to listOf("SYSTEM.private-0a1b2c3d"),
-            EngineType.MINORI to listOf("savedata/PC.sav", "savedata/Minori/save.dat"),
-            EngineType.MINORI to listOf("Other/save.dat"),
-            EngineType.MINORI to listOf("backup/save.dat"),
+            EngineType.IMPACTO to listOf("savedata/PC.sav"),
+            EngineType.IMPACTO to listOf("savedata/jpn/SYSTEM.DAT"),
+            EngineType.IMPACTO to listOf("PC.sav"),
+            EngineType.IMPACTO to listOf("savedata/PC.sav", "savedata/MAGES/sg-pc/SYSTEM.DAT"),
+            EngineType.IMPACTO to listOf("MAGES/chlcc/jpn/SYSTEM.DAT"),
+            EngineType.IMPACTO to listOf("sg-pc/SYSTEM.DAT", "chlcc/jpn/SYSTEM.DAT"),
+            EngineType.IMPACTO to listOf("SYSTEM.DAT", "future-profile/SYSTEM.DAT"),
+            EngineType.IMPACTO to listOf("SYSTEM.DAT", "Minori/eden0001.sav"),
+            EngineType.IMPACTO to listOf("SYSTEM.DAT.private-0a1b2c3d"),
+            EngineType.MINORI to listOf("savedata/PC.sav"),
+            EngineType.MINORI to listOf("savedata/eden0001.sav"),
+            EngineType.MINORI to listOf("PC.sav"),
+            EngineType.MINORI to listOf("savedata/PC.sav", "savedata/Minori/eden0001.sav"),
+            EngineType.MINORI to listOf("eden0001.sav", "MAGES/sg-pc/SYSTEM.DAT"),
+            EngineType.MINORI to listOf("eden0001.sav", "Other/slot.dat"),
+            EngineType.MINORI to listOf("backup/eden0001.sav"),
         )
         for ((engine, paths) in invalid) {
+            val game = temp.newFolder()
+            val directory = game.resolve(if (engine == EngineType.MINORI) "savedata/Minori" else "savedata/MAGES/sg-pc")
+            directory.write("SYSTEM.DAT", "current")
+            directory.write("eden0001.sav", "current")
+            game.write("savedata/PC.sav", "original")
+            val before = game.snapshot()
             val extracted = temp.newFolder()
             paths.forEach { extracted.write(it) }
             val error = assertThrows(paths.toString(), GameSaveException::class.java) {
-                GameSaveManager.unwrapOuterDirs(extracted, engine, "sg-pc")
+                GameSaveManager.importSaveDirectory(directory, { false }) {
+                    GameSaveManager.unwrapOuterDirs(extracted, engine, "sg-pc")
+                }
             }
-            assertEquals(SaveErrorCode.NO_FILES_IN_ZIP, error.code)
+            assertEquals(paths.toString(), SaveErrorCode.FOREIGN_SAVE_ARCHIVE, error.code)
+            assertEquals(paths.toString(), before, game.snapshot())
         }
-        val nested = temp.newFolder()
-        nested.write("jpn/SYSTEM.DAT")
-        assertEquals(nested, GameSaveManager.unwrapOuterDirs(nested, EngineType.IMPACTO, "rne"))
+        val error = assertThrows(GameSaveException::class.java) {
+            GameSaveManager.unwrapOuterDirs(temp.newFolder(), EngineType.MINORI)
+        }
+        assertEquals(SaveErrorCode.NO_FILES_IN_ZIP, error.code)
+    }
+
+    @Test
+    fun acceptsEveryKnownSaveLayout() {
+        val accepted = listOf(
+            "chlcc" to "jpn/SYSTEM.DAT", "cclcc" to "jpn/SAVEDATA.DAT", "cclcc-switch" to "jpn/SAVEDATA_CC.DAT",
+            "cclcc-switch" to "jpn/SYSTEMDATA_CC.DAT", "rne" to "jpn/SYSTEM.DAT", "mo6tw" to "SYSTEM.DAT",
+            "mo6tw-pc-zhs" to "SYSTEM.DAT", "sg-pc" to "SYSTEM.DAT", "sg0-pc" to "SYSTEM.DAT", "chn-pc" to "SYSTEM",
+            "sg-pc" to "debug-states.bin", "future-profile" to "NEW.DAT",
+        )
+        for ((profile, path) in accepted) for (wrapper in listOf("", "$profile/", "MAGES/$profile/", "savedata/MAGES/$profile/")) {
+            val extracted = temp.newFolder()
+            extracted.write(wrapper + path)
+            val root = GameSaveManager.unwrapOuterDirs(extracted, EngineType.IMPACTO, profile)
+            assertTrue("$wrapper$path", root.resolve(path).isFile)
+        }
+        for (name in listOf("eden0010.sav", "edenPM0001.sav", "quicksave.sav", "system.dat", "readflags.bin", "settings.tsv")) {
+            val extracted = temp.newFolder()
+            extracted.write("SaveData/MINORI/$name")
+            assertTrue(name, GameSaveManager.unwrapOuterDirs(extracted, EngineType.MINORI).resolve(name).isFile)
+        }
+    }
+
+    @Test
+    fun failedReplacementRestoresTheCurrentSaves() {
+        val directory = temp.newFolder().resolve("Minori")
+        directory.write("eden0001.sav", "current")
+        val source = temp.newFolder()
+        source.write("eden0001.sav", "restored")
+        var renames = 0
+        assertThrows(GameSaveException::class.java) {
+            GameSaveManager.importSaveDirectory(directory, { false },
+                rename = { from, to -> ++renames != 2 && from.renameTo(to) }) { source }
+        }
+        assertEquals("current", directory.resolve("eden0001.sav").readText())
+    }
+
+    @Test
+    fun backupSurvivesUntilHostFilesAreRestored() {
+        val directory = temp.newFolder().resolve("Minori")
+        directory.write("eden0001.sav", "current")
+        val source = temp.newFolder()
+        source.write("eden0001.sav", "restored")
+        assertThrows(GameSaveException::class.java) {
+            GameSaveManager.importSaveDirectory(directory, { false },
+                restoreExcluded = { _, _ -> throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE) }) { source }
+        }
+        assertEquals("current", File(directory.path + ".import_backup").resolve("eden0001.sav").readText())
     }
 }
