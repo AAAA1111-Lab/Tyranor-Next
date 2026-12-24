@@ -8,6 +8,15 @@ import org.junit.Test
 
 class ExternalEngineLauncherVersionTest {
     @Test
+    fun n2SystemAcceptsTheFirstPublishedHost() {
+        assertEquals(
+            ExternalEngineErrorCode.PACKAGE_OUTDATED,
+            ExternalEngineLauncher.versionCodeError(0L, N2SystemExternalEngineModule),
+        )
+        assertNull(ExternalEngineLauncher.versionCodeError(1L, N2SystemExternalEngineModule))
+    }
+
+    @Test
     fun samePackageVersionsAreNotInterchangeable() {
         assertNull(ExternalEngineLauncher.versionCodeError(10100L, RenPyExternalEngineModule))
         assertEquals(

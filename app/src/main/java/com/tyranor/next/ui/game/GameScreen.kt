@@ -128,7 +128,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import top.yukonga.miuix.kmp.basic.RadioButton
 import com.tyranor.next.R
 import com.tyranor.next.core.cover.CoverErrorCode
 import com.tyranor.next.core.cover.CoverImageCache
@@ -153,12 +152,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.saveable.Saver
 import com.tyranor.next.core.engine.external.EmulatorLaunchStyle
 import com.tyranor.next.core.engine.external.ExternalEmulatorRegistry
-import com.tyranor.next.core.engine.external.ExternalEngineLauncher
 import com.tyranor.next.core.engine.external.ExternalEngineModuleRegistry
-import com.tyranor.next.core.engine.external.ExternalEngineUpdate
-import com.tyranor.next.core.engine.external.ExternalEngineUpdateChecker
+import com.tyranor.next.core.engine.external.ExternalModuleAction
+import com.tyranor.next.ui.common.open
+import com.tyranor.next.ui.common.rememberExternalModuleStatuses
+import com.tyranor.next.ui.common.summary
 import com.tyranor.next.core.game.save.RpgSaveFormat
-import com.tyranor.next.core.game.save.sync.SaveSyncService
 import com.tyranor.next.core.game.save.sync.SaveSyncRuntime
 import com.tyranor.next.core.patch.GamePatchService
 import com.tyranor.next.core.game.model.GameTitleEdit
@@ -1160,6 +1159,7 @@ internal fun GameActions(
     onGameCoverUpdated: (String?, ScanGame) -> Unit,
     onGameLaunchFileUpdated: ((String, String?) -> Unit)?,
     onGameBindingUpdated: (String, ScanGame) -> Unit,
+    editingEngineSettings: Boolean = false,
     content: @Composable (GameActionsUi) -> Unit,
 ) {
     val context = LocalContext.current
@@ -1189,18 +1189,21 @@ internal fun GameActions(
     }
     var hasPendingExternalExit by remember(game.uri) { mutableStateOf(false) }
     val sheetLifecycleOwner = LocalLifecycleOwner.current
-    val externalModule = ExternalEngineModuleRegistry.moduleForEngine(game.engine)
-    var moduleUpdate by remember(game.uri, externalModule) {
-        mutableStateOf<ExternalEngineUpdate?>(null)
-    }
-    LaunchedEffect(game.uri, externalModule, sheetLifecycleOwner) {
-        if (externalModule?.updateSource != null) {
-            sheetLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                awaitGameActionsFirstFrame()
-                moduleUpdate = ExternalEngineUpdateChecker.check(context, externalModule)
+    val moduleStatus = if (!editingEngineSettings && ExternalEngineModuleRegistry.isExternalEngine(game.engine)) {
+        rememberExternalModuleStatuses(game) {
+            awaitGameActionsFirstFrame()
+            try {
+                withContext(Dispatchers.IO) {
+                    listOfNotNull(EngineLauncher.externalModuleTarget(context, game))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 单游戏设置暂不可读时不推测版本，仍允许用户经原启动流程重试。
+                emptyList()
             }
-        }
-    }
+        }.values.singleOrNull()
+    } else null
     LaunchedEffect(game.uri, sheetLifecycleOwner) {
         sheetLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
@@ -1521,13 +1524,26 @@ internal fun GameActions(
     }
     // 所有动作条目统一单个占满一行；卡片管理动作（快捷启动 / 桌面快捷方式 / 改名 /
     // 改封面 / 删除）已统一收口到长按操作弹窗，这里只保留启动相关动作与二级页面入口。
-    val moduleOpenFailedMessage = stringResource(R.string.engine_open_download_failed)
+    val moduleInstallTitle = stringResource(R.string.engine_module_download)
     val moduleDownloadTitle = stringResource(R.string.engine_module_download_latest)
-    val moduleUpdateSummary = moduleUpdate?.let {
+    val moduleSummary = moduleStatus.summary()
+    val moduleUpdateSummary = moduleStatus?.update?.let {
         stringResource(R.string.engine_module_update_versions, it.installedVersion, it.latestVersion)
     }
     val drawerActions = buildList {
-        moduleUpdate?.let { update ->
+        moduleStatus?.failure?.installTarget?.let { target ->
+            add(
+                GameActionItem(
+                    key = "engine_module_install",
+                    title = moduleInstallTitle,
+                    summary = moduleSummary,
+                    icon = R.drawable.ic_update_download,
+                    iconTint = drawerPrimaryColor,
+                    onClick = { target.open(context, ExternalModuleAction.Install) },
+                ),
+            )
+        }
+        if (moduleStatus?.update != null) {
             add(
                 GameActionItem(
                     key = "engine_module_update",
@@ -1535,11 +1551,7 @@ internal fun GameActions(
                     summary = moduleUpdateSummary,
                     icon = R.drawable.ic_update_download,
                     iconTint = drawerPrimaryColor,
-                    onClick = {
-                        if (!ExternalEngineLauncher.openInstallPage(context, update.releasesUrl)) {
-                            AppNotice.makeText(context, moduleOpenFailedMessage, Toast.LENGTH_SHORT, AppNotice.Kind.Failure).show()
-                        }
-                    },
+                    onClick = { moduleStatus.target.open(context, ExternalModuleAction.Update) },
                 ),
             )
         }
@@ -3526,6 +3538,7 @@ internal fun EngineType.coverColor(): Color = when (this) {
     EngineType.AGE -> Color(0xFF4B5B9A)
     EngineType.MINORI -> Color(0xFF396B8C)
     EngineType.MAJIRO -> Color(0xFF8260A6)
+    EngineType.N2SYSTEM -> Color(0xFF247B87)
     EngineType.RUNTIME_MODULE -> Color(0xFF5C6BC0)
     EngineType.PSP -> Color(0xFF6D4C9F)
     EngineType.NINTENDO_SWITCH -> Color(0xFFD32F2F)

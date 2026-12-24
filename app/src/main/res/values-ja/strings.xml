@@ -225,6 +225,8 @@
     <string name="engine_module_update_versions">インストール済み %1$s · 最新 %2$s</string>
     <string name="engine_module_download_latest">最新版をダウンロード</string>
     <string name="engine_module_download">ダウンロード</string>
+    <string name="engine_module_outdated">モジュールの更新が必要です</string>
+    <string name="engine_module_mismatch">バージョンが異なります。切り替える前に現在のモジュールをアンインストールしてください</string>
     <string name="engine_module_not_installed">モジュール未インストール</string>
     <string name="engine_tab_rpgm">RPGM</string>
     <string name="engine_tab_gal">GAL</string>
@@ -835,6 +837,7 @@
     <string name="game_dir_patch_error_generic">不明なエラー</string>
     <string name="scan_unnamed_game">名称未設定のゲーム</string>
     <string name="scan_impacto_unsupported_title">%1$s · MAGES. ゲーム（未対応）</string>
+    <string name="scan_n2system_unverified_title">%1$s · N2System（動作未確認・起動を試せます）</string>
     <string name="scan_unnamed_directory">名称未設定フォルダ</string>
 
     <string name="auth_hikarinagi_client_id_missing">Hikarinagi Client ID が設定されていません</string>
@@ -1035,10 +1038,17 @@
     <string name="external_minori_module_name">Minori</string>
     <string name="external_majiro_requires_android_11">Majiro 外部モジュールには Android 11 以降が必要です。</string>
     <string name="external_majiro_module_name">Majiro</string>
+    <string name="external_n2system_requires_android_11">N2System 外部モジュールには Android 11 以降が必要です。</string>
+    <string name="external_n2system_module_name">N2System</string>
     <string name="engine_settings_minori_title">Minori エンジン設定</string>
     <string name="engine_settings_majiro_title">Majiro エンジン設定</string>
     <string name="engine_settings_minori_card">Minori 外部モジュール</string>
     <string name="engine_settings_majiro_card">Majiro 外部モジュール</string>
+    <string name="engine_settings_n2system_title">N2System エンジン設定</string>
+    <string name="engine_settings_n2system_card">N2System 外部モジュール</string>
+    <string name="engine_settings_n2system_swap">ゲームパッドの決定とキャンセルを入れ替える</string>
+    <string name="engine_settings_n2system_gles">OpenGL ES 3 を優先</string>
+    <string name="engine_settings_n2system_module_description">N2System 外部モジュールを更新した後に再スキャンすると、新たに対応したゲームを検出できます。</string>
     <string name="engine_settings_host_runtime">ゲーム設定</string>
     <string name="engine_settings_host_follow_game">ゲーム内の設定に従う</string>
     <string name="engine_settings_minori_restore_follow_game">ゲーム内の設定に戻す</string>

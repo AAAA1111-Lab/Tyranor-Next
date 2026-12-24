@@ -19,8 +19,10 @@ object ShiinaRioExternalEngineModule : ExternalEngineModule {
     override val action = ShiinaRioHostContract.ACTION_LAUNCH
     override val defaultAlias = "internal.shiinario"
     override val supportedAliases = setOf("external.shiinario")
-    override val updateSource = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-ShiinaRio", "v")
-    override val installUrl = "${updateSource.releasesUrl}/latest/download/Tyranor-Next-ShiinaRio.apk"
+    override val distribution = GitHubRelease(
+        source = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-ShiinaRio", "v"),
+        assetName = "Tyranor-Next-ShiinaRio.apk",
+    )
     // v0.1.3 起宿主迁移旧档，并使用主应用管理的游戏内存档目录。
     override val minimumVersionCode = 4L
 

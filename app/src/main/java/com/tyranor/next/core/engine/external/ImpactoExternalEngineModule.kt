@@ -30,11 +30,10 @@ object ImpactoExternalEngineModule : ExternalEngineModule {
     override val defaultAlias: String = "internal.impacto"
     override val supportedAliases: Set<String> = setOf("external.impacto")
 
-    override val updateSource = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-MAGES", "impacto-host-")
-
-    /** 宿主仓库最新发布的 APK 直链（资产名固定）；宿主每发布新版本，这里自动指向它，无需改动本 App。 */
-    override val installUrl: String =
-        "${updateSource.releasesUrl}/latest/download/Tyranor-Next-MAGES.apk"
+    override val distribution = GitHubRelease(
+        source = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-MAGES", "impacto-host-"),
+        assetName = "Tyranor-Next-MAGES.apk",
+    )
 
     /** 低于本版本的宿主不认识当前请求协议，按「已过期」处理并引导更新。 */
     override val minimumVersionCode: Long = ImpactoHostContract.VERSION_CODE.toLong()

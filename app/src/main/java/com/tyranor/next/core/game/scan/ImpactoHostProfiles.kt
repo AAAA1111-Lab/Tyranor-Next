@@ -10,10 +10,10 @@ import java.io.FileNotFoundException
 import java.io.IOException
 
 /**
- * 从已安装的 MAGES. 宿主读取识别规则（宿主仓库 `engine/impacto/profiles.json`，宿主 0.3.1 起作为 APK 资产
- * [ASSET_PATH] 随包发布）。宿主新增 profile 后，本 App 不用更新就能识别对应的游戏目录。
+ * 从已安装的 MAGES.（0.3.1 起）或 N2System（0.1.0 起）宿主读取 [ASSET_PATH]。
+ * 宿主在现有清单协议内新增 profile 后，重新扫描即可识别对应的游戏目录。
  *
- * 宿主未安装、旧宿主没有这份资产、内容不合格式时为 [Load.Unavailable]，调用方退回 [ImpactoGameCatalog] 的内置目录表；
+ * 宿主未安装、旧宿主没有这份资产、内容不合格式时为 [Load.Unavailable]，调用方退回对应引擎的内置目录表；
  * 读取途中的偶发错误为 [Load.Failed]，调用方保留上一次的规则。只读宿主自己的资产，不执行宿主的任何代码。
  */
 object ImpactoHostProfiles {
@@ -26,7 +26,7 @@ object ImpactoHostProfiles {
     /** 宿主 APK 内的资产路径（宿主仓库 `host-apk/app/build.gradle.kts` 的 `stageImpactoAssets`）。 */
     const val ASSET_PATH = "tyn/profiles.json"
 
-    /** 规则文件大小上限：正常不到 10 KB，超出视为异常内容，不读入。 */
+    /** 规则文件大小上限：超出视为异常内容，不读入。 */
     private const val MAX_BYTES = 256 * 1024
 
     private const val TAG = "ImpactoHostProfiles"
@@ -47,9 +47,11 @@ object ImpactoHostProfiles {
     }
 
     /** 读取已安装宿主的规则（不抛出）。 */
-    fun load(context: Context): Load {
+    fun load(context: Context): Load = load(context, HOST_PACKAGE)
+
+    internal fun load(context: Context, hostPackage: String): Load {
         val text = try {
-            val resources = context.packageManager.getResourcesForApplication(HOST_PACKAGE)
+            val resources = context.packageManager.getResourcesForApplication(hostPackage)
             resources.assets.open(ASSET_PATH).use { input ->
                 val bytes = input.readNBytesCompat(MAX_BYTES + 1)
                 if (bytes.size > MAX_BYTES) {

@@ -38,8 +38,7 @@ object RpgMakerExternalEngineModule : ExternalEngineModule {
         "internal.mkxp-z",
         "internal.mkxpz",
     )
-    override val installUrl: String =
-        "https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/RPGM-Plugin.apk"
+    override val distribution = ExternalLink("https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/RPGM-Plugin.apk")
 
     override fun prepareForLaunch(
         context: Context,
