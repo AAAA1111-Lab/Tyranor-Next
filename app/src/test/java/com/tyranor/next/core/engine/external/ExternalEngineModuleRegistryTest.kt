@@ -30,6 +30,7 @@ class ExternalEngineModuleRegistryTest {
             ShiinaRioExternalEngineModule to ("ShiinaRio" to "v"),
             AgeExternalEngineModule to ("AGE" to "v"),
             N2SystemExternalEngineModule to ("N2System" to "v"),
+            Ai5ExternalEngineModule to ("AI5WIN" to "v"),
             MajiroExternalEngineModule to ("Majiro" to "v"),
             MinoriExternalEngineModule to ("Minori" to "v"),
         )

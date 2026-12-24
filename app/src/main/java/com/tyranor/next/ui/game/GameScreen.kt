@@ -3539,6 +3539,7 @@ internal fun EngineType.coverColor(): Color = when (this) {
     EngineType.MINORI -> Color(0xFF396B8C)
     EngineType.MAJIRO -> Color(0xFF8260A6)
     EngineType.N2SYSTEM -> Color(0xFF247B87)
+    EngineType.AI5WIN -> Color(0xFF1F3A93)
     EngineType.RUNTIME_MODULE -> Color(0xFF5C6BC0)
     EngineType.PSP -> Color(0xFF6D4C9F)
     EngineType.NINTENDO_SWITCH -> Color(0xFFD32F2F)

@@ -36,6 +36,11 @@ class ExternalEngineManifestQueriesTest {
     }
 
     @Test
+    fun ai5WinHostPackageIsDeclared() {
+        assertTrue(Ai5HostContract.PACKAGE in declaredQueryPackages())
+    }
+
+    @Test
     fun impactoHostPackageIsDeclared() {
         assertTrue(ImpactoHostContract.PACKAGE in declaredQueryPackages())
     }

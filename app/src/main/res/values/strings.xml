@@ -1040,6 +1040,8 @@
     <string name="external_majiro_module_name">Majiro</string>
     <string name="external_n2system_requires_android_11">N2System 外置模块需要 Android 11 或更高版本。</string>
     <string name="external_n2system_module_name">N2System</string>
+    <string name="external_ai5win_module_name">AI5WIN</string>
+    <string name="engine_settings_ai5win_hint">该游戏由外置 AI5WIN 宿主运行；存档写入游戏目录，当前不提供单游戏引擎设置。</string>
     <string name="engine_settings_minori_title">Minori 引擎设置</string>
     <string name="engine_settings_majiro_title">Majiro 引擎设置</string>
     <string name="engine_settings_minori_card">Minori 外置模块</string>

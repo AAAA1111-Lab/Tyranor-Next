@@ -27,6 +27,16 @@ class ExternalEngineUpdateCheckerTest {
     }
 
     @Test
+    fun ai5WinUsesThePublishedTagAndFixedAssetName() {
+        val source = requireNotNull(Ai5ExternalEngineModule.updateSource)
+        val published = release(tag = "v0.1.2", asset = "Tyranor-Next-AI5WIN.apk")
+        assertEquals("0.1.2", ExternalEngineUpdateChecker.versionFromRelease(source, published))
+        assertNull(ExternalEngineUpdateChecker.versionFromRelease(source, release()))
+        assertNull(ExternalEngineUpdateChecker.versionFromRelease(source, release(tag = "v0.1.2", asset = "LICENSE")))
+        assertNull(ExternalEngineUpdateChecker.versionFromRelease(source, published.put("prerelease", true)))
+    }
+
+    @Test
     fun releaseTagMatchesTheHostVersionAndRequiresAnApk() {
         assertEquals("https://github.com/SIRENA-Core/Tyranor-Next-MAGES/releases", source.releasesUrl)
         assertEquals("0.3.1", ExternalEngineUpdateChecker.versionFromRelease(source, release()))

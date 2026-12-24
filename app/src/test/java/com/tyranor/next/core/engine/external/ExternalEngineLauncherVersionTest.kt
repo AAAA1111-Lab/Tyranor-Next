@@ -17,6 +17,16 @@ class ExternalEngineLauncherVersionTest {
     }
 
     @Test
+    fun ai5WinRequiresTheHostWithFixedAssetNameAndPermissionPrompt() {
+        assertEquals(
+            ExternalEngineErrorCode.PACKAGE_OUTDATED,
+            ExternalEngineLauncher.versionCodeError(2L, Ai5ExternalEngineModule),
+        )
+        assertNull(ExternalEngineLauncher.versionCodeError(3L, Ai5ExternalEngineModule))
+        assertNull(ExternalEngineLauncher.versionCodeError(4L, Ai5ExternalEngineModule))
+    }
+
+    @Test
     fun samePackageVersionsAreNotInterchangeable() {
         assertNull(ExternalEngineLauncher.versionCodeError(10100L, RenPyExternalEngineModule))
         assertEquals(

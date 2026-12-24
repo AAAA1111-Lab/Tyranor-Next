@@ -322,7 +322,7 @@ class GraphicsSettingsCodecTest {
             EngineType.SYSTEMNNN, EngineType.RENPY,
             EngineType.RUFFLE, EngineType.RUNTIME_MODULE, EngineType.YURIS, EngineType.CATSYSTEM2,
             EngineType.GODOT3, EngineType.GODOT4,
-            EngineType.IMPACTO, EngineType.EASYRPG, EngineType.SHIINARIO, EngineType.AGE, EngineType.MINORI, EngineType.MAJIRO, EngineType.N2SYSTEM, EngineType.PC, EngineType.ANDROID_APP, EngineType.PSP,
+            EngineType.IMPACTO, EngineType.EASYRPG, EngineType.SHIINARIO, EngineType.AGE, EngineType.MINORI, EngineType.MAJIRO, EngineType.N2SYSTEM, EngineType.AI5WIN, EngineType.PC, EngineType.ANDROID_APP, EngineType.PSP,
             EngineType.NINTENDO_SWITCH, EngineType.CMVS, EngineType.UNKNOWN,
         )
         for (engine in EngineType.entries) {

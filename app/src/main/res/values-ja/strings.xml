@@ -1040,6 +1040,8 @@
     <string name="external_majiro_module_name">Majiro</string>
     <string name="external_n2system_requires_android_11">N2System 外部モジュールには Android 11 以降が必要です。</string>
     <string name="external_n2system_module_name">N2System</string>
+    <string name="external_ai5win_module_name">AI5WIN</string>
+    <string name="engine_settings_ai5win_hint">このゲームは外部 AI5WIN ホストで実行されます。セーブデータはゲームフォルダーに保存され、現時点ではゲームごとのエンジン設定はありません。</string>
     <string name="engine_settings_minori_title">Minori エンジン設定</string>
     <string name="engine_settings_majiro_title">Majiro エンジン設定</string>
     <string name="engine_settings_minori_card">Minori 外部モジュール</string>

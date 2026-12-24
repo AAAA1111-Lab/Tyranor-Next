@@ -23,6 +23,7 @@ object ExternalEngineModuleRegistry {
         MinoriExternalEngineModule,
         MajiroExternalEngineModule,
         N2SystemExternalEngineModule,
+        Ai5ExternalEngineModule,
     )
 
     fun moduleForEngine(engine: EngineType): ExternalEngineModule? =

@@ -147,6 +147,7 @@
 | Majiro | 根目录常规文件 `start.mjo` 或带 `MajiroArcV1.000`、`MajiroArcV2.000`、`MajiroArcV3.000` 魔数的 `.arc` | 外置 Majiro 宿主 APK（Android 11+，`com.tyranor.next.majiro`，`versionCode` ≥ 3） |
 | Minori | 根目录存在 `scr.paz` + 至少 2 个伴生核心 `.paz`（`bg/sys/bgm/voice/se/mov/st.paz`，忽略大小写），且全部通过 PAZ（v1+ 36 字节同前缀 / v0 4 字节同 XOR）与 8 字节对齐索引长度校验；排在既有引擎之后 | 外置 Minori 宿主 APK（`SIRENA-Core/Tyranor-Next-Minori`，包名 `com.tyranor.next.minori`，Android 11+；`versionCode` ≥ 2，不按作品限制启动） |
 | N2System | 按精确大小写匹配识别规则的 `detect.allOf` 条目，`noneOf` 命中的目录不算；规则优先取自已安装宿主（`tyn/profiles.json`，与 MAGES. 同一清单格式但独立缓存，只匹配文件），宿主未安装或内容不合格式时用内置表（与宿主 v0.1.0 的 6 条规则一致） | 外置 N2System 宿主 APK（`SIRENA-Core/Tyranor-Next-N2System`，包名 `com.tyranor.next.n2system`，Android 11+） |
+| AI5WIN | 根目录存在 ai5-sdl2 会读取的配置文件名之一（`AI5ENG.INI` / `AI5WIN.INI` / `syuusaku.ini` / `aiwin.ini`，忽略大小写）且同目录有 `.arc` / `.awd` 封包、`START.MES` 或 AI5 系 EXE；按优先配置文件的 `TITLE`（UTF-8 / Shift_JIS（CP932））及文件名推断受支持的 `--game` 档案（`yuno`、`yuno-eng`、`isaku`、`shuusaku`、`kakyuusei`、`doukyuusei`、`doukyuusei2`、`aishimai`），未命中时以 `DIR` 交由宿主自动识别 | 外置 AI5WIN 宿主 APK（`SIRENA-Core/Tyranor-Next-AI5WIN`，包名 `com.tyranor.next.ai5`，Android 8+，`versionCode` ≥ 3） |
 | 第三方运行时模块 | 已安装的 `com.tyranor.runtime.*` APK + 模块 `res/raw` 扫描描述 | 显式组件交棒游戏文件夹，模块自行运行 |
 | YU-RIS | YPF/DLL/配置组合 | 外置宿主 APK（`SIRENA-Core/Tyranor-Next-YU-RIS`，内核 yuris-kernel） |
 | CatSystem2 | INT/CST/HG3 等组合 | 外置 Winlator |
@@ -167,7 +168,7 @@ JoiPlay 外置模块与模拟器必须先安装；主 App 显示安装状态及�
 
 外置 APK 引擎模块的获取与可选更新分开。引擎页、已有模块状态行的设置页及游戏操作按本机包和所需版本显示状态。缺包、版本过旧或同包版本不匹配时可打开对应获取链接，启动失败也保留所选模块和目标的引导。系统不支持时隐藏获取和更新操作。游戏操作使用单游戏生效版本，Ren’Py 自动模式在权限不足而无法核实版本时不按旧记录推荐下载，书内修改版本后返回目录重新判断。
 
-已安装的 MAGES.、EasyRPG、YU-RIS、ShiinaRio、AGE、Majiro、Minori、N2System 检查 GitHub 正式发布。「下载最新版本」打开项目 Releases 页，版本过旧时仍可通过原获取入口打开固定文件名直链。固定外链和 Ren’Py 8.6 不参与主 App 查更。所有下载和安装交给外部应用处理，外跳失败可重试。回到前台重新查包，查更失败不改变本地可用性，外跳成功不等于已安装。
+已安装的 MAGES.、EasyRPG、YU-RIS、ShiinaRio、AGE、Majiro、Minori、N2System、AI5WIN 检查 GitHub 正式发布。「下载最新版本」打开项目 Releases 页，版本过旧时仍可通过原获取入口打开固定文件名直链。固定外链和 Ren’Py 8.6 不参与主 App 查更。所有下载和安装交给外部应用处理，外跳失败可重试。回到前台重新查包，查更失败不改变本地可用性，外跳成功不等于已安装。
 
 引擎页每个引擎卡片打开版本/模块列表弹窗，其中已安装的外置 APK 引擎模块条目支持长按卸载：拉起系统卸载界面（`ACTION_DELETE` + `EXTRA_RETURN_RESULT`），弹窗保持打开，返回前台由既有恢复前台重查刷新；确认卸载后条目显示「模块未安装」并清除更新提示，取消后保留已安装判断、查更完成后恢复更新提示；无法打开系统卸载界面时提示失败且不改变本地判断，不增加应用内二次确认。仅 `canUninstall` 为真的条目可长按：系统支持且本机已安装；同一包名在注册表中有多个模块时（Ren’Py 8.5.0 / 8.5.3 共用包名），只有模块版本区间接受当前已安装 versionCode 的条目可长按，单包单模块的已安装条目（含版本过旧）均可；未安装、内置引擎、系统不支持及同包区间外的条目不触发，同包判定按全量注册表分组。卸载入口仅限引擎页模块弹窗，不扩展到设置页共用状态行、游戏操作抽屉与启动失败弹窗，也不涉及内置引擎/版本、外置模拟器和第三方 APK 运行时模块（工具页「模块管理」保留原有长按卸载）。详见[外置 APK 引擎模块长按卸载方案](docs/外置APK引擎模块长按卸载方案.md)。
 
@@ -273,6 +274,12 @@ MAGES. 引擎（经开源重新实现项目 impacto）由外置 Impacto 宿主 A
 - 表外尝试：仅在其他引擎均未命中时，不区分大小写要求根目录同时有 `cg.npa`、`system.npa` 和脚本（`nss.npa` 或 `nss/boot.nss`），排除根目录有 `script.mpk` 的目录。标题标注未验证，可按原游戏目录尝试启动，不保证可玩。
 - 启动：显式拉起 `com.tyranor.next.n2system` / `com.tyranor.next.n2system.N2SystemLaunchActivity`（Action `com.tyranor.next.n2system.action.RUN`，协议版本 1），下发游戏条目标识、显示名、规范化目录、界面语言与设置 JSON，需要共享存储访问；SAF 仅允许受信映射且规范路径位于所选树内，不使用第三方提供的 _data；游戏目录不接受 `content://`、`Android/data` 与 `Android/obb`。存档由宿主自行管理（通常在游戏目录的 `savedata/N2System/<profile-id>/`），主 App 不提供文件存档管理或 WebDAV 同步。
 - 设置：全局设置与单游戏逐项覆盖，可调画面拉伸、帧率上限（15 / 30 / 45 / 60）、交换手柄确认 / 取消键和渲染后端偏好（自动 / 优先 GLES3），随启动以 `SETTINGS_JSON` 下发，缺失或非法键按默认值处理。
+
+### AI5WIN 外置 APK 引擎模块
+
+- 扫描：根目录存在 `AI5ENG.INI`、`AI5WIN.INI`、`syuusaku.ini` 或 `aiwin.ini`（忽略大小写）且同目录有 `.arc` / `.awd` 封包、`START.MES` 或 AI5 系 EXE 时识别为 AI5WIN（置信度 96），排在既有引擎之后，不截断附带根 `index.html` 的目录。配置优先顺序与 ai5-sdl2 一致（`AI5ENG.INI` → `AI5WIN.INI` → `syuusaku.ini` → `aiwin.ini`），`TITLE=` 值按 UTF-8 / Shift_JIS（CP932）解码并映射到 release 宿主实现了运行档案的 `--game` 值；`TITLE` 存在但未命中时不推断 `GAME`，以 `DIR` 入库交由宿主识别；仅缺 `TITLE` 时按文件名兜底（`AI5ENG.INI` → `yuno-eng`，`syuusaku.ini` / `aiwin.ini` → `shuusaku`）。
+- 启动：显式拉起 `com.tyranor.next.ai5` / `com.tyranor.next.ai5.Ai5LaunchActivity`（Action `com.tyranor.next.action.LAUNCH_AI5`），按宿主契约下发 `GAME_DIR`（规范化绝对目录路径）与可选 `GAME`（`--game` 档案）裸 key extras；需要共享存储访问并使用物理目录（`Android/data` 只允许宿主自身包目录，拒绝 `Android/obb`）。宿主 v0.1.2 起在共享存储未授权时弹窗引导「所有文件访问」（Android 11+）或存储权限（Android 8–10），授权返回后自动继续启动。
+- 存档与设置：宿主与 ai5-sdl2 把存档写入游戏目录（如 `FLAGnn`），主 App 不提供统一文件存档管理或 WebDAV 同步；当前不提供全局/单游戏引擎设置。
 
 ### 第三方 APK 运行时模块
 
@@ -426,7 +433,7 @@ MAGES. 引擎（经开源重新实现项目 impacto）由外置 Impacto 宿主 A
 - **镜像写入 copy-up**：非只读打开（含截断/追加/仅写）对已索引占位先复制完整源内容到本地（上限 64 MiB、临时文件 + 原子发布 + fsync，失败回滚占位并不留所有权标记），再提供可写本地描述符；保护范围限于尚未交付可写描述符的 copy-up 准备/发布事务：失败不发布半成品或新所有权。可写描述符已交付后，合法截断及随后写入按本地语义执行，崩溃或空间不足可能留下空/部分覆写与标记，不自动用源内容覆盖这些本地结果。追加日志类文件同样先复制（其源通常为引擎自建文件，代价小）。
 - **SAF 镜像备份取舍**：`<数据根>/games/` 同时包含可重建占位树、真实存档/本地覆写文件及对应控制标记，控制标记随同一镜像根参加备份与清理。恢复仅含 exclude 的默认备份范围，保留 root、files、sharedpref、database、external 等域的默认候选；不添加只覆盖 games 的单独 include，以免把应用设置、游戏库 prefs 镜像及其他引擎存档排除。鉴权与 Room 数据库排除项不变，索引仍位于 noBackupFilesDir。系统备份仍受容量、设备与传输策略限制，不保证保存或恢复这些存档（`bmgr` 实测待办），用户仍应主动导出 ZIP。
 - ZIP 导入检查路径安全，最多 **20,000 个条目（含目录）**、展开内容 **1 GiB**；MV/MZ 与 EasyRPG 可剥除最多 **3 层**单目录包装（其中 `original/`、`deleted/` 的语义目录停止下钻保护仅限 MV/MZ，EasyRPG 不按这两个目录名拦截外层包装；AGE、ShiinaRio 分别只剥除一层同名的 `ome-data/`、`scn/` 包装，Majiro 可剥除 `savedata/` 或仅含此目录的单层外包装，其他非 RPG 引擎保留原目录结构）。适用的会话/操作门禁阻止运行中冲突。MV/MZ 的 `original/`（转化留底）与 `deleted/`（互通删除归置）不参与存档列表计数、导出、导入与删除。
-- **外置游戏的文件存档管理**：Majiro 管理游戏根 `savedata/`；YU-RIS 管理游戏根 `save/`；EasyRPG 管理游戏根 `saves/`；AGE 管理游戏根 `ome-data/` 下的存档；ShiinaRio 管理游戏根 `.tyranor/openshiina/scn/` 下的存档；Ren’Py 在 Android 11（API 30）及以上管理游戏根 `saves/`，第三方 APK 运行时模块按有效 saves 声明管理独立游戏内子目录；覆盖手动导入、导出、删除、版本管理与 WebDAV 同步。Ren’Py 在 Android 10 及以下不开放入口、不解析目录或纳入整库同步，也不访问模块专属存档。外置游戏的手动操作与启动/同步共用目录门禁，运行标记未确认退出时拒绝操作。PSP、Switch、CatSystem2、PC、安卓游戏、RPG Maker RGSS、Ruffle、MAGES.（impacto）、Minori、N2System、无有效 saves 的第三方模块、VN 与 WebOther 当前不提供该统一文件存档接口。
+- **外置游戏的文件存档管理**：Majiro 管理游戏根 `savedata/`；YU-RIS 管理游戏根 `save/`；EasyRPG 管理游戏根 `saves/`；AGE 管理游戏根 `ome-data/` 下的存档；ShiinaRio 管理游戏根 `.tyranor/openshiina/scn/` 下的存档；Ren’Py 在 Android 11（API 30）及以上管理游戏根 `saves/`，第三方 APK 运行时模块按有效 saves 声明管理独立游戏内子目录；覆盖手动导入、导出、删除、版本管理与 WebDAV 同步。Ren’Py 在 Android 10 及以下不开放入口、不解析目录或纳入整库同步，也不访问模块专属存档。外置游戏的手动操作与启动/同步共用目录门禁，运行标记未确认退出时拒绝操作。PSP、Switch、CatSystem2、PC、安卓游戏、RPG Maker RGSS、Ruffle、MAGES.（impacto）、Minori、N2System、AI5WIN、无有效 saves 的第三方模块、VN 与 WebOther 当前不提供该统一文件存档接口。
 - MV 仅映射文件名，支持哈希名及历史键名。MZ 引擎固定读取 `fileN.bin` 等 ASCII 键名的明文 JSON；标准 `.rmmzsave` 将 zlib 压缩字节逐字节映射为字符后以 UTF-8 存储。标准 ZIP 导出、启动转化及双向互通复用编解码，兼容旧版裸 zlib 和明文；普通 ZIP 解包保留原文件，启动转化时再处理。互通按解码后 JSON 字节比较内容，不用压缩大小判断冲突；无法解码的载荷不能覆盖有效进度。MZ 互通按成功同步的进度槽位合并 `global` 索引，其他槽位失败仍计错，不取消已成功槽位的合并。普通覆盖前暂存需要保留的合并结果，重试时仅续写与原索引匹配的目标。互通及启动转化遇到缺失索引时可从进度恢复基础信息（0–999，保留空位），不能恢复所有插件字段或原始时间戳。启动转化对不可读目标先留底再重写，空载荷或超过引擎 8 MiB 上限的进度按失败处理。
 - 标准侧/生效目录内的同槽位副本名（`file1_1.rpgsave`、`global_2.rmmzsave` 等 `_N` 后缀，转化与同步留底产生）按**同一存档位**识别：检测弹窗按槽位计数，转化**优先取无后缀规范名**、只有副本时取修改时间较新者作代表，其余副本移入 `original/` 并收敛回连续编号；双向同步同样识别副本并沿用同一代表规则（规范名优先，无规范名时取较新副本）；标准侧只剩副本时同步后会补一份规范名，供 JoiPlay/PC 按引擎固定名读取。常规双向同步下同目录内内容不同的副本保留原位，只有**两个标准目录的同槽位规范名**内容冲突才隔离进 `deleted/`（内容一致视为等价副本，冲突时以首选目录 `save` 为同步源，转化层则取 mtime 较新者；手动选择版本时对齐仍会把这些副本刷新为选中内容并留底）；Tyranor 侧删除槽位时把该槽位在标准侧的全部副本归入 `deleted/`，避免残留副本在下一轮复活已删存档。转化结果的副本数以 `duplicates` 单独计数，不计入转化/跳过的存档位数。已知边界：从 `original/`/`deleted/` 恢复并改回规范名的旧档与正常新档无法区分，覆盖 Tyranor 进度前不额外留底（保留 `_N` 名可触发副本留底）。
 - RPG Maker MV 在 Web 存档模式（`StorageManager.isLocalMode()` 为 `false`）下，`Tyranor-2.3.4`、`TynMV-0.1` 与 `TynMV-0.2` 均已按游戏隔离存档目录，故 `DataManager.isThisGameFile` 忽略 `global.title` 与 `$dataSystem.gameTitle` 的字面对比，仅校验 `slot.globalId === this._globalId`（含 `load` 事件防插件覆写的幂等重挂）；`isLocalMode()` 仍保持 `false`，当处于本地模式时委托原实现，RPG Maker MZ 不受影响。打开「Steam 客户端兼容」后 `Utils.isNwjs()` 只在游戏脚本求值阶段为 `true`（若该属性不可写或被空 setter 吞掉，取值与关闭开关时相同，见该条），本层不会让 `isLocalMode()` 变成 `true`（钉不住即 fail-closed 停止维持模拟），本行判定与存档位置不变。

@@ -2449,6 +2449,16 @@ private fun PerGameSettingsView(
                         }
                     }
                     EngineType.PC -> Unit // 旧版手动添加记录没有可用的外置启动设置。
+                    EngineType.AI5WIN -> item {
+                        SectionCard(game.engine.displayName) {
+                            Text(
+                                stringResource(R.string.engine_settings_ai5win_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
                     EngineType.CATSYSTEM2 -> item {
                         SectionCard(game.engine.displayName) {
                             Text(
