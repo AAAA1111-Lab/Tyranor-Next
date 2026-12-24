@@ -44,6 +44,70 @@ class ShiinaRioSaveLocationTest {
     }
 
     @Test
+    fun followsTheMigrationMarkerInsteadOfTheDirectory() {
+        val game = temp.newFolder()
+        val legacy = game.resolve(".tyranor/openshiina/scn")
+        assertEquals(legacy, location(game).directory)
+        game.write("SaveData/ShiinaRio/scn/作品/slot.dat")
+        assertEquals(legacy, location(game).directory)
+        val marker = game.write("SaveData/ShiinaRio/.migrated-savedata-v1", "")
+        assertEquals(game.resolve("SaveData/ShiinaRio/scn"), location(game).directory)
+        assertFalse(legacy.exists())
+        Files.delete(marker.toPath())
+        Files.createDirectory(marker.toPath())
+        assertNull(location(game).directory)
+    }
+
+    @Test
+    fun resolvesTheNewLocationWithoutCreatingIt() {
+        val game = temp.newFolder()
+        game.write("savedata/ShiinaRio/.migrated-savedata-v1", "")
+        val scn = game.resolve("savedata/ShiinaRio/scn")
+        assertEquals(scn, location(game).directory)
+        assertFalse(scn.exists())
+    }
+
+    @Test
+    fun rejectsLinkedNewLocations() {
+        for (linked in listOf("savedata", "savedata/ShiinaRio", "savedata/ShiinaRio/scn")) {
+            val game = temp.newFolder()
+            val outside = temp.newFolder()
+            outside.write("ShiinaRio/.migrated-savedata-v1", "")
+            outside.write(".migrated-savedata-v1", "")
+            val link = game.resolve(linked)
+            link.parentFile!!.mkdirs()
+            if (linked.endsWith("scn")) game.write("savedata/ShiinaRio/.migrated-savedata-v1", "")
+            Files.createSymbolicLink(link.toPath(), outside.toPath())
+            assertNull(linked, location(game).directory)
+        }
+    }
+
+    @Test
+    fun restoringLegacyZipLeavesMarkerAndOriginalSavesAlone() {
+        val game = temp.newFolder()
+        val untouched = listOf(
+            game.write("savedata/ShiinaRio/.migrated-savedata-v1", "1"),
+            game.write("savedata/PC.sav"), game.write("savedata/scn/PC.sav"), game.write("savedata/MAGES/sg-pc/SYSTEM"),
+        )
+        val before = untouched.associateWith { it.readText() }
+        val scn = location(game).directory!!
+        scn.write("作品/old.dat")
+        val extracted = temp.newFolder()
+        extracted.write("作品/slot.dat", "restored")
+        val restore = { previous: File, target: File ->
+            GameSaveManager.restoreExcludedContents(previous, target, exclude, rejectExisting = true)
+        }
+        assertEquals(1, GameSaveManager.importSaveDirectory(scn, exclude, restore) {
+            GameSaveManager.unwrapOuterDirs(extracted, EngineType.SHIINARIO)
+        })
+        assertEquals("restored", scn.resolve("作品/slot.dat").readText())
+        assertFalse(scn.resolve("作品/old.dat").exists())
+        assertEquals(1, GameSaveManager.deleteSaveDirectory(scn, exclude, restore))
+        before.forEach { (file, content) -> assertEquals(content, file.readText()) }
+        assertEquals(game.resolve("savedata/ShiinaRio/scn"), location(game).directory)
+    }
+
+    @Test
     fun zipAndVersionsPreserveSchemeNamesAndExcludeLocalData() {
         val game = temp.newFolder()
         val scn = location(game).directory!!
@@ -92,7 +156,8 @@ class ShiinaRioSaveLocationTest {
         assertEquals(wrapped, GameSaveManager.unwrapOuterDirs(wrapped, EngineType.SHIINARIO))
         val scn = location(temp.newFolder()).directory!!
         val old = scn.write("作品/slot.dat", "old")
-        for (path in listOf("slot.dat", "scn/slot.dat", "scn/scn/作品/slot.dat", ".tyranor/openshiina/scn/作品/slot.dat")) {
+        for (path in listOf("slot.dat", "scn/slot.dat", "scn/scn/作品/slot.dat", ".tyranor/openshiina/scn/作品/slot.dat",
+            "savedata/ShiinaRio/scn/作品/slot.dat", "ShiinaRio/scn/作品/slot.dat")) {
             val invalid = temp.newFolder()
             invalid.write(path)
             val error = assertThrows(GameSaveException::class.java) {

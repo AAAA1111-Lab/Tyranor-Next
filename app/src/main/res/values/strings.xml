@@ -748,6 +748,7 @@
     <string name="save_location_engine_scoped">%1$s 应用独立存档目录</string>
     <string name="save_location_engine_game_dir">%1$s 游戏内存档目录</string>
     <string name="save_location_engine_no_file_interface">%1$s 没有标准文件存档接口</string>
+    <string name="save_location_host_not_ready">还没有可管理的游戏内存档。请覆盖安装最新版宿主并启动一次游戏，完全退出后再回到这里</string>
     <string name="save_location_artemis_game_dir">Artemis 游戏目录存档</string>
     <string name="save_location_unknown_unsupported">未知引擎不支持存档管理</string>
     <string name="save_error_no_exportable_files">暂未发现可导出的存档文件</string>
@@ -1062,7 +1063,7 @@
     <string name="engine_settings_minori_screen_effects">画面效果</string>
     <string name="engine_settings_minori_sprite_animation">立绘动画</string>
     <string name="engine_settings_minori_quick_bar">屏上快捷栏</string>
-    <string name="external_minori_settings_hint">设为「跟随游戏内设置」的项不会下发，保留游戏里调过的值；其他项在每次启动时覆盖游戏内设置，但需要新版 Minori 宿主，旧版只应用游戏语言。速度数值越大越快。存档由 Minori 宿主管理。</string>
+    <string name="external_minori_settings_hint">设为「跟随游戏内设置」的项不会下发，保留游戏里调过的值；其他项在每次启动时覆盖游戏内设置，但需要新版 Minori 宿主，旧版只应用游戏语言。速度数值越大越快。新版宿主把存档放在游戏目录的 savedata/Minori/，可在「存档管理」中管理。旧版宿主的存档在宿主内部，请覆盖安装新版并启动一次游戏来迁移，不要先卸载。</string>
     <string name="external_majiro_settings_hint">自动模式优先使用可用的汉化。音量在启动时生效，跟随游戏内设置时不覆盖原值。存档位于游戏目录的 savedata 文件夹。</string>
     <string name="external_host_language">游戏语言</string>
     <string name="external_host_language_auto">自动（有汉化时用中文）</string>
@@ -1224,7 +1225,7 @@
     <string name="engine_settings_impacto_log_debug">调试</string>
     <string name="engine_settings_impacto_log_trace">跟踪</string>
     <string name="engine_settings_impacto_note">这些设置会在每次启动游戏时写入引擎配置，并覆盖引擎内置设置页里的同名项；分辨率、显示模式、渲染器和音频后端在 Android 上由系统与宿主固定，不提供。需要宿主 0.1.2 及以上；Memories Off 6 ~T-Wave~ 的 Windows／Steam 版需要宿主 0.2.0 及以上。</string>
-    <string name="engine_settings_impacto_module_description">MAGES. 引擎由独立的 Impacto 宿主 APK 运行（impacto 是重新实现 MAGES. 引擎的开源项目），以下设置默认跟随全局；存档位于该宿主的私有数据目录，本应用无法管理。</string>
+    <string name="engine_settings_impacto_module_description">MAGES. 引擎由独立的 Impacto 宿主 APK 运行（impacto 是重新实现 MAGES. 引擎的开源项目），以下设置默认跟随全局；新版宿主把存档放在游戏目录的 savedata/MAGES/，可在「存档管理」中管理。旧版宿主的存档在宿主内部，请覆盖安装新版并启动一次游戏来迁移，不要先卸载。</string>
     <string name="engine_settings_yuris_title">YU-RIS 引擎设置</string>
     <string name="engine_settings_yuris_card">YU-RIS 外置模块</string>
     <string name="engine_settings_yuris_module_status">模块状态</string>

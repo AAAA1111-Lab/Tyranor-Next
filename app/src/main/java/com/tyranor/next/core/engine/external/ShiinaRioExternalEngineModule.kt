@@ -80,7 +80,11 @@ object ShiinaRioExternalEngineModule : ExternalEngineModule {
 
 internal object ShiinaRioHostContract {
     const val PACKAGE = ShiinaRioGameCatalog.HOST_PACKAGE
-    const val SAVE_DIRECTORY = ".tyranor/openshiina/scn"
+    /** 旧宿主的存档位置，也是宿主写下 [SAVE_MIGRATION_MARKER] 之前的有效位置。 */
+    const val LEGACY_SAVE_DIRECTORY = ".tyranor/openshiina/scn"
+    /** 位于游戏根的 `savedata/`（沿用已有大小写）之下。 */
+    const val SAVE_HOST_DIRECTORY = "ShiinaRio"
+    const val SAVE_MIGRATION_MARKER = ".migrated-savedata-v1"
     const val LAUNCH_ACTIVITY = "com.tyranor.next.shiinario.ShiinaRioLaunchActivity"
     const val ACTION_LAUNCH = "com.tyranor.next.action.LAUNCH_SHIINARIO"
     const val PROTOCOL_VERSION = 1

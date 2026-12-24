@@ -56,7 +56,7 @@
 - `REQUEST_DELETE_PACKAGES` 已在 [AndroidManifest.xml](../app/src/main/AndroidManifest.xml) 声明；模块包名均已在 `<queries>` 中登记，由 `ExternalEngineManifestQueriesTest` 守护，无需新增权限或包可见性。
 - `combinedClickable` 长按自带系统触觉反馈，不再叠加 `MotionHaptics`；`pressSquish` 以 `charge = onLongClick != null` 配合长按蓄力与成立时弹回，弹窗内 `indication = null` 与 `combinedClickable` 兼容；长按与弹窗正文纵向滚动的手势竞争需真机确认。
 - 弹窗位于 MainActivity 内，可继承 `ActivityResultRegistryOwner`；`ActivityResultLauncher` 走 `startActivityForResult` 路径并返回前台的时序需设备实测确认。
-- 卸载宿主模块后其私有目录数据（如 MAGES.、Minori 的宿主私有存档）随系统卸载清除；游戏目录内的存档不受影响。不增加应用内额外警告。卸载成功后返回前台的新一轮状态先显示缺包，更新查询会因缺包跳过，不会残留「模块有新版本」提示；取消卸载同样会走既有 RESUME 刷新（先发本地状态，查更完成后补回更新提示）。
+- 卸载宿主模块后其私有目录数据随系统卸载清除，包括旧版 MAGES.、Minori 宿主的存档，以及新版宿主尚未迁移或因游戏目录写不了而暂存的存档；游戏目录内的存档不受影响。不增加应用内额外警告。卸载成功后返回前台的新一轮状态先显示缺包，更新查询会因缺包跳过，不会残留「模块有新版本」提示；取消卸载同样会走既有 RESUME 刷新（先发本地状态，查更完成后补回更新提示）。
 
 ## 4. 测试与验收
 

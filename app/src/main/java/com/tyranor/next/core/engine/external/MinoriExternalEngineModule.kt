@@ -14,7 +14,7 @@ import java.util.Locale
  * Minori（ReMinori，PAZ / Musica）外置 APK 引擎模块。
  *
  * 宿主为独立 APK（`com.tyranor.next.minori`），主 App 通过显式 Intent 与共享存储路径拉起，
- * 存档由宿主保存在其应用内部私有目录（`filesDir/games/<GAME_KEY>/userdata/`）。
+ * 存档由宿主写入游戏目录的 `savedata/Minori/`；旧宿主写在其私有目录（`filesDir/games/<GAME_KEY>/userdata/`）。
  * 启动协议集中在本文件和 [MinoriHostContract] 内。
  *
  * 本模块不维护作品清单：任何识别为 Minori 的目录都直接交给宿主，

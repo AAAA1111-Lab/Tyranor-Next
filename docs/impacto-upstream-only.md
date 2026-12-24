@@ -73,7 +73,7 @@
 - [ ] 适配原版 `-g`、`-bp`、`-gc`、`-uc` 参数：宿主 APK 已重写 `getArguments()` 传这些参数（代码已写，未运行、未验证），不发送自定义 `--tyranor-resource-root`。
 - [ ] 宿主提供 `getChosenDirectory`、`chooseDirectory`、`resetChosenDir`：宿主 APK 已重写，数据根指向按游戏隔离的目录（代码已写，未运行、未验证）。CWD、配置回退及 ImGui 相对写入位置仍由上游默认行为决定。
 - [ ] 原版 SDL3 `org.libsdl.app` 与 TYN 内置 SDL2 的同名类冲突：设计上改为独立宿主 APK 承载，主 APK 不含 SDL3 Java 层；宿主尚未构建成 APK，冲突是否消除未经验证。
-- [ ] 完成资源验证和持久 TOML 管理：存档与 `userconfig.toml` 已按游戏隔离（`games/<gameKey>/`），但在宿主私有目录内，主 App 无法管理；未验证。
+- [ ] 完成资源验证和持久 TOML 管理：`userconfig.toml` 按游戏隔离在宿主私有目录（`games/<gameKey>/`），主 App 无法管理。新宿主的存档改在游戏目录，由主 App 管理；未做设备验证。
 - [ ] 接入扫描、外置模块启动、三语言文案和引擎图标：代码已写，主 App 编译与新增单测通过；Impacto 以外置 APK 承载，不走运行库分片。对已有引擎未见行为改动，但未逐一验证；完整 JVM 回归在本机有 15 个与本改动无关、干净 HEAD 上同样出现的 Windows 环境失败。
 - [x] 只读核对现有 Windows／Steam 样本的容器、脚本头和资源格式（见上节）；结论是它与上游 PS3 配置不一致，不能直接使用。
 - [x] 为该样本建立 TYN 自有、标明实验性的 PC profile（图集、字体、MSB、语言、立绘），再验证原版引擎能否读资源并解析脚本。（2026-11-18：宿主仓库补丁系列里的 `mo6tw-pc`、`mo6tw-pc-zhs`、`mo6tw-pc-zht`；非对话菜单的坐标为近似，见宿主仓库 PR #1。）
@@ -109,7 +109,7 @@
 - Windows／Steam 版《秋之回忆6》（`game.exe` + `data/*.cpk`，上面「样本核对」的那类数据）：补丁系列提供 `mo6tw-pc`、`mo6tw-pc-zhs`、`mo6tw-pc-zht` 三个 profile，主 App 在 2026-11-18 起识别这种布局。判据是根目录 `game.exe` 与 `data/` 目录，`data/` 里有 `script.cpk`、`mes00.cpk`（与宿主 `engine/impacto/profiles.json` 的 `detect` 一致；`pcEdition(...)` 条目不在 `check-game-catalog.py` 的上游对照范围内，该工具只在备注里列出它们）。`mes00/01/02.cpk` 同时存在，所以一个目录对应三个候选 profile，扫描按应用界面语言选一个并在重扫时沿用，细节与限制见 SPEC。该 profile 要求宿主 0.2.0（versionCode 4）及以上，主 App 只对这些游戏提示更新宿主。
 - 根目录平铺的小写 `.cpk`（没有 `data/` 目录）仍**不会**被识别为 Impacto，也不会被误判成大写布局的 `chlcc`：宿主按 `<游戏目录>/data/<档>.cpk` 打开，平铺的档案它找不到。
 - 启动：`ImpactoExternalEngineModule` 发 `com.tyranor.next.impacto.action.RUN`，携带游戏目录、profile、`gameKey` 与标题；游戏目录需要主 App 已取得的路径与「所有文件访问」。宿主未安装或版本低于 `ImpactoHostContract.VERSION_CODE` 时，提示并引导下载宿主仓库最新发布的 APK（`releases/latest/download/Tyranor-Next-MAGES.apk`，资产名固定，新版本发布后自动指向）。
-- 存档：存在于宿主 APK 的内部私有目录（`files/games/<gameKey>/saves`），主 App 不提供文件存档管理；设置见 SPEC：全局与单游戏覆盖，启动时经 `SETTINGS` extra 下发给宿主（0.1.2 起）。
+- 存档：新宿主写入 `<游戏根>/savedata/MAGES/<profile>/`，由主 App 的「存档管理」管理；旧宿主存于其内部私有目录（`files/games/<gameKey>/saves`），主 App 无法管理，覆盖安装新宿主并启动一次游戏后迁移；设置见 SPEC：全局与单游戏覆盖，启动时经 `SETTINGS` extra 下发给宿主（0.1.2 起）。
 - 宿主 APK 见 [SIRENA-Core/Tyranor-Next-MAGES](https://github.com/SIRENA-Core/Tyranor-Next-MAGES)：宿主的 Java 层只用上游公开钩子，直接引用已校验的上游 Java 源码（SDL3 的 `org.libsdl.app`），不复制、不修改；引擎与 profile 的改动只存在于补丁系列里；需要候选库 `libimpacto.so` 才能打包，只能在 Linux（或 WSL）构建。**不内置进 Tyranor Next**：宿主 APK 约 90 MB（其中 CJK 字体与各游戏字体贴图占大头，均已是压缩格式），内置会让所有用户多下载约 100 MB；且上游自带的 SDL3 `org.libsdl.app` 与 TYN 内置的 SDL2 同名，代码无法合并进主 APK。获取方式与其他外置 APK 模块相同：该仓库的 CI 构建、发布到 GitHub Release（已发布，下载链接始终指向最新版（0.1.1 起宿主应用名为“MAGES.（impacto）”）），引擎页点击跳转下载最新版 APK。
 
 （写于 2026-11-14）这是接入代码，**不是兼容性验收**：带真实引擎库的宿主 APK 已能在电脑上打包，但没有装到任何设备上，引擎没有运行过，也没有对任何游戏数据验证过。之后的真机记录见下文各节。
