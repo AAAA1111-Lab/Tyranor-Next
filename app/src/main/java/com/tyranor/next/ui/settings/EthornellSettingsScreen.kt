@@ -41,8 +41,11 @@ import com.tyranor.next.ui.common.notice.AppNotice
 
 @Composable
 internal fun ethornellNlsOptions(): List<Pair<String, String>> = listOf(
-    EngineSettingsStore.ETHORNELL_NLS_SJIS to "SJIS / CP932",
+    EngineSettingsStore.ETHORNELL_NLS_AUTO to stringResource(R.string.common_auto),
+    EngineSettingsStore.ETHORNELL_NLS_UTF8 to "UTF-8",
     EngineSettingsStore.ETHORNELL_NLS_GBK to "GBK / CP936",
+    EngineSettingsStore.ETHORNELL_NLS_BIG5 to "Big5 / CP950",
+    EngineSettingsStore.ETHORNELL_NLS_SJIS to "SJIS / CP932",
 )
 
 /**

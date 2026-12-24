@@ -201,7 +201,7 @@ android --sdk=/tmp/androidsdk install --device='adb-AUUEUT3C22008394-f7wkhv._adb
   com.tyranor.next.ethornelltest.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-也应以 `-e encoding gbk` 重跑；该参数只证明配置分支，不证明对白编码/字形覆盖。
+也应以 `-e encoding auto`、`utf8`、`gbk`、`big5` 分别重跑；该参数只证明配置分支，不证明对白编码/字形覆盖。
 
 | 方法 | 必须观察的事实 |
 |---|---|

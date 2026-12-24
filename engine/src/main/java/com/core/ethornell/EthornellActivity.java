@@ -120,7 +120,8 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
     };
 
     private static final class Payload {
-        final String identity, identityHash, root, user, font, nls;
+        final String identity, identityHash, root, user, font;
+        final int encoding;
         final boolean textHidpi;
         Payload(Intent intent) throws IOException {
             if (intent == null || !LaunchContract.LAUNCH_MODE_ETHORNELL.equals(intent.getStringExtra(LaunchContract.LAUNCH_MODE)))
@@ -130,10 +131,8 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
             root = required(intent, LaunchContract.PATH);
             user = required(intent, LaunchContract.ETHORNELL_USER_DATA_DIR);
             EthornellPaths.validateGameUserDataDir(new File(root), user);
-            String selected = intent.getStringExtra(LaunchContract.ETHORNELL_NLS);
-            nls = selected == null ? "sjis" : selected;
+            encoding = NativeEthornell.scenarioEncoding(intent.getStringExtra(LaunchContract.ETHORNELL_NLS));
             textHidpi = intent.getBooleanExtra(LaunchContract.ETHORNELL_TEXT_HIDPI, false);
-            if (!nls.equals("sjis") && !nls.equals("gbk")) throw new IllegalArgumentException("encoding");
             String selectedFont = intent.getStringExtra(LaunchContract.ETHORNELL_FONT_PATH);
             font = selectedFont == null ? "" : selectedFont;
             if (font.length() > 8192 || font.indexOf('\0') >= 0) throw new IllegalArgumentException("font");
@@ -146,7 +145,7 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
         }
         boolean same(Payload other) {
             return identity.equals(other.identity) && root.equals(other.root) && user.equals(other.user)
-                    && font.equals(other.font) && nls.equals(other.nls) && textHidpi == other.textHidpi;
+                    && font.equals(other.font) && encoding == other.encoding && textHidpi == other.textHidpi;
         }
     }
     private volatile DiagnosticTermination diagnosticTermination;
@@ -310,7 +309,7 @@ public final class EthornellActivity extends AppCompatActivity implements Surfac
                 if (!NativeEthornell.prepareEngineLibrary(application)) throw new IOException("ethornell runtime pack");
                 NativeEthornell.load();
                 long handle = NativeEthornell.create(application, resource.getPath(), user.getPath(), font,
-                        config.nls.equals("gbk") ? 1 : 0, config.textHidpi);
+                        config.encoding, config.textHidpi);
                 if (handle != 0) EngineSessionRegistry.record(application, EngineSessionRegistry.HOST_ETHORNELL, config.identity);
                 return handle;
             }

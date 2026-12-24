@@ -212,7 +212,7 @@ object LaunchContract {
 
     // ---------- Ethornell / BGI ----------
 
-    /** Scenario encoding fallback: sjis (default) or gbk. ROOT_URI is identity; PATH is a real directory. */
+    /** Scenario encoding: auto (default), gbk, utf8, big5 or sjis. ROOT_URI is identity; PATH is a real directory. */
     const val ETHORNELL_NLS = "ETHORNELL_NLS"
     const val ETHORNELL_TEXT_HIDPI = "ETHORNELL_TEXT_HIDPI"
     /** Optional imported font inside the app-private files/fonts directory. */

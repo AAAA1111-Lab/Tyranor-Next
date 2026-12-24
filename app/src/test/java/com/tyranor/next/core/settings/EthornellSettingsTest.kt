@@ -1,5 +1,6 @@
 package com.tyranor.next.core.settings
 
+import com.core.ethornell.NativeEthornell
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.model.EthornellPaths
 import com.tyranor.next.core.game.model.ScanGame
@@ -15,18 +16,24 @@ import java.io.File
 
 class EthornellSettingsTest {
     @get:Rule val temporary = TemporaryFolder()
-    @Test fun onlyRealSupportedEncodingsAreExposed() {
-        assertEquals(setOf("sjis", "gbk"), EngineSettingsStore.ETHORNELL_NLS_VALUES)
-        assertEquals("gbk", EngineSettingsStore.normalizeEthornellNls(" GBK "))
-        for (invalid in listOf(null, "utf8", "auto", "big5", "")) {
-            assertEquals("sjis", EngineSettingsStore.normalizeEthornellNls(invalid))
+    @Test fun scenarioSettingsMatchLaunchCodes() {
+        val launchCodes = mapOf("auto" to 0, "gbk" to 1, "utf8" to 2, "big5" to 3, "sjis" to 4)
+        assertEquals(launchCodes.keys, EngineSettingsStore.ETHORNELL_NLS_VALUES)
+        for ((value, code) in launchCodes) {
+            assertEquals(value, code, NativeEthornell.scenarioEncoding(value))
+            val padded = " ${value.uppercase()} "
+            assertEquals(value, EngineSettingsStore.normalizeEthornellNls(padded))
+            assertEquals(value, EffectiveEngineSettings.resolveEthornellNls(padded, "gbk"))
+            assertEquals(value, EffectiveEngineSettings.resolveEthornellNls(null, padded))
         }
-        assertEquals("gbk", EffectiveEngineSettings.resolveAllowed("utf8", "gbk", EngineSettingsStore.ETHORNELL_NLS_VALUES, "sjis"))
-        assertEquals("sjis", EffectiveEngineSettings.resolveAllowed("sjis", "gbk", EngineSettingsStore.ETHORNELL_NLS_VALUES, "sjis"))
+        for (invalid in listOf(null, "unknown", "")) {
+            assertEquals("auto", EngineSettingsStore.normalizeEthornellNls(invalid))
+            assertEquals("gbk", EffectiveEngineSettings.resolveEthornellNls(invalid, "GBK"))
+        }
+        assertEquals("auto", EffectiveEngineSettings.resolveEthornellNls(null, "unsupported"))
         assertEquals("", EffectiveEngineSettings.resolve("", "custom.ttf"))
-        assertEquals("gbk", EffectiveEngineSettings.resolveEthornellNls(" GBK ", "sjis"))
-        assertEquals("gbk", EffectiveEngineSettings.resolveEthornellNls("utf8", "GBK"))
-        assertEquals("sjis", EffectiveEngineSettings.resolveEthornellNls(null, "unsupported"))
+        assertEquals(0, NativeEthornell.scenarioEncoding(null))
+        assertThrows(IllegalArgumentException::class.java) { NativeEthornell.scenarioEncoding("unknown") }
     }
 
     @Test fun textHidpiFollowsGlobalUnlessExplicitlyOverridden() {

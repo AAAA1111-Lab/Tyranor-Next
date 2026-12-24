@@ -210,7 +210,7 @@ jstring javaText(JNIEnv* env, const uint8_t* data, uint32_t length) {
 }
 jlong create(JNIEnv* env, jclass, jobject context, jstring root, jstring user, jstring font, jint encoding, jboolean textHidpi) {
     std::lock_guard<std::mutex> guard(mutex);
-    if (!context || (encoding != 0 && encoding != 1) || !load(env)) return 0;
+    if (!context || encoding < 0 || encoding > 4 || !load(env)) return 0;
     if (nextToken == std::numeric_limits<uint64_t>::max()) { fail(env, "Ethornell handle budget exhausted"); return 0; }
     std::string r, u, f;
     if (!utf8(env, root, r, true) || !utf8(env, user, u, true) || !utf8(env, font, f, false)) return 0;

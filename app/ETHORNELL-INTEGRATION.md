@@ -8,7 +8,7 @@ Payload required by engine host (all keys use shared LaunchContract constants):
 | Constant | Exact value | Meaning |
 |---|---|---|
 | LAUNCH_MODE_ETHORNELL | `internal.ethornell` | LAUNCH_MODE value |
-| ETHORNELL_NLS | `ETHORNELL_NLS` | `sjis` or `gbk` only |
+| ETHORNELL_NLS | `ETHORNELL_NLS` | `auto` (default), `gbk`, `utf8`, `big5` or `sjis` |
 | ETHORNELL_TEXT_HIDPI | `ETHORNELL_TEXT_HIDPI` | Boolean, defaults to false. Per-game override takes precedence on next launch. |
 | ETHORNELL_FONT_PATH | `ETHORNELL_FONT_PATH` | Empty or validated app-private imported font |
 | ETHORNELL_USER_DATA_DIR | `ETHORNELL_USER_DATA_DIR` | Absolute game-local `savedata` directory |

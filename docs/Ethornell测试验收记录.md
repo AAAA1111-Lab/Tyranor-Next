@@ -1,5 +1,11 @@
 # Ethornell 测试验收记录
 
+## 2026-12-24 · 0013 Android 剧情编码
+
+- `28c5294` 重放 0001–0003、0006–0013，424 个输入一致。arm64-v8a 运行库 SHA-256 `fb6b3b5cdde9d3e545b5dc9f0611cd10ceb07999e8193a5415a021b0aa8c295f`，本地静态校验通过，`release_ready=false`。原生测试通过 1,031 项、忽略 15 项，macOS 字体查找 1 项失败，基线可复现。
+- Tyn 1.86 Debug（`a95b6749`），Pixel 8 模拟器（Android 15 / API 35，arm64）。用延长观察时间的 Activity 测试启动目录副本，核对文件名、大小、主要剧情归档及设备运行库摘要。自动模式下，《秽翼的尤斯蒂娅》《向日葵的教会与长长的暑假》《一夜之后（ONE NIGHT AFTER）》汉化完整版的中文对白和回看正常，《樱之诗（サクラノ詩 －櫻の森の上を舞う－）》《Making*Lovers》《美好的每一天 ～不连续的存在～》全语音 HD 版的日文对白和回看正常。
+- 《一夜之后（ONE NIGHT AFTER）》按说明安装 gemini-4-carbon 简中补丁，快速读档前后同页回看截图一致。离线检查 160 份脚本，22,545 处带引号对白均识别为 UTF-8。118 处 UTF-8 脚本路径（`.bs5`）沿用日文编码，未计入对白。未测实体设备或完整通关。
+
 ## 2026-12-23 · 28c5294 运行库更新（本地化启动支持）
 
 - 基线更新为 `28c5294b80d554e6c7e6d49f6d16d9994b6bc66d`（Weiss-UltimateSavior/ethornell-rs `main`，对应上游 "Fix localized startup in LOVEPICAL-POPPY!"，新增按发行版语言选择标注归档、暴露本地化归档名，并在图文字与默认 BCS 编码中引入发行版码页 CP936 / CP950，`nls` 新增 `big5`）。在干净 `28c5294` 检出上按顺序重放 0001–0003、0006–0012 共 10 份本地补丁，全部直接应用通过，补丁文件无需修改；干净检出与主工作树的 14 个补丁后文件逐字节一致。上游改动集中在 `text_encoding.rs`、`native_profile.rs`、`user_files.rs`、`localized.rs` 及 `lib.rs` / `host_runtime.rs` 的启动本地化区域，与本地补丁所在区域不重叠，重放后文件策略作用域内的 `select_native_bootstrap` 与 `apply_native_locale` 保持正常接线。

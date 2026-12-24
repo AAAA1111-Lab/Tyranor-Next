@@ -3,7 +3,7 @@
 `EthornellActivity` is a fullscreen native game host, not an app management page.
 It consumes `LaunchContract.LAUNCH_MODE_ETHORNELL`, `ROOT_URI` (identity), `PATH`
 (absolute readable resource directory), `ETHORNELL_USER_DATA_DIR` (fixed game-local
-writable directory), `ETHORNELL_NLS` (scenario encoding fallback, `sjis`/`gbk`),
+writable directory), `ETHORNELL_NLS` (`auto` by default, or `gbk`/`utf8`/`big5`/`sjis`),
 `ETHORNELL_TEXT_HIDPI` (boolean, default false), optional `ETHORNELL_FONT_PATH`
 (imported private `files/fonts` file), and `UI_LANGUAGE_TAG` (host UI only).
 Same payload re-entry resumes the current session; changed payloads are rejected.
@@ -37,8 +37,8 @@ Application global reference and checks its identity on subsequent creates.
 Only `ETHORNELL_CONFIG_HIDPI_TEXT` (bit 3) is controlled by the HiDPI extra.
 When executable and resource profiles are inconclusive, the runtime validates
 `[game].api-set` against BP scripts. If unset, it uses automatic detection.
-Explicit `[game].nls` in game-root
-`config.toml` takes precedence over the host encoding fallback. `[game].system_nls`
+Manual selections override `[game].nls` in game-root `config.toml`.
+Auto mode keeps that setting unless at least eight distinct quoted lines in a script identify a different encoding and account for more than 80% of its valid quoted lines. Without a setting, the same vote selects a script default. Mixed dialogue can override it. `[game].system_nls`
 sets the code page for archive names and system strings. See the [runtime provenance](../../../../jniLibs/arm64-v8a/libethornell.provenance.json).
 
 On 2026-12-02, an earlier build of the same day was exercised on Pixel_Tablet AVD,

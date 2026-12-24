@@ -73,8 +73,8 @@ public final class EthornellPrivateActivityTest {
         Bundle arguments = InstrumentationRegistry.getArguments();
         String path = arguments.getString("game_path");
         assumeTrue("Optional: supply game_path for real private Activity launch", path != null && !path.isEmpty());
-        String encoding = arguments.getString("encoding", "sjis");
-        assertTrue("encoding must be sjis or gbk", encoding.equals("sjis") || encoding.equals("gbk"));
+        String encoding = arguments.getString("encoding", "auto");
+        NativeEthornell.scenarioEncoding(encoding);
         int seconds = Integer.parseInt(arguments.getString("observe_seconds", "8"));
         assertTrue("observe_seconds must be 3..120", seconds >= 3 && seconds <= 120);
         String keepArgument = arguments.getString("keep_host_for_manual", "false");

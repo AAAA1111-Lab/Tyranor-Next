@@ -535,11 +535,17 @@ object EngineSettingsStore {
         FB_NLS_KOREAN,
     )
 
+    const val ETHORNELL_NLS_AUTO = "auto"
+    const val ETHORNELL_NLS_UTF8 = "utf8"
+    const val ETHORNELL_NLS_GBK = "gbk"
+    const val ETHORNELL_NLS_BIG5 = "big5"
+    const val ETHORNELL_NLS_SJIS = "sjis"
+    val ETHORNELL_NLS_VALUES: Set<String> = linkedSetOf(
+        ETHORNELL_NLS_AUTO, ETHORNELL_NLS_UTF8, ETHORNELL_NLS_GBK, ETHORNELL_NLS_BIG5, ETHORNELL_NLS_SJIS,
+    )
+
     // FVP 文本编码取值（创建引擎时固定，改动后需重启本局）
     const val FVP_NLS_SJIS = "sjis"
-    const val ETHORNELL_NLS_SJIS = "sjis"
-    const val ETHORNELL_NLS_GBK = "gbk"
-    val ETHORNELL_NLS_VALUES: Set<String> = linkedSetOf(ETHORNELL_NLS_SJIS, ETHORNELL_NLS_GBK)
     const val FVP_NLS_GBK = "gbk"
     const val FVP_NLS_UTF8 = "utf8"
     val FVP_NLS_VALUES: Set<String> = linkedSetOf(
@@ -1038,11 +1044,11 @@ object EngineSettingsStore {
 
     // ---------- Ethornell / BGI ----------
     fun getEthornellNls(c: Context): String =
-        normalizeEthornellNls(prefs(c).getString(KEY_ETHORNELL_NLS, ETHORNELL_NLS_SJIS))
+        normalizeEthornellNls(prefs(c).getString(KEY_ETHORNELL_NLS, null))
     fun setEthornellNls(c: Context, value: String) =
         prefs(c).edit().putString(KEY_ETHORNELL_NLS, normalizeEthornellNls(value)).apply()
     fun normalizeEthornellNls(value: String?): String =
-        value?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it in ETHORNELL_NLS_VALUES } ?: ETHORNELL_NLS_SJIS
+        value?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it in ETHORNELL_NLS_VALUES } ?: ETHORNELL_NLS_AUTO
     fun isEthornellTextHidpi(c: Context): Boolean = prefs(c).getBoolean(KEY_ETHORNELL_TEXT_HIDPI, false)
     fun setEthornellTextHidpi(c: Context, enabled: Boolean) =
         prefs(c).edit().putBoolean(KEY_ETHORNELL_TEXT_HIDPI, enabled).apply()
