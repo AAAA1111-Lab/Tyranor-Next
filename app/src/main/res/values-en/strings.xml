@@ -225,6 +225,8 @@
     <string name="engine_module_update_versions">Installed %1$s · Latest %2$s</string>
     <string name="engine_module_download_latest">Download latest version</string>
     <string name="engine_module_download">Download</string>
+    <string name="engine_module_outdated">Module update required</string>
+    <string name="engine_module_mismatch">Version mismatch. Uninstall the current module before switching.</string>
     <string name="engine_module_not_installed">Module not installed</string>
     <string name="engine_tab_rpgm">RPGM</string>
     <string name="engine_tab_gal">GAL</string>
@@ -835,6 +837,7 @@
     <string name="game_dir_patch_error_generic">Unknown error</string>
     <string name="scan_unnamed_game">Unnamed game</string>
     <string name="scan_impacto_unsupported_title">%1$s · MAGES. game (not supported yet)</string>
+    <string name="scan_n2system_unverified_title">%1$s · N2System (unverified, try launching)</string>
     <string name="scan_unnamed_directory">Unnamed folder</string>
 
     <string name="auth_hikarinagi_client_id_missing">Hikarinagi Client ID is not configured</string>
@@ -1035,10 +1038,17 @@
     <string name="external_minori_module_name">Minori</string>
     <string name="external_majiro_requires_android_11">The Majiro module requires Android 11 or later.</string>
     <string name="external_majiro_module_name">Majiro</string>
+    <string name="external_n2system_requires_android_11">The N2System module requires Android 11 or later.</string>
+    <string name="external_n2system_module_name">N2System</string>
     <string name="engine_settings_minori_title">Minori engine settings</string>
     <string name="engine_settings_majiro_title">Majiro engine settings</string>
     <string name="engine_settings_minori_card">Minori external module</string>
     <string name="engine_settings_majiro_card">Majiro external module</string>
+    <string name="engine_settings_n2system_title">N2System settings</string>
+    <string name="engine_settings_n2system_card">N2System external module</string>
+    <string name="engine_settings_n2system_swap">Swap gamepad confirm and cancel</string>
+    <string name="engine_settings_n2system_gles">Prefer OpenGL ES 3</string>
+    <string name="engine_settings_n2system_module_description">After updating the N2System module, scan again to find newly supported games.</string>
     <string name="engine_settings_host_runtime">Game settings</string>
     <string name="engine_settings_host_follow_game">Follow in-game setting</string>
     <string name="engine_settings_minori_restore_follow_game">Restore in-game setting</string>

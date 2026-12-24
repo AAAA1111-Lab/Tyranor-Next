@@ -14,33 +14,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import com.tyranor.next.R
-import com.tyranor.next.core.engine.external.ExternalEngineLauncher
 import com.tyranor.next.core.engine.external.ExternalEngineModule
-import com.tyranor.next.core.engine.external.ExternalEngineUpdate
-import com.tyranor.next.core.engine.external.ExternalEngineUpdateChecker
 import com.tyranor.next.core.settings.ExternalHostLanguage
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.theme.TopBarContentColor
 import com.tyranor.next.ui.common.AppSecondaryTopBar
-import com.tyranor.next.ui.common.NoRippleTextButton
 import com.tyranor.next.ui.common.TopBarIcon
-import com.tyranor.next.ui.common.motion.ExpandVisibility
 import com.tyranor.next.ui.common.motion.skipEntranceOnDrag
 import com.tyranor.next.ui.common.motion.staggeredEntrance
 import com.tyranor.next.ui.common.notice.AppNotice
@@ -57,18 +44,6 @@ internal fun ExternalHostSettingsPage(
     rows: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    var moduleReady by remember(module) {
-        mutableStateOf(ExternalEngineLauncher.checkInstallation(context, module) == null)
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        moduleReady = ExternalEngineLauncher.checkInstallation(context, module) == null
-    }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val moduleUpdate by produceState<ExternalEngineUpdate?>(null, lifecycleOwner, module) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            value = ExternalEngineUpdateChecker.check(context, module)
-        }
-    }
 
     MiuixSettingsTheme {
         Scaffold(
@@ -106,36 +81,7 @@ internal fun ExternalHostSettingsPage(
                 item {
                     Box(Modifier.staggeredEntrance(0)) {
                         EngineCard(stringResource(cardTitle)) {
-                            val incompatibility = module.unsupportedSystemMessage()
-                            if (incompatibility != null) {
-                                Text(stringResource(incompatibility), modifier = Modifier.padding(16.dp))
-                            } else {
-                                ExternalHostStatusRow(installed = moduleReady, update = moduleUpdate)
-                            }
-                            ExpandVisibility(incompatibility == null && (!moduleReady || moduleUpdate != null)) {
-                                val actionLabel = if (moduleUpdate != null) {
-                                    R.string.engine_module_download_latest
-                                } else {
-                                    R.string.engine_settings_impacto_module_get
-                                }
-                                NoRippleTextButton(
-                                    text = stringResource(actionLabel),
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    onClick = {
-                                        val opened = moduleUpdate?.let {
-                                            ExternalEngineLauncher.openInstallPage(context, it.releasesUrl)
-                                        } ?: ExternalEngineLauncher.openInstallPage(context, module)
-                                        if (!opened) {
-                                            AppNotice.makeText(
-                                                context,
-                                                R.string.engine_open_download_failed,
-                                                Toast.LENGTH_SHORT,
-                                                kind = AppNotice.Kind.Failure,
-                                            ).show()
-                                        }
-                                    },
-                                )
-                            }
+                            ExternalHostStatusRow(module)
                         }
                     }
                 }

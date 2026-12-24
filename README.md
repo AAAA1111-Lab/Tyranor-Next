@@ -90,11 +90,12 @@ SoftPAL、Ethornell / BGI、FVP 支持在引擎设置和单游戏设置中启用
 | AGE                  | 根目录存在 `S4IC` 头的 `SYS4INI.BIN`（排除 `XSYS4`）；匹配宿主 `tyn/profiles.json`（回退内置 13 作品）或同目录含 `.alf` 封包 | 外置 APK 引擎模块 |
 | Majiro               | 游戏根目录有 Majiro V1/V2/V3 格式的 `.arc` 或 `start.mjo` | 外置 APK 引擎模块 |
 | Minori               | 根目录存在 `scr.paz` 与至少 2 个伴生核心 `.paz`（`bg/sys/bgm/voice/se/mov/st.paz`，忽略大小写），且全部通过 PAZ（v1+ 36 字节 / v0 4 字节）XOR 与 8 字节对齐头部校验 | 外置 APK 引擎模块 |
+| N2System             | 优先匹配宿主清单，未安装时使用内置表。具备脚本和配套资源的表外目录标注为未验证，可尝试启动，不保证可玩 | 外置 N2System 宿主 APK（Android 11+，[v0.1.0](https://github.com/SIRENA-Core/Tyranor-Next-N2System/releases/tag/v0.1.0) 起，可在引擎页获取和检查更新）。全局与单游戏引擎设置可调画面拉伸、帧率上限、交换手柄确认 / 取消键与渲染后端偏好 |
 | PSP                  | `.pbp`、`.cso`、`.iso`、`.chd`                                         | 外置模拟器 |
 | Nintendo Switch      | `.nsp`、`.xci`、`.nca`、`.nro`                                         | 外置模拟器 |
 
 - **内置引擎**随应用提供，无需另行安装。
-- **外置 APK 引擎模块**需从引擎页条目内跳转下载单独安装对应的引擎模块。
+- **外置 APK 引擎模块**需单独安装。可从引擎页、模块设置或游戏操作打开外部下载链接，启动时缺少模块也会提供获取入口。支持更新检查的模块会显示「下载最新版本」，点击打开项目发布页。安装后返回应用会重新检查版本。
 - **外置模拟器**需单独安装，启动游戏时会跳转到对应的模拟器。
 
 ### 平台与文件要求
@@ -160,7 +161,7 @@ RPG Maker MZ 开启存档互通后，应用在游戏的 `save/` 与当前生效�
 
 ## 构建
 
-Gradle 首次打包时自动从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-0c8aa82-10) 下载 arm64-v8a 的 `libkrkrwgpu3.so`，按[锁定的 SHA-256](gradle/krkrwgpu3.properties) 校验。可提前运行 `./gradlew fetchKrkrWgpu3Runtime`，详见[离线构建与更新](docs/standards/build-and-release.md#krkrwgpu3-运行库)。
+Gradle 首次打包时自动从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-f0f97bd-11) 下载 arm64-v8a 的 `libkrkrwgpu3.so`，按[锁定的 SHA-256](gradle/krkrwgpu3.properties) 校验。可提前运行 `./gradlew fetchKrkrWgpu3Runtime`，详见[离线构建与更新](docs/standards/build-and-release.md#krkrwgpu3-运行库)。
 
 SystemNNN 运行库按固定版本从 [SystemNNN-Emberfall Release](https://github.com/SIRENA-Core/SystemNNN-Emberfall/releases/tag/native-arm64-810a494-3) 下载 arm64-v8a 单库 `libsystemnnn.so`，按[锁定的 SHA-256](gradle/systemnnn.properties) 校验。可提前运行 `./gradlew fetchSystemNnnRuntime`，详见 [SystemNNN 运行库](docs/standards/build-and-release.md#systemnnn-运行库)。
 

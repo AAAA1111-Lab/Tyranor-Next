@@ -15,8 +15,9 @@ interface ExternalEngineModule {
     val action: String
     val defaultAlias: String
     val supportedAliases: Set<String>
-    val installUrl: String?
-    val updateSource: ExternalEngineReleaseSource? get() = null
+    val distribution: ExternalEngineDistribution?
+    val installUrl: String? get() = distribution?.installUrl
+    val updateSource: ExternalEngineReleaseSource? get() = (distribution as? GitHubRelease)?.source
 
     /** Minimum installed APK versionCode accepted by this module; zero means any version. */
     val minimumVersionCode: Long get() = 0L

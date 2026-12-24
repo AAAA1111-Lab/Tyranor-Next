@@ -51,9 +51,15 @@ adb -s '<serial>' shell am instrument -w \
 
 `SenaHostDeviceTest` 核对共用加载界面从挂载到游戏首帧绘制、退场的顺序，同时检查无效启动时可见的错误提示、时长结算和双返回退出。正常启动还覆盖留黑区触点释放（显示比例允许时）、重复 Intent 和最终游玩时长检查点。`SenaLifecycleDeviceTest` 检查后台和恢复。`SenaSnapshotDeviceTest`、`SenaTitleAdvanceDeviceTest` 生成画面证据，标题推进需要检查生成的截图。`SenaSettingsDeviceTest` 验证两处设置入口进入相应 Activity，使用截图核对 SoftPAL 选项。
 
+## 外置 APK 引擎模块获取入口
+
+`ExternalModuleEntryDeviceTest` 使用隔离包 `com.tyranor.next.ethornelltest`，运行时传入 `-e external_module_test true`，设备上需要缺少或未满足最低版本的 Godot 3 模块。用合成游戏记录检查游戏操作和启动失败弹窗发出的 `ACTION_VIEW`，仪器测试拦截外跳，不下载 APK。该检查不验证游戏兼容性。引擎页更新提示的设备用例见下节。
+
+2026-12-24：TB375FC 真机（Android 16 / API 36）与 Pixel_10a 模拟器（Android 17 / API 37）各运行本类 2/2 通过；`MainEngineUpdateDeviceTest` 在平板侧栏（真机）与手机底栏（模拟器）各 1/1 通过。真机走查结论见[统一接入方案](../docs/外置APK引擎模块下载与更新统一接入方案.md)。
+
 ## 界面动效设备验收
 
-`MainEngineUpdateDeviceTest` 从新手引导已结束的主界面切换到引擎标签，验证 MAGES. 条目的更新状态与下载按钮。设备需安装使用数字版本名的 Impacto 宿主，测试通过模拟的 GitHub 响应提供新版本。使用本节的隔离包及 opt-in 参数运行。
+`MainEngineUpdateDeviceTest` 从新手引导已结束的主界面切换到引擎标签，验证 MAGES. 条目的更新状态与下载按钮。设备需安装使用数字版本名的 Impacto 宿主，测试通过模拟的 GitHub 响应提供新版本。使用本节的隔离包及 opt-in 参数运行；用例同时兼容手机底栏与平板侧栏导航（展开侧栏按文字标签点击，底栏与收起侧栏按图标语义点击）。
 
 `GameSheetShortWindowDeviceTest` 在真实抽屉窗口内限制内容为 100dp，覆盖 1.0/1.5 字体比例，滚动到底后验证启动文字不溢出并以真实触摸触发合成回调；常规高度另外验证启动按钮不随列表滚动。测试不会启动游戏。可与 `AppBottomSheetDeviceTest` 一起运行，复核下拉菜单及抽屉关闭守卫。
 

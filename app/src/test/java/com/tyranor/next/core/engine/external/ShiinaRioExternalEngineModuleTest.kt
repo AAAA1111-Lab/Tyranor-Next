@@ -35,7 +35,7 @@ class ShiinaRioExternalEngineModuleTest {
             module.installUrl,
         )
         val release = JSONObject("""{"tag_name":"v0.1.3","assets":[{"name":"Tyranor-Next-ShiinaRio.apk"}]}""")
-        assertEquals("0.1.3", ExternalEngineUpdateChecker.versionFromRelease(module.updateSource, release))
+        assertEquals("0.1.3", ExternalEngineUpdateChecker.versionFromRelease(module.distribution.source, release))
         assertTrue(GameSaveManager.supportsFileSaves(EngineType.SHIINARIO, 36))
     }
 

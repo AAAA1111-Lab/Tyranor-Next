@@ -3,7 +3,8 @@
 ## 未发布
 
 - 修复 RPG Maker MZ 标准档导入、导出和双向互通的编码问题，兼容旧版裸 zlib 与明文档，补全缺失的基础槽位索引。
-
+- 新增 N2System 外置 APK 引擎模块（Android 11+），接入统一获取、安装检测与更新检查。扫描优先读取宿主清单，内置 v0.1.0 的 6 条识别规则；表外目录可尝试启动。支持全局及单游戏设置，存档由宿主管理。
+- 统一[外置 APK 引擎模块的获取入口与更新检查](docs/外置APK引擎模块下载与更新统一接入方案.md)。引擎页、设置与游戏操作区分缺包、过旧和版本不匹配，启动失败保留所选版本。获取与查看新版分别打开原有外部链接，返回前台重新检查安装状态。
 - 设置页「封面刮削」更名为「刮削设置」，游戏操作抽屉和书架的「搜索封面」更名为「数据刮削」。手选封面与批量刮削默认一并保存可用的多语言名称，游戏库、首页和搜索结果同步更新。
 - 游戏档案保留各语言名称、手动修改、备选译名和单游戏语言。移除后重新加入或换路径关联时可恢复，换绑前发起的刮削不会覆盖新档案。兼容档案和多语言名称两种 v7 测试库。
 - 修复回退到档案版 v8 再升级时可能丢失离线译名、写入失败后搜索结果与译名不一致的问题。重复选用同一张封面时各次保存互不影响，选图期间条目失效会提示保存失败。
@@ -44,6 +45,7 @@
 - 新增内置宿主集成一致性构建校验：`gradle/engine-integration.json` 统一声明内置宿主组件/进程/辅助角色与运行库包库名，`verifyEngineIntegration` 核对 Debug/Release 合并清单、Gradle 运行库映射与 `NativeRuntimePack` 声明；buildSrc 回归覆盖 45 个正反例并接入 CI。
 - 内置 FVP 与 SoftPAL 试点使用独立启动适配器与双向参数契约，新增宿主路由、运行库及会话准入回归。已在 Android 16 arm64 平板完成两类宿主的真实样本设备验收：FVP（冷/热启动、揭层、存档写入与退出）与 SoftPAL（冷/热启动、存读档、失败退出与生命周期）。
 - 新增 Majiro 外置引擎，支持扫描、安装与更新检查、启动和全局或单游戏的语言、音量设置。游戏目录中的 `savedata/` 支持导入、导出、删除、版本管理和 WebDAV 同步。
+- krkrwgpu3 升级到 `native-arm64-f0f97bd-11`（无 SDL3 原生单库 `libkrkrwgpu3.so`）：在 `native-arm64-0c8aa82-10` 基础上修复《NEKOPARA After》E-mote 立绘上下颠倒（移除 D3D EmoteTarget 过期的 V 轴翻转，与 wgpu `meshNDCYUp` 目标存储方向一致）及除根级资源外的 E-mote 动态立绘全部缺失（AutoPath 路径限定保护把 `lzfs://./dx_*.psb` 归一后的 `./name` 误判为目录限定查询，导致 `data.xp3>emotedx/` 嵌套条目无法匹配；现允许 `./` 相对名回退到裸名查找并保留其他目录限定拒绝语义），联想 TB375FC 真机读档复验多角色立绘正常显示且朝向正确；延续 wgpu 2D 图层 GPU 合成与零回读上屏、旧版 `msdfrender.dll`/`layerExAlpha.dll` 兼容层、PackinOne v1、Emote/Live2D 等既有能力；最低 Android 10（API 29），API 28 及以下继续回落 Kirikiroid2，krkrwgpu3 的 GLES 画质滤镜暂不适用（保留已保存链）。
 - krkrwgpu3 升级到 `native-arm64-0c8aa82-10`（无 SDL3 原生单库 `libkrkrwgpu3.so`）：在 `native-arm64-3dbe709-9` 基础上合并 wgpu 2D 图层 GPU 合成与零回读上屏（`-wgpulayer=yes` 显式开启，默认仍走软件图层合成；覆盖 45 种混合/填充/遮罩/双源混合模式、motionplayer/通用转场与网格 GPU 路径、显存 LRU 预算与 compact 回收、遮挡跳过和高顶点帧批处理加固）；修复《千恋＊万花》标题立绘与标志倒置（motionplayer 网格按 wgpu Y 向上 NDC 换算）、《猫娘乐园》嵌套归档图像 `Unknown graphic format`（图像加载保留调用方相对名）、GPU 图层软件源 `Copy` 回退导致的开场帧率下降（RGBA/RGB 临时 GPU 纹理继续走图层合成）及 GPU 图层内存占用（懒分配 CPU 影子、全幅覆写零影子、后台 compact 释放临时快照与只读缓存），联想 TB375FC 真机复验通过；延续项目/包名/符号重命名为 `krkrwgpu3`、旧版 `msdfrender.dll`/`layerExAlpha.dll` 兼容层、PackinOne v1、Emote/Live2D 等既有能力；最低 Android 10（API 29），API 28 及以下继续回落 Kirikiroid2，krkrwgpu3 的 GLES 画质滤镜暂不适用（保留已保存链）。
 - 新增[过时 API 与旧写法审计](docs/过时API与旧写法审计.md)，列出引擎 Java 弃用警告、App 与 Web 脚本的兼容分支及迁移建议。
 

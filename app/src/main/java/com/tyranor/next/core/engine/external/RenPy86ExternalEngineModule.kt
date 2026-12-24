@@ -30,7 +30,7 @@ object RenPy86ExternalEngineModule : ExternalEngineModule {
     override val action: String = RuntimeModuleContract.ACTION_LAUNCH
     override val defaultAlias: String = "internal.renpy86"
     override val supportedAliases: Set<String> = setOf("external.renpy86")
-    override val installUrl: String = "https://github.com/t-satoru-Studio/renpy-android-runtime/releases/latest"
+    override val distribution = ExternalLink("https://github.com/t-satoru-Studio/renpy-android-runtime/releases/latest")
     override val minimumVersionCode: Long = 8060003L
 
     override fun buildLaunchIntent(context: Context, request: ExternalEngineLaunchRequest): Intent {

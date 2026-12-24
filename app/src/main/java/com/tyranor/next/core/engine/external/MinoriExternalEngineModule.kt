@@ -30,8 +30,10 @@ object MinoriExternalEngineModule : ExternalEngineModule {
     override val defaultAlias: String = "internal.minori"
     override val supportedAliases: Set<String> = setOf("external.minori")
 
-    override val updateSource = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-Minori", "v")
-    override val installUrl: String = "${updateSource.releasesUrl}/latest/download/Tyranor-Next-Minori.apk"
+    override val distribution = GitHubRelease(
+        source = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-Minori", "v"),
+        assetName = "Tyranor-Next-Minori.apk",
+    )
     override val minimumVersionCode: Long = MinoriHostContract.MINIMUM_VERSION_CODE
     override val requiresGameDirectoryPath: Boolean = true
 

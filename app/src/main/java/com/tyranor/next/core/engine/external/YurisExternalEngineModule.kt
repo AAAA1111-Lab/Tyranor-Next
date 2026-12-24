@@ -25,12 +25,10 @@ object YurisExternalEngineModule : ExternalEngineModule {
     override val defaultAlias: String = "internal.yuris"
     override val supportedAliases: Set<String> = setOf("external.yuris")
 
-    override val updateSource =
-        ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-YU-RIS", "yuris-host-")
-
-    /** 宿主仓库最新发布的 APK 直链（资产名固定）；宿主发新版后这里自动指向它。 */
-    override val installUrl: String =
-        "${updateSource.releasesUrl}/latest/download/Tyranor-Next-YU-RIS.apk"
+    override val distribution = GitHubRelease(
+        source = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-YU-RIS", "yuris-host-"),
+        assetName = "Tyranor-Next-YU-RIS.apk",
+    )
 
     /**
      * 低于本版本的宿主不支持当前启动协议，按「已过期」处理并引导更新。

@@ -177,6 +177,52 @@ class RpgSaveSyncMzAllFilesTest {
         return if (key == "global") "[null,$entry]" else entry
     }
 
+    @Test
+    fun unreadableLocalIndexCountsAsFailureWithoutReplacingIt() {
+        val (standard, tyranor) = dirs()
+        standard.resolve("file1.rmmzsave").writeBytes(pcBytes("{}"))
+        val index = tyranor.writeAt("global.bin", "broken", 1000)
+        val result = RpgSaveFormatConverter.convert(tyranor, listOf(standard), EngineType.RPG_MZ)
+        assertEquals(1, result.converted)
+        assertEquals(1, result.failed)
+        assertEquals("broken", index.readText())
+    }
+
+    @Test
+    fun skippedLocalSlotRecoversItsMissingIndexFromLocalProgress() {
+        val (standard, tyranor) = dirs()
+        standard.resolve("file1.rmmzsave").writeBytes(pcBytes("{}"))
+        val save = """{"system":{"_framesOnSave":7200},"party":{"_actors":[]}}"""
+        tyranor.resolve("file1.bin").writeText(save)
+        val result = RpgSaveFormatConverter.convert(tyranor, listOf(standard), EngineType.RPG_MZ)
+        assertEquals(1, result.skipped)
+        assertEquals(0, result.failed)
+        val index = JSONArray(tyranor.resolve("global.bin").readText())
+        assertEquals("00:02:00", index.getJSONObject(1).getString("playtime"))
+    }
+
+    @Test
+    fun brokenLocalSlotIsPreservedBeforeAutomaticRecoveryOnly() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        val bin = tyranor.writeAt("file1.bin", "broken", 1000)
+        val pc = standard.writeAt("file1.rmmzsave", "bad", 9000)
+        fun sync(manual: Boolean) = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g", manual)
+        assertEquals(1, sync(false).failed)
+        pc.writeBytes(pcBytes("{}"))
+        assertEquals(1, sync(true).failed)
+        assertEquals("broken", bin.readText())
+        assertEquals("{}", pc.readPc())
+        assertEquals(0, sync(false).failed)
+        assertEquals("{}", bin.readText())
+        assertEquals("broken", tyranor.resolve("original").listFiles()!!.single().readText())
+    }
+
+    private fun slotJson(side: String, key: String): String {
+        val entry = """{"id":"$side-$key"}"""
+        return if (key == "global") "[null,$entry]" else entry
+    }
+
     private fun pcBytes(json: String): ByteArray {
         val buffer = java.io.ByteArrayOutputStream()
         DeflaterOutputStream(buffer).use { it.write(json.encodeToByteArray()) }
