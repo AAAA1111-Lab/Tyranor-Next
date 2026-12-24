@@ -40,6 +40,31 @@ class EngineScannerManualGameTest {
     }
 
     @Test
+    fun switchingBetweenSafAndFilePreservesHistoryAndDoesNotDuplicateGames() {
+        val saf = "content://com.android.externalstorage.documents/tree/primary%3AGames/document/primary%3AGames%2FN2"
+        val path = "/storage/emulated/0/Games/N2"
+        val other = "content://other/document/primary%3AGames%2FN2"
+        val key: (String) -> String = { if (it == saf) path else it }
+        for ((old, current) in listOf(saf to path, path to saf)) {
+            for (engine in listOf(EngineType.WEB_OTHER, EngineType.RUFFLE, EngineType.N2SYSTEM)) {
+                val saved = listOf(game(old, engine))
+                val history = EngineScanner.ScanHistory(saved, key)
+                assertEquals(engine, history[current])
+                assertEquals(null, history[other])
+                val replacement = game(current, engine)
+                val child = game("$path/child", EngineType.KIRIKIRI)
+                assertEquals(listOf(child), history.additions(listOf(replacement, child)))
+                assertEquals(
+                    listOf(replacement),
+                    EngineScanner.retainUnconfirmedN2Games(saved, listOf(replacement), listOf(old), emptySet(), key) {
+                        error("already matched")
+                    },
+                )
+            }
+        }
+    }
+
+    @Test
     fun catalogChangesKeepOnlyExistingN2GamesUnderActiveRoots() {
         val n2 = game("/games/one", EngineType.N2SYSTEM)
         val other = game("/games/other", EngineType.MAJIRO)

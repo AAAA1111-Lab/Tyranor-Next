@@ -264,6 +264,9 @@ MAGES. 引擎（经开源重新实现项目 impacto）由外置 Impacto 宿主 A
 
 ### N2System 外置 APK 引擎模块
 
+- 安装与回退：建议从项目 Releases 安装。与其他固定包名模块一样，主 App 检查包名与版本，不验证首次安装来源；仅向指定组件发送游戏信息和设置，不授予目录权限。旧版主 App 不认识 N2System，回退后重扫可能移除相关游戏和快捷入口；重新升级并扫描可找回仍匹配的目录，快捷入口需手动恢复。宿主管理的存档不受影响。
+- 在 SAF 与真实路径间切换时，按系统提供方可直接映射的路径比对旧引擎与重复条目；无法映射时只比较原 URI。增量扫描仍下钻旧 N2System 目录。
+
 - 扫描：按精确大小写匹配宿主 `tyn/profiles.json` 的 `detect.allOf` 条目，`noneOf` 命中的目录不算；规则优先取自已安装宿主（`tyn/profiles.json`），宿主未安装或内容不合格式时用内置表（`ch-noah`、`muramasa`、`muramasa-jyanen`、`kikokugai-2002`、`kikokugai`、`demonbane`）。首次精确匹配优先于通用网页与 Ruffle 包装，不覆盖 Majiro；重扫时保留仍匹配的原网页或 Ruffle 入口，原 N2System 目录也不会因清单缩减而被网页附件截断。全量和增量扫描命中 N2System 后仍按深度扫描子目录；清单变化或宿主缺失不删除历史条目，活动扫描根下未被重新识别的旧 N2System 条目仅在确认目录已删除后清除。
 - 表外尝试：仅在其他引擎均未命中时，不区分大小写要求根目录同时有 `cg.npa`、`system.npa` 和脚本（`nss.npa` 或 `nss/boot.nss`），排除根目录有 `script.mpk` 的目录。标题标注未验证，可按原游戏目录尝试启动，不保证可玩。
 - 启动：显式拉起 `com.tyranor.next.n2system` / `com.tyranor.next.n2system.N2SystemLaunchActivity`（Action `com.tyranor.next.n2system.action.RUN`，协议版本 1），下发游戏条目标识、显示名、规范化目录、界面语言与设置 JSON，需要共享存储访问；SAF 仅允许受信映射且规范路径位于所选树内，不使用第三方提供的 _data；游戏目录不接受 `content://`、`Android/data` 与 `Android/obb`。存档由宿主自行管理（通常在游戏目录的 `savedata/N2System/<profile-id>/`），主 App 不提供文件存档管理或 WebDAV 同步。

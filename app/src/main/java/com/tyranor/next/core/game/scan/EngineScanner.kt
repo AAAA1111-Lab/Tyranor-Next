@@ -84,12 +84,30 @@ object EngineScanner {
 
     // ============ 扫描游戏 ============
 
+    // 仅用于比较扫描身份，不改写入库 URI，不查询第三方 provider 的 _data。
+    private fun scanKey(uri: String): String =
+        GamePathUtils.safUriToPath(uri)?.takeIf { it.startsWith('/') }?.trimEnd('/') ?: uri
+
+    internal class ScanHistory(
+        games: List<ScanGame> = emptyList(),
+        private val key: (String) -> String = ::scanKey,
+    ) {
+        private val engines = games.associate { key(it.uri) to it.engine }
+
+        operator fun get(uri: String): EngineType? = engines[key(uri)]
+
+        fun additions(found: List<ScanGame>): List<ScanGame> {
+            val seen = engines.keys.toHashSet()
+            return found.filter { seen.add(key(it.uri)) }
+        }
+    }
+
     /** 全量扫描所有根目录（结果以本次扫描为准，用于首次/无数据场景）。 */
-    suspend fun scanAll(context: Context): List<ScanGame> = scanAllRoots(context, emptyMap())
+    suspend fun scanAll(context: Context): List<ScanGame> = scanAllRoots(context, ScanHistory())
 
     private suspend fun scanAllRoots(
         context: Context,
-        previous: Map<String, EngineType>,
+        previous: ScanHistory,
     ): List<ScanGame> = withContext(Dispatchers.IO) {
         val startedAt = SystemClock.elapsedRealtime()
         val maxDepth = AppSettingsStore.getScanDepth(context)
@@ -131,11 +149,11 @@ object EngineScanner {
         // 在合并扫描结果前核对旧绑定，并恢复已重新启用的原模块。
         RuntimeModuleBindings.reconcile(context.applicationContext, restoreReenabled = true)
         val existing = GameLibraryFacade.loadGames(context)
-        val scanned = scanAllRoots(context, existing.associate { it.uri to it.engine })
+        val scanned = scanAllRoots(context, ScanHistory(existing))
         // SAF 查询可能阻塞，先在注册锁外核实未命中条目。真实路径在登记时核实。
-        val found = scanned.mapTo(HashSet()) { it.uri }
+        val found = scanned.mapTo(HashSet()) { scanKey(it.uri) }
         val missingSaf = existing.asSequence()
-            .filter { it.engine == EngineType.N2SYSTEM && it.uri !in found && !it.uri.startsWith("/") }
+            .filter { it.engine == EngineType.N2SYSTEM && scanKey(it.uri) !in found && !it.uri.startsWith("/") }
             .map { it.uri }
             .filter { safDirectoryConfirmedMissing(context, it) }
             .toSet()
@@ -329,6 +347,7 @@ object EngineScanner {
         merged: List<ScanGame>,
         activeRoots: List<String>,
         missingSaf: Set<String>,
+        key: (String) -> String = ::scanKey,
         missingFile: (String) -> Boolean = { path ->
             activeRoots.any { root ->
                 isGameUnderRoot(root, path) && GamePathUtils.safUriToPath(root)?.let {
@@ -337,12 +356,15 @@ object EngineScanner {
             }
         },
     ): List<ScanGame> {
-        val seen = merged.mapTo(HashSet()) { it.uri }
+        val seen = merged.mapTo(HashSet()) { key(it.uri) }
         return merged + saved.filter { game ->
-            game.engine == EngineType.N2SYSTEM && game.uri !in seen &&
+            game.engine == EngineType.N2SYSTEM && key(game.uri) !in seen &&
                 activeRoots.any { isGameUnderRoot(it, game.uri) } &&
                 if (game.uri.startsWith("/")) !missingFile(game.uri)
-                else game.uri !in missingSaf
+                else game.uri !in missingSaf || key(game.uri).let { path ->
+                    // 查询后目录可能已恢复。锁内只复核映射路径，不再阻塞等待 SAF。
+                    path.startsWith('/') && File(path).isDirectory
+                }
         }
     }
 
@@ -433,7 +455,7 @@ object EngineScanner {
             val ageCatalog = AgeGameCatalog.load(context)
             val existing = GameLibraryFacade.loadGames(context)
             val known = incrementalPruneUris(existing)
-            val seen = existing.mapTo(HashSet()) { it.uri }
+            val previous = ScanHistory(existing)
             val found = mutableListOf<ScanGame>()
             val maxDepth = AppSettingsStore.getScanDepth(context)
             GameLibraryFacade.loadRoots(context).forEach { root ->
@@ -442,16 +464,16 @@ object EngineScanner {
                 val safSession = SafScanSession(context.applicationContext, rootUri, shiinaRioCatalog, ageCatalog)
                 val safRoot = safSession.root()
                 safRoot?.let { rootNode ->
-                    scanRootIncremental(context, safSession, rootNode, 0, maxDepth, known, found, runtimeModules)
+                    scanRootIncremental(context, safSession, rootNode, 0, maxDepth, known, previous, found, runtimeModules)
                 }
                 // 只有 SAF 不可用时才走真实路径兜底；正常的“没有新游戏”不再重复扫描整棵目录树。
                 if (safRoot == null || safSession.queryFailed) {
                     recoverRootScan(rootUri, found.size > beforeCount, shiinaRioCatalog, ageCatalog) { file, fileSession ->
-                        scanRootIncrementalFile(context, fileSession, file, 0, maxDepth, known, found, runtimeModules)
+                        scanRootIncrementalFile(context, fileSession, file, 0, maxDepth, known, previous, found, runtimeModules)
                     }
                 }
             }
-            existing + found.filter { seen.add(it.uri) }
+            existing + previous.additions(found)
         }
     }
 
@@ -467,6 +489,7 @@ object EngineScanner {
         level: Int,
         maxDepth: Int,
         known: HashSet<String>,
+        previous: ScanHistory,
         out: MutableList<ScanGame>,
         runtimeModules: RuntimeModuleIndex = RuntimeModuleIndex.EMPTY,
     ) {
@@ -478,6 +501,7 @@ object EngineScanner {
             children,
             session,
             if (level == 0) RuntimeModuleIndex.EMPTY else runtimeModules,
+            previousEngine = { previous[dir.uri.toString()] },
         )
         if (detected.engine != EngineType.UNKNOWN) {
             val coverUri = findLocalCoverUri(children)
@@ -501,7 +525,7 @@ object EngineScanner {
         out.addAll(romGamesForSaf(children, findLocalCoverUri(children), known, dir.name))
         for (child in children) {
             if (child.isDirectory) {
-                scanRootIncremental(context, session, child, level + 1, maxDepth, known, out, runtimeModules)
+                scanRootIncremental(context, session, child, level + 1, maxDepth, known, previous, out, runtimeModules)
             }
         }
     }
@@ -527,7 +551,7 @@ object EngineScanner {
         runtimeModules: RuntimeModuleIndex,
         shiinaRioCatalog: ShiinaRioGameCatalog,
         ageCatalog: AgeGameCatalog = AgeGameCatalog.BUILTIN,
-        previous: Map<String, EngineType> = emptyMap(),
+        previous: ScanHistory = ScanHistory(),
     ): List<ScanGame> {
         val rootUri = Uri.parse(rootUriStr)
         val results = mutableListOf<ScanGame>()
@@ -581,7 +605,7 @@ object EngineScanner {
         maxDepth: Int,
         out: MutableList<ScanGame>,
         runtimeModules: RuntimeModuleIndex = RuntimeModuleIndex.EMPTY,
-        previous: Map<String, EngineType>,
+        previous: ScanHistory,
     ) {
         if (level > maxDepth) return
         val children = session.children(dir)
@@ -1076,6 +1100,7 @@ object EngineScanner {
         level: Int,
         maxDepth: Int,
         known: HashSet<String>,
+        previous: ScanHistory,
         out: MutableList<ScanGame>,
         runtimeModules: RuntimeModuleIndex = RuntimeModuleIndex.EMPTY,
     ) {
@@ -1087,6 +1112,7 @@ object EngineScanner {
             dir,
             session,
             if (level == 0) RuntimeModuleIndex.EMPTY else runtimeModules,
+            previousEngine = { previous[dir.absolutePath] },
         )
         if (detected.engine != EngineType.UNKNOWN) {
             val coverUri = findLocalCoverUri(children)
@@ -1108,7 +1134,7 @@ object EngineScanner {
         }
         out.addAll(romGamesForFile(children, findLocalCoverUri(children), known, dir.name))
         children.filter { it.isDirectory }.forEach { child ->
-            scanRootIncrementalFile(context, session, child, level + 1, maxDepth, known, out, runtimeModules)
+            scanRootIncrementalFile(context, session, child, level + 1, maxDepth, known, previous, out, runtimeModules)
         }
     }
 
@@ -1120,7 +1146,7 @@ object EngineScanner {
         maxDepth: Int,
         out: MutableList<ScanGame>,
         runtimeModules: RuntimeModuleIndex = RuntimeModuleIndex.EMPTY,
-        previous: Map<String, EngineType>,
+        previous: ScanHistory,
     ) {
         if (level > maxDepth || !dir.isDirectory) return
         val children = session.children(dir)
