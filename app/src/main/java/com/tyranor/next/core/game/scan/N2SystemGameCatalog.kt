@@ -58,8 +58,10 @@ internal object N2SystemGameCatalog {
     var rules = builtIn
         private set
 
-    fun refresh(context: Context) {
-        rules = resolveRules(ImpactoHostProfiles.load(context, HOST_PACKAGE), rules)
+    fun refresh(context: Context): ImpactoGameCatalog.Rules {
+        val snapshot = resolveRules(ImpactoHostProfiles.load(context, HOST_PACKAGE), rules)
+        rules = snapshot
+        return snapshot
     }
 
     // 完整替换，不与内置表合并，否则宿主移除的旧规则会继续命中。

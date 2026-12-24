@@ -91,6 +91,7 @@ object EngineScanner {
     internal class ScanHistory(
         games: List<ScanGame> = emptyList(),
         private val key: (String) -> String = ::scanKey,
+        val n2Rules: ImpactoGameCatalog.Rules = N2SystemGameCatalog.rules,
     ) {
         private val engines = games.associate { key(it.uri) to it.engine }
 
@@ -103,11 +104,11 @@ object EngineScanner {
     }
 
     /** 全量扫描所有根目录（结果以本次扫描为准，用于首次/无数据场景）。 */
-    suspend fun scanAll(context: Context): List<ScanGame> = scanAllRoots(context, ScanHistory())
+    suspend fun scanAll(context: Context): List<ScanGame> = scanAllRoots(context, emptyList())
 
     private suspend fun scanAllRoots(
         context: Context,
-        previous: ScanHistory,
+        existing: List<ScanGame>,
     ): List<ScanGame> = withContext(Dispatchers.IO) {
         val startedAt = SystemClock.elapsedRealtime()
         val maxDepth = AppSettingsStore.getScanDepth(context)
@@ -116,7 +117,7 @@ object EngineScanner {
         val runtimeModules = RuntimeModuleRegistry.scanIndex(context.applicationContext)
         // MAGES. 识别规则同样在开始时从已安装的宿主读取一次。
         ImpactoGameCatalog.refresh(context)
-        N2SystemGameCatalog.refresh(context)
+        val previous = ScanHistory(existing, n2Rules = N2SystemGameCatalog.refresh(context))
         val shiinaRioCatalog = ShiinaRioGameCatalog.load(context)
         val ageCatalog = AgeGameCatalog.load(context)
         // 多个存储卷可以并行扫描，但限制为 2，避免同时向 DocumentsProvider 发起过多查询。
@@ -149,7 +150,7 @@ object EngineScanner {
         // 在合并扫描结果前核对旧绑定，并恢复已重新启用的原模块。
         RuntimeModuleBindings.reconcile(context.applicationContext, restoreReenabled = true)
         val existing = GameLibraryFacade.loadGames(context)
-        val scanned = scanAllRoots(context, ScanHistory(existing))
+        val scanned = scanAllRoots(context, existing)
         // SAF 查询可能阻塞，先在注册锁外核实未命中条目。真实路径在登记时核实。
         val found = scanned.mapTo(HashSet()) { scanKey(it.uri) }
         val missingSaf = existing.asSequence()
@@ -373,6 +374,7 @@ object EngineScanner {
         scannedGames: List<ScanGame>,
         runtimeSnapshot: RuntimeModuleSnapshot,
         enabledPackages: Set<String>,
+        key: (String) -> String = ::scanKey,
     ): List<ScanGame> {
         val discoverySucceeded = runtimeSnapshot.lastError == null
         val allowedModules = if (discoverySucceeded) {
@@ -382,9 +384,13 @@ object EngineScanner {
             enabledPackages
         }
         val savedByUri = savedGames.associateBy { it.uri }
+        // N2 在 SAF 与 File 间切换时，保留档案、最近打开、快捷入口及设置所用的原 URI。
+        // 只复用记录身份，不覆盖新识别出的引擎、启动目标或改判后的模块别名。
+        val savedN2 = savedGames.filter { it.engine == EngineType.N2SYSTEM }.associateBy { key(it.uri) }
         val merged = scannedGames.map { current ->
-            savedByUri[current.uri]?.let { mergeScannedGame(current, it, allowedModules, discoverySucceeded) } ?: current
-        }
+            val saved = savedByUri[current.uri] ?: savedN2[key(current.uri)] ?: return@map current
+            mergeScannedGame(current.copy(uri = saved.uri), saved, allowedModules, discoverySucceeded)
+        }.distinctBy { it.uri }
         return mergeScannedWithManual(savedGames, merged).map { game ->
             if (game.engine == EngineType.RUNTIME_MODULE && game.runtimeModulePackage !in allowedModules) {
                 game.copy(engine = EngineType.UNKNOWN)
@@ -450,12 +456,12 @@ object EngineScanner {
         val runtimeModules = RuntimeModuleRegistry.scanIndex(context.applicationContext)
         return runInterruptible(Dispatchers.IO) {
             ImpactoGameCatalog.refresh(context)
-            N2SystemGameCatalog.refresh(context)
+            val n2Rules = N2SystemGameCatalog.refresh(context)
             val shiinaRioCatalog = ShiinaRioGameCatalog.load(context)
             val ageCatalog = AgeGameCatalog.load(context)
             val existing = GameLibraryFacade.loadGames(context)
             val known = incrementalPruneUris(existing)
-            val previous = ScanHistory(existing)
+            val previous = ScanHistory(existing, n2Rules = n2Rules)
             val found = mutableListOf<ScanGame>()
             val maxDepth = AppSettingsStore.getScanDepth(context)
             GameLibraryFacade.loadRoots(context).forEach { root ->
@@ -501,6 +507,7 @@ object EngineScanner {
             children,
             session,
             if (level == 0) RuntimeModuleIndex.EMPTY else runtimeModules,
+            n2Rules = previous.n2Rules,
             previousEngine = { previous[dir.uri.toString()] },
         )
         if (detected.engine != EngineType.UNKNOWN) {
@@ -536,10 +543,10 @@ object EngineScanner {
         val runtimeModules = RuntimeModuleRegistry.scanIndex(context.applicationContext)
         return runInterruptible(Dispatchers.IO) {
             ImpactoGameCatalog.refresh(context)
-            N2SystemGameCatalog.refresh(context)
+            val n2Rules = N2SystemGameCatalog.refresh(context)
             scanRootInternal(
                 context.applicationContext, rootUriStr, maxDepth, runtimeModules,
-                ShiinaRioGameCatalog.load(context), AgeGameCatalog.load(context),
+                ShiinaRioGameCatalog.load(context), AgeGameCatalog.load(context), ScanHistory(n2Rules = n2Rules),
             )
         }
     }
@@ -551,7 +558,7 @@ object EngineScanner {
         runtimeModules: RuntimeModuleIndex,
         shiinaRioCatalog: ShiinaRioGameCatalog,
         ageCatalog: AgeGameCatalog = AgeGameCatalog.BUILTIN,
-        previous: ScanHistory = ScanHistory(),
+        previous: ScanHistory,
     ): List<ScanGame> {
         val rootUri = Uri.parse(rootUriStr)
         val results = mutableListOf<ScanGame>()
@@ -615,6 +622,7 @@ object EngineScanner {
             children,
             session,
             if (level == 0) RuntimeModuleIndex.EMPTY else runtimeModules,
+            n2Rules = previous.n2Rules,
             previousEngine = { previous[dir.uri.toString()] },
         )
         if (detected.engine != EngineType.UNKNOWN) {
@@ -1112,6 +1120,7 @@ object EngineScanner {
             dir,
             session,
             if (level == 0) RuntimeModuleIndex.EMPTY else runtimeModules,
+            n2Rules = previous.n2Rules,
             previousEngine = { previous[dir.absolutePath] },
         )
         if (detected.engine != EngineType.UNKNOWN) {
@@ -1155,6 +1164,7 @@ object EngineScanner {
             dir,
             session,
             if (level == 0) RuntimeModuleIndex.EMPTY else runtimeModules,
+            n2Rules = previous.n2Rules,
             previousEngine = { previous[dir.absolutePath] },
         )
         if (detected.engine != EngineType.UNKNOWN) {
@@ -1300,6 +1310,7 @@ object EngineScanner {
         session: FileScanSession,
         runtimeModules: RuntimeModuleIndex = RuntimeModuleIndex.EMPTY,
         previousEngine: () -> EngineType? = { null },
+        n2Rules: ImpactoGameCatalog.Rules = N2SystemGameCatalog.rules,
     ): Detection {
         val children = session.children(dir)
         matchRuntimeModule(
@@ -1324,6 +1335,7 @@ object EngineScanner {
             shiinaRioCatalog = session.shiinaRioCatalog,
             ageCatalog = session.ageCatalog,
             previousEngine = previousEngine,
+            n2Rules = n2Rules,
         )
     }
 
@@ -1332,6 +1344,7 @@ object EngineScanner {
         session: SafScanSession,
         runtimeModules: RuntimeModuleIndex = RuntimeModuleIndex.EMPTY,
         previousEngine: () -> EngineType? = { null },
+        n2Rules: ImpactoGameCatalog.Rules = N2SystemGameCatalog.rules,
     ): Detection {
         matchRuntimeModule(
             entries = children.map { RuntimeModuleEntry(it.name, it.isDirectory) },
@@ -1356,6 +1369,7 @@ object EngineScanner {
             shiinaRioCatalog = session.shiinaRioCatalog,
             ageCatalog = session.ageCatalog,
             previousEngine = previousEngine,
+            n2Rules = n2Rules,
         )
     }
 

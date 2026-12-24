@@ -1,6 +1,7 @@
 package com.tyranor.next.core.game.scan
 
 import com.tyranor.next.core.engine.EngineType
+import com.tyranor.next.core.engine.runtime.RuntimeModuleSnapshot
 import com.tyranor.next.core.game.model.ScanGame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -60,6 +61,29 @@ class EngineScannerManualGameTest {
                         error("already matched")
                     },
                 )
+            }
+        }
+    }
+
+    @Test
+    fun n2PathFallbackKeepsLibraryIdentityButUsesCurrentDetection() {
+        val path = "/storage/emulated/0/Games/N2"
+        val saf = "content://com.android.externalstorage.documents/tree/primary%3AGames/document/primary%3AGames%2FN2"
+        for ((old, current) in listOf(saf to path, path to saf)) {
+            val saved = game(old, EngineType.N2SYSTEM).copy(
+                coverUri = "cover", vndbId = "v1", openTime = 123L, externalModuleAlias = "internal.n2system",
+            )
+            for (type in listOf(EngineType.N2SYSTEM, EngineType.MAJIRO)) {
+                val found = game(current, type).copy(externalModuleAlias = "internal.majiro".takeIf { type == EngineType.MAJIRO })
+                val merged = EngineScanner.mergeRescanResults(
+                    listOf(saved), listOf(found, found.copy(uri = old)), RuntimeModuleSnapshot(emptyList()), emptySet(),
+                ) { if (it == saf) path else it }.single()
+                assertEquals(old, merged.uri)
+                assertEquals("cover", merged.coverUri)
+                assertEquals("v1", merged.vndbId)
+                assertEquals(123L, merged.openTime)
+                assertEquals(type, merged.engine)
+                assertEquals(if (type == EngineType.N2SYSTEM) "internal.n2system" else "internal.majiro", merged.externalModuleAlias)
             }
         }
     }
