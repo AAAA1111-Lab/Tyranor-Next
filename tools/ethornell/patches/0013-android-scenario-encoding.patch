@@ -47,7 +47,7 @@ index c3fc1cd..01d4d91 100644
 +                Renderer::new_android(ptr, w, h, backend, self.font.clone(), self.font_fallback.clone())
              })?
 diff --git a/crates/ethornell-app/src/text_encoding.rs b/crates/ethornell-app/src/text_encoding.rs
-index 3553139..719b8c1 100644
+index 3553139..41850c6 100644
 --- a/crates/ethornell-app/src/text_encoding.rs
 +++ b/crates/ethornell-app/src/text_encoding.rs
 @@ -3,2 +3,3 @@
@@ -78,13 +78,21 @@ index 3553139..719b8c1 100644
          vm.set_game_encodings(self.system(), self.scenario());
 +        vm.set_scenario_mode(self.scenario_mode);
          if let Some(encoding) = self.native_graph_nls {
-@@ -146,2 +160,16 @@ mod tests {
+@@ -146,2 +160,24 @@ mod tests {
 
 +    #[test]
 +    fn android_scenario_overrides_publisher_but_keeps_system_encoding() {
++        let mut default = GameEncodings::default();
++        default.set_android_scenario(None);
++        assert_eq!(default.scenario_mode, ScenarioMode::Auto);
++        default.apply_native_locale(Some(TextEncoding::Big5));
++        default.set_android_scenario(None);
++        assert_eq!(default.scenario_mode, ScenarioMode::Declared);
++        assert_eq!(default.scenario(), BIG5);
 +        let mut configured = GameEncodings::from_file(Ok(b"[game]\nnls = 'gbk'".to_vec())).unwrap();
 +        configured.apply_native_locale(Some(TextEncoding::Big5));
 +        for (manual, expected) in [(None, GBK), (Some(TextEncoding::Utf8), UTF_8)] {
++            let mut configured = configured;
 +            configured.set_android_scenario(manual);
 +            let mut vm = ethornell_vm::Vm::new();
 +            configured.configure_vm(&mut vm);
@@ -96,25 +104,30 @@ index 3553139..719b8c1 100644
 +
      #[test]
 diff --git a/crates/ethornell-mobile/src/lib.rs b/crates/ethornell-mobile/src/lib.rs
-index 8ac0796..8b97b0c 100644
+index 8ac0796..25e9d10 100644
 --- a/crates/ethornell-mobile/src/lib.rs
 +++ b/crates/ethornell-mobile/src/lib.rs
 @@ -18,3 +18,3 @@ use std::{
  };
 -const ABI: u32 = 1;
-+const ABI: u32 = 2;
++const ABI: u32 = if cfg!(target_os = "ios") { 1 } else { 2 };
  const CONFIG_HIDPI_TEXT: u32 = 1 << 3;
-@@ -299,3 +299,3 @@ pub unsafe extern "C" fn ethornell_android_build_info(out: *mut u8, capacity: u3
-             concat!(
+@@ -298,6 +298,5 @@ pub unsafe extern "C" fn ethornell_android_build_info(out: *mut u8, capacity: u3
+         copy_string(
+-            concat!(
 -                "ethornell host ABI=1 source=",
-+                "ethornell host ABI=2 source=",
-                 env!("ETHORNELL_SOURCE_REV"),
-@@ -354,3 +354,3 @@ pub unsafe extern "C" fn ethornell_android_create(config: *const ConfigV1, out:
+-                env!("ETHORNELL_SOURCE_REV"),
+-                "; pending working-tree provenance in build manifest; MPEG video-only; SWF partial; no WMV/BMV/MP4"
++            &format!(
++                "ethornell host ABI={ABI} source={}; pending working-tree provenance in build manifest; MPEG video-only; SWF partial; no WMV/BMV/MP4",
++                env!("ETHORNELL_SOURCE_REV")
+             ),
+@@ -354,3 +353,3 @@ pub unsafe extern "C" fn ethornell_android_create(config: *const ConfigV1, out:
              || config.flags & !(7 | CONFIG_HIDPI_TEXT) != 0
 -            || config.text_encoding > 1
-+            || config.text_encoding > 4
++            || config.text_encoding > if ABI == 1 { 1 } else { 4 }
              || config.backend > 2
-@@ -376,2 +376,10 @@ pub unsafe extern "C" fn ethornell_android_create(config: *const ConfigV1, out:
+@@ -376,2 +375,10 @@ pub unsafe extern "C" fn ethornell_android_create(config: *const ConfigV1, out:
          }
 +        use ethornell_app::TextEncoding;
 +        let scenario = match config.text_encoding {
@@ -125,20 +138,20 @@ index 8ac0796..8b97b0c 100644
 +            _ => None,
 +        };
          let config = HostConfig {
-@@ -393,3 +401,3 @@ pub unsafe extern "C" fn ethornell_android_create(config: *const ConfigV1, out:
+@@ -393,3 +400,3 @@ pub unsafe extern "C" fn ethornell_android_create(config: *const ConfigV1, out:
          };
 -        match HostRuntime::create(config) {
 +        match HostRuntime::create_with_scenario(config, scenario) {
              Ok(runtime) => {
-@@ -696,5 +704,5 @@ mod tests {
+@@ -696,5 +703,5 @@ mod tests {
          };
 -        let config = ConfigV1 {
 +        let mut config = ConfigV1 {
              struct_size: std::mem::size_of::<ConfigV1>() as u32,
 -            abi_version: ABI,
-+            abi_version: 1,
++            abi_version: 0,
              resource_root: sv(&resource),
-@@ -709,2 +717,4 @@ mod tests {
+@@ -709,2 +716,4 @@ mod tests {
          let mut h = 0;
 +        assert_eq!(unsafe { ethornell_android_create(&config, &mut h) }, BAD_ABI);
 +        config.abi_version = ABI;
@@ -216,7 +229,7 @@ index 7489c3f..32c3cad 100644
 +        vm.scenario_hints = Arc::clone(&self.scenario_hints);
          vm.system80_shared = Arc::clone(&self.system80_shared);
 diff --git a/crates/ethornell-vm/src/lib.rs b/crates/ethornell-vm/src/lib.rs
-index be4682c..83e486d 100644
+index be4682c..5ccaa3b 100644
 --- a/crates/ethornell-vm/src/lib.rs
 +++ b/crates/ethornell-vm/src/lib.rs
 @@ -53,2 +53,11 @@ mod resource_io;
@@ -250,12 +263,13 @@ index be4682c..83e486d 100644
 +    }
 +
      pub fn system_encoding(&self) -> &'static encoding_rs::Encoding {
-@@ -8748,3 +8766,3 @@ impl Vm {
-         let bytes = self.read_c_string_bytes(ptr)?;
--        if let Some(encoding) = self.guest_string_encoding(ptr) {
-+        if let Some(encoding) = self.guest_string_encoding(ptr).or_else(|| self.speaker_codec(&bytes)) {
-             return Ok(encoding.decode_without_bom_handling(&bytes).0.into_owned());
-@@ -12117,2 +12135,14 @@ impl Vm {
+@@ -8838,2 +8856,5 @@ impl Vm {
+         let source = self.read_guest_string(src)?;
++        if matches!(self.guest_strings.get(&self.value_key(src)), Some((_, _, true))) {
++            return self.copy_buffer(dst, src, source.bytes.len() + 1);
++        }
+         self.write_guest_string(dst, &source)
+@@ -12117,2 +12138,14 @@ impl Vm {
 
 +    // Only direct BCS literals use the system code page in resource slots.
 +    // Copies and Sys81 conversions keep their own encoding.
@@ -270,7 +284,7 @@ index be4682c..83e486d 100644
 +    }
 +
      fn normalize_sound_string_args(&mut self, group: u8, id: u16) -> VmResult<()> {
-@@ -12140,3 +12170,6 @@ impl Vm {
+@@ -12140,3 +12173,6 @@ impl Vm {
              }
 -            let text = if matches!(
 +            let original = self.operand_value(operand);
@@ -278,7 +292,7 @@ index be4682c..83e486d 100644
 +                name
 +            } else if matches!(
                  (group, id, from_top),
-@@ -12144,5 +12177,5 @@ impl Vm {
+@@ -12144,5 +12180,5 @@ impl Vm {
              ) {
 -                self.value_as_sound_file_string(self.operand_value(operand))?
 +                self.value_as_sound_file_string(original)?
@@ -286,24 +300,24 @@ index be4682c..83e486d 100644
 -                self.value_as_string_lossy(self.operand_value(operand))?
 +                self.value_as_string_lossy(original)?
              };
-@@ -12211,2 +12244,33 @@ impl Vm {
+@@ -12211,2 +12247,33 @@ impl Vm {
 
 +    // Native message formatting may copy the script literal into an untagged
 +    // window buffer. Inspect only display arguments, never paths or file keys.
 +    fn android_display_text(&self, ptr: u32) -> Option<(&'static encoding_rs::Encoding, String)> {
 +        if matches!(self.scenario_mode, ScenarioMode::Native | ScenarioMode::Manual) || ptr == 0 { return None; }
 +        let raw = scenario::literal(&self.memory, self.memory_addr(ptr))?;
-+        // Legacy history can wrap a translated speaker in Shift-JIS 【】.
++        let tagged = self.guest_string_encoding(ptr);
++        // History adds Shift-JIS 【】 around the speaker. Never override a different tag.
 +        if let [0x81, 0x79, name @ .., 0x81, 0x7a] = raw.trim_ascii_end()
 +            && let Some(codec) = self.speaker_codec(name)
++            && tagged.is_none_or(|encoding| encoding == codec)
 +            && let Some(text) = codec.decode_without_bom_handling_and_without_replacement(name)
 +        {
 +            let tail = std::str::from_utf8(&raw[name.len() + 4..]).ok()?;
 +            return Some((codec, format!("【{text}】{tail}")));
 +        }
-+        if let Some(codec) = self.guest_string_encoding(ptr) {
-+            return scenario::decode(codec, raw);
-+        }
++        if let Some(codec) = tagged { return scenario::decode(codec, raw); }
 +        if raw.len() <= 512 && !raw.is_ascii()
 +            && let Some((_, codec)) = self.scenario_hints.lock().ok()?.copies.iter().rev().find(|(b, _)| b == raw)
 +        {
@@ -320,11 +334,11 @@ index be4682c..83e486d 100644
 +    }
 +
      fn graph_message_encoding(&mut self, group: u8, id: u16) -> Option<&'static encoding_rs::Encoding> {
-@@ -12224,2 +12288,3 @@ impl Vm {
+@@ -12224,2 +12291,3 @@ impl Vm {
          };
 +        if let Some((codec, _)) = self.android_display_text(ptr) { return Some(codec); }
          self.guest_string_encoding(ptr).or_else(|| {
-@@ -12302,2 +12367,12 @@ impl Vm {
+@@ -12302,2 +12370,12 @@ impl Vm {
              );
 +            if !text_slot && let Some(name) = self.bcs_resource_name(&original) {
 +                self.replace_operand(operand, Value::Str(name));
@@ -337,17 +351,7 @@ index be4682c..83e486d 100644
 +                continue;
 +            }
              let encoding = if text_slot {
-@@ -12760,6 +12835,5 @@ impl Vm {
-     fn read_guest_string(&self, ptr: u32) -> VmResult<version_system::GuestStringBytes> {
--        Ok(version_system::GuestStringBytes {
--            bytes: self.read_shadowed_c_string_bytes(ptr)?,
--            encoding: self.guest_string_encoding(ptr),
--        })
-+        let bytes = self.read_shadowed_c_string_bytes(ptr)?;
-+        let encoding = self.guest_string_encoding(ptr).or_else(|| self.speaker_codec(&bytes));
-+        Ok(version_system::GuestStringBytes { bytes, encoding })
-     }
-@@ -17544,2 +17618,18 @@ mod tests {
+@@ -17544,2 +17622,18 @@ mod tests {
 
 +    #[test]
 +    fn graph_text_android_mixed_window_buffers() {
@@ -367,7 +371,7 @@ index be4682c..83e486d 100644
 +
      #[test]
 diff --git a/crates/ethornell-vm/src/records.rs b/crates/ethornell-vm/src/records.rs
-index 88c3463..6d9d65a 100644
+index 88c3463..751c777 100644
 --- a/crates/ethornell-vm/src/records.rs
 +++ b/crates/ethornell-vm/src/records.rs
 @@ -66,3 +66,3 @@ impl Vm {
@@ -403,17 +407,33 @@ index 88c3463..6d9d65a 100644
 -            .filter(|(_, (string_end, _))| *string_end <= end)
 -            .map(|(&start, &(end, encoding))| (start, end, encoding))
 +            .filter(|(_, (string_end, _, _))| *string_end <= end)
-+            .map(|(&start, &(end, encoding, _))| (start, end, encoding))
++            .map(|(&start, &entry)| (start, entry))
              .collect();
+@@ -140,3 +147,3 @@ impl Vm {
+         {
+-            strings.push((src_start, string_end, encoding));
++            strings.push((src_start, (string_end, encoding, false)));
+         }
+@@ -146,7 +153,7 @@ impl Vm {
+         self.mem_values.extend(copied);
+-        for (start, end, encoding) in strings {
+-            self.remember_guest_string(
++        for (start, (end, encoding, literal)) in strings {
++            self.tag_guest_string(
+                 dst.wrapping_add(start - src_start),
+                 (end - start) as usize,
+-                encoding,
++                encoding, literal,
+             );
 diff --git a/crates/ethornell-vm/src/scenario.rs b/crates/ethornell-vm/src/scenario.rs
-index a827933..ce910ae 100644
+index a827933..492f350 100644
 --- a/crates/ethornell-vm/src/scenario.rs
 +++ b/crates/ethornell-vm/src/scenario.rs
 @@ -2,2 +2,3 @@ use crate::{Value, Vm, VmResult};
  use encoding_rs::Encoding;
 +use crate::ScenarioMode;
  use ethornell_script::bcs::{BcsCommand, BcsProgram, BcsValue, parse_bcs_with_encoding};
-@@ -20,3 +21,146 @@ pub(crate) struct LoadedBcsRange {
+@@ -20,3 +21,157 @@ pub(crate) struct LoadedBcsRange {
 
 +use encoding_rs::{BIG5, GBK, SHIFT_JIS, UTF_8};
 +
@@ -457,7 +477,8 @@ index a827933..ce910ae 100644
 +        if raw.len() > MAX_LITERAL || raw.is_ascii() { return None; }
 +        // Ignore resource suffixes before guessing.
 +        let ext = raw.iter().rposition(|&b| b == b'.').map(|i| &raw[i + 1..]);
-+        if ext.is_some_and(|s| (1..=8).contains(&s.len()) && s.iter().all(u8::is_ascii_alphanumeric)) {
++        if ext.is_some_and(|s| matches!(s.to_ascii_lowercase().as_slice(),
++            b"bmp" | b"png" | b"jpg" | b"ogg" | b"wav" | b"mp3" | b"arc" | b"bs5" | b"bcs")) {
 +            return None;
 +        }
 +        // A GBK name like 母 (C4 B8) is also valid non-CJK UTF-8.
@@ -475,16 +496,26 @@ index a827933..ce910ae 100644
 +        {
 +            return decode(GBK, raw);
 +        }
-+        if let Some(codec) = script && ext.is_none() && let Some(line) = decode(codec, raw) {
++        if let Some(codec) = script && let Some(line) = decode(codec, raw) {
 +            let text = &line.1;
 +            if text.contains('\\') || (text.contains('/') && !text.contains("</")) {
-+                return Self::guess_line(raw);
++                return Self::guess_line(raw).or(Some(line));
 +            }
 +            // Preserve embedded Japanese, including compact kana and names with ASCII trail bytes.
 +            if codec == GBK && let Some((_, jp)) = decode(SHIFT_JIS, raw) {
 +                let kana = |c| matches!(c, 'ぁ'..='ヿ');
++                // Strict Shift-JIS decoding consumes an ASCII byte only as a trail
++                // byte. Standalone punctuation survives and is not Japanese evidence.
++                let ascii_trail = raw.iter().filter(|b| b.is_ascii()).count()
++                    > jp.bytes().filter(u8::is_ascii).count();
++                // GBK often looks like half-width kana. Require a voiced or
++                // semi-voiced pair for short mixed labels such as OPｶｰﾄﾞ.
++                let compact_kana = jp.contains(|c: char| c.is_ascii())
++                    && jp.chars().filter(|c| matches!(c, 'ｦ'..='ﾟ')).count() >= 3
++                    && jp.chars().zip(jp.chars().skip(1)).any(|pair| matches!(pair,
++                        ('ｳ' | 'ｶ'..='ﾄ' | 'ﾊ'..='ﾎ', 'ﾞ') | ('ﾊ'..='ﾎ', 'ﾟ')));
 +                if (jp.contains(kana) && !text.contains(kana))
-+                    || (raw.trim_ascii().iter().any(|b| b.is_ascii() && !b.is_ascii_digit())
++                    || ((ascii_trail && jp.contains(|c| matches!(c, '一'..='鿿')) || compact_kana)
 +                        && text.chars().filter(|c| !c.is_ascii()).count() <= 2
 +                        && !text.contains(['　','，','。','「','」','【'])) {
 +                    return Some((SHIFT_JIS, jp));
@@ -528,7 +559,7 @@ index a827933..ce910ae 100644
 +
 +    fn learn_dialogue(&self, bytes: &[u8], commands: &[BcsCommand]) -> Option<&'static Encoding> {
 +        let mut previous: Option<&[u8]> = None;
-+        let mut names = std::collections::HashMap::new();
++        let mut names = std::collections::BTreeMap::new();
 +        let mut lines = std::collections::HashSet::new();
 +        let mut votes = [(SHIFT_JIS, 0), (GBK, 0), (BIG5, 0), (UTF_8, 0)];
 +        for item in commands.iter().flat_map(|cmd| &cmd.string_refs) {
@@ -560,33 +591,33 @@ index a827933..ce910ae 100644
 +    }
 +
      pub(crate) fn scenario_loaded_file_preprocess(
-@@ -27,3 +171,3 @@ impl Vm {
+@@ -27,3 +182,3 @@ impl Vm {
      ) -> VmResult<()> {
 -        let Some((program, encoding)) = self.parse_scenario(bytes) else {
 +        let Some((mut program, encoding)) = self.parse_scenario(bytes) else {
              return Ok(());
-@@ -33,3 +177,3 @@ impl Vm {
+@@ -33,3 +188,3 @@ impl Vm {
          let direct_strings =
 -            self.shadow_bcs_string_refs(base, bytes.as_ref(), &program.commands, encoding);
 +            self.shadow_bcs_string_refs(base, bytes.as_ref(), &mut program.commands, encoding);
          let (sound_strings, text_strings, visual_strings) =
-@@ -69,3 +213,3 @@ impl Vm {
+@@ -69,3 +224,3 @@ impl Vm {
          };
 -        let Some((program, encoding)) = self.parse_scenario(&bytes) else {
 +        let Some((mut program, encoding)) = self.parse_scenario(&bytes) else {
              tracing::warn!(
-@@ -81,3 +225,3 @@ impl Vm {
+@@ -81,3 +236,3 @@ impl Vm {
          let direct_strings =
 -            self.shadow_bcs_string_refs(base, bytes.as_ref(), &program.commands, encoding);
 +            self.shadow_bcs_string_refs(base, bytes.as_ref(), &mut program.commands, encoding);
          let (sound_strings, text_strings, visual_strings) =
-@@ -198,3 +342,4 @@ impl Vm {
+@@ -198,3 +353,4 @@ impl Vm {
          let program = parse_bcs_with_encoding(bytes, self.system_encoding(), configured)?;
 -        if configured == encoding_rs::UTF_8
-+        if self.scenario_mode != ScenarioMode::Native
++        if matches!(self.scenario_mode, ScenarioMode::Declared | ScenarioMode::Manual)
 +            || configured == encoding_rs::UTF_8
              || !self.native_utf8_enabled()
-@@ -212,14 +357,31 @@ impl Vm {
+@@ -212,14 +368,31 @@ impl Vm {
          bytes: &[u8],
 -        commands: &[BcsCommand],
 +        commands: &mut [BcsCommand],
@@ -616,7 +647,7 @@ index a827933..ce910ae 100644
 +                        if codec != encoding && bytes.len() <= 512
 +                            && (self.scenario_mode == ScenarioMode::Declared || quoted_codec(bytes).is_none())
 +                            && let Ok(mut hints) = self.scenario_hints.lock() {
-+                            if hints.copies.len() == 4096 { hints.copies.pop_front(); }
++                            if hints.copies.len() >= 4096 { hints.copies.pop_front(); }
 +                            hints.copies.push_back((bytes.to_vec(), codec));
 +                        }
 +                        if let [BcsValue::Str(arg)] = command.args.as_mut_slice() { arg.clone_from(&text); }
@@ -624,7 +655,7 @@ index a827933..ce910ae 100644
 +                    }
 +                    self.tag_guest_string(addr, raw.to_bytes_with_nul().len(), codec, true);
                  }
-@@ -422,2 +584,120 @@ mod tests {
+@@ -422,2 +595,197 @@ mod tests {
 
 +    fn dialogue_fixture(lines: &[(&str, &'static Encoding)]) -> Vec<u8> {
 +        let mut bytes = BCS_MAGIC.to_vec();
@@ -650,6 +681,57 @@ index a827933..ce910ae 100644
 +        program
 +    }
 +
++    fn check_gbk_narration(text: &str) {
++        let mut lines = ["「一」", "「二」", "「三」", "「四」", "「五」", "「六」", "「七」", "「八」"]
++            .map(|s| (s, GBK)).to_vec();
++        lines.push((text, GBK));
++        let mut vm = Vm::new();
++        vm.set_game_encodings(SHIFT_JIS, SHIFT_JIS);
++        vm.set_scenario_mode(ScenarioMode::Auto);
++        let program = load_dialogue(&mut vm, &lines);
++        let cmd = &program.commands[8];
++        assert_eq!(cmd.args, [BcsValue::Str(text.into())]);
++        assert_eq!(vm.android_display_text(0x1000 + cmd.string_refs[0].offset), Some((GBK, text.into())));
++    }
++
++    #[test]
++    fn auto_narration_with_periods() {
++        check_gbk_narration("好...");
++    }
++
++    #[test]
++    fn auto_narration_with_ascii_punctuation() {
++        check_gbk_narration("好呀!");
++    }
++
++    #[test]
++    fn auto_native_utf8_pool_preserves_punctuation_and_non_cjk() {
++        let lines = [("中文测试", UTF_8), ("……", UTF_8), ("café", UTF_8)];
++        let mut vm = Vm::new();
++        vm.set_native_abi_profile(crate::NativeAbiProfile::Amachoco);
++        vm.set_game_encodings(SHIFT_JIS, SHIFT_JIS);
++        vm.set_scenario_mode(ScenarioMode::Auto);
++        let program = load_dialogue(&mut vm, &lines);
++        for (cmd, (text, codec)) in program.commands.iter().zip(lines) {
++            assert_eq!(cmd.args, [BcsValue::Str(text.into())]);
++            assert_eq!(vm.android_display_text(0x1000 + cmd.string_refs[0].offset), Some((codec, text.into())));
++        }
++    }
++
++    #[test]
++    fn auto_native_utf8_pool_requires_unanimity_and_no_override() {
++        let lines = [("中文测试", UTF_8), ("……", UTF_8), ("日本語", SHIFT_JIS)];
++        for (mode, count) in [(ScenarioMode::Auto, 3), (ScenarioMode::Declared, 2), (ScenarioMode::Manual, 2)] {
++            let mut vm = Vm::new();
++            vm.set_native_abi_profile(crate::NativeAbiProfile::Amachoco);
++            vm.set_game_encodings(SHIFT_JIS, SHIFT_JIS);
++            vm.set_scenario_mode(mode);
++            let program = load_dialogue(&mut vm, &lines[..count]);
++            let addr = 0x1000 + program.commands[1].string_refs[0].offset;
++            assert_eq!(vm.guest_string_encoding(addr), Some(SHIFT_JIS));
++        }
++    }
++
 +    #[test]
 +    fn manual_dialogue_encoding_does_not_change_bcs_resources() {
 +        for codec in [UTF_8, BIG5, GBK] {
@@ -662,7 +744,9 @@ index a827933..ce910ae 100644
 +            vm.write_raw_c_string_bytes(buffer, "背景".as_bytes()).unwrap();
 +            vm.remember_guest_string(buffer, "背景".len() + 1, UTF_8);
 +            vm.copy_buffer(addr(0), addr(0), 7).unwrap();
-+            for resource in [Value::Ptr(addr(0)), Value::Int(addr(0) as i32)] {
++            let copy = vm.alloc_heap(7);
++            vm.copy_c_string_pointer(copy, addr(0)).unwrap();
++            for resource in [Value::Ptr(addr(0)), Value::Int(addr(0) as i32), Value::Ptr(copy)] {
 +                vm.stack = vec![Value::Ptr(buffer), resource.clone()];
 +                vm.normalize_sound_string_args(0xa0, 0x20).unwrap();
 +                assert_eq!(vm.stack, [Value::Str("背景".into()), Value::Str("日本語".into())]);
@@ -721,6 +805,26 @@ index a827933..ce910ae 100644
 +            assert_eq!(vm.android_display_text(ptr), Some((codec, format!("【{name}】\n"))));
 +            assert!(vm.speaker_codec(&codec.encode(&format!("dir\\{name}")).0).is_none());
 +        }
++        // C4 B8 is both GBK 母 and Shift-JIS ﾄｸ. Only the frame is always Shift-JIS.
++        let tagged = SHIFT_JIS.encode("【ﾄｸ】\n").0;
++        vm.write_raw_c_string_bytes(ptr, &tagged).unwrap();
++        vm.remember_guest_string(ptr, tagged.len() + 1, GBK);
++        assert_eq!(vm.android_display_text(ptr), Some((GBK, "【母】\n".into())));
++        vm.clear_guest_strings(ptr, tagged.len() + 1);
++        vm.remember_guest_string(ptr, tagged.len() + 1, SHIFT_JIS);
++        assert_eq!(vm.android_display_text(ptr), Some((SHIFT_JIS, "【ﾄｸ】\n".into())));
++    }
++
++    #[test]
++    fn speaker_hints_do_not_decode_resource_keys() {
++        let mut vm = Vm::new();
++        vm.set_scenario_mode(ScenarioMode::Auto);
++        load_dialogue(&mut vm, &[("母", GBK), ("「好。」", GBK)]);
++        let ptr = vm.alloc_heap(3);
++        vm.write_raw_c_string_bytes(ptr, &[0xc4, 0xb8]).unwrap();
++        assert_eq!(vm.android_display_text(ptr), Some((GBK, "母".into())));
++        assert_eq!(vm.read_c_string(ptr).unwrap(), "ﾄｸ");
++        assert!(vm.read_guest_string(ptr).unwrap().encoding.is_none());
 +    }
 +
 +    #[test]
@@ -729,9 +833,13 @@ index a827933..ce910ae 100644
 +        for raw in [&*GBK.encode("往左").0, &[0x81], &[0xa1, 0xa3], &vec![0xa1; 8193]] {
 +            assert!(vm.decode_line(raw, None).is_none());
 +        }
-+        assert!(vm.decode_line(&GBK.encode("图片.bmp").0, Some(GBK)).is_none());
-+        for (codec, text) in [(GBK, "往左"), (GBK, "──以后"), (GBK, "然后――。"),
-+            (SHIFT_JIS, "澪"), (SHIFT_JIS, "OPｶｰﾄﾞ"), (BIG5, "「好嗎？」"), (UTF_8, "你好")] {
++        for name in ["图片.bmp", "背景.v2.PNG", "音声.ogg"] {
++            assert!(vm.decode_line(&GBK.encode(name).0, Some(GBK)).is_none());
++        }
++        for (codec, text) in [(GBK, "OK啊"), (GBK, "Save了"), (GBK, "你/我"), (GBK, "更新到1.2"),
++            (UTF_8, "我是Mr.Smith"), (GBK, "往左"), (GBK, "──以后"), (GBK, "然后――。"),
++            (SHIFT_JIS, "はい!"), (SHIFT_JIS, "澪"), (SHIFT_JIS, "OPｶｰﾄﾞ"), (SHIFT_JIS, "ｶｰﾄﾞ!"),
++            (GBK, "OK好呀!"), (BIG5, "「好嗎？」"), (UTF_8, "你好")] {
 +            assert_eq!(vm.decode_line(&codec.encode(text).0, Some(GBK)), Some((codec, text.into())));
 +        }
 +        for (codec, text) in [(GBK, "什么？？？！！！"), (BIG5, "不……不……不是這樣的……"),
@@ -746,13 +854,29 @@ index a827933..ce910ae 100644
 +
      #[test]
 diff --git a/crates/ethornell-vm/src/version_system.rs b/crates/ethornell-vm/src/version_system.rs
-index 2af954b..8184410 100644
+index 2af954b..6c40f1a 100644
 --- a/crates/ethornell-vm/src/version_system.rs
 +++ b/crates/ethornell-vm/src/version_system.rs
-@@ -688,2 +688,9 @@ mod tests {
+@@ -522,4 +522,6 @@ impl Vm {
+                             let bytes = self.read_c_string_bytes(ptr)?;
+-                            if self.guest_string_encoding(ptr) == Some(UTF_8) {
+-                                UTF_8.decode_without_bom_handling(&bytes).0.into_owned()
++                            if let Some(codec) = self.guest_string_encoding(ptr)
++                                && (codec == UTF_8 || self.scenario_mode != ScenarioMode::Native)
++                            {
++                                codec.decode_without_bom_handling(&bytes).0.into_owned()
+                             } else if bytes.is_empty() {
+@@ -688,2 +690,16 @@ mod tests {
          assert_eq!(vm.read_c_string_bytes(512).unwrap(), bytes);
 +
 +        vm.set_scenario_mode(crate::ScenarioMode::Manual);
++        for codec in [GBK, encoding_rs::BIG5] {
++            let bytes = codec.encode("背景").0;
++            vm.write_raw_c_string_bytes(256, &bytes).unwrap();
++            vm.remember_guest_string(256, bytes.len() + 1, codec);
++            call(&mut vm, 0x21, vec![Value::Ptr(512), Value::Ptr(256)]);
++            assert_eq!(vm.read_c_string_bytes(512).unwrap(), "背景".as_bytes());
++        }
 +        vm.stack = vec![Value::Ptr(512), Value::Str("背景".into())];
 +        vm.try_builtin_sys_with_api(&mut Host, 0x81, 0x21).unwrap();
 +        vm.stack = vec![Value::Ptr(512), Value::Int(512)];

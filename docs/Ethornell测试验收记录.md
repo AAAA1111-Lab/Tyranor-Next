@@ -1,5 +1,12 @@
 # Ethornell 测试验收记录
 
+## 2026-12-25（UTC）· 0013 自动编码回归
+
+- 在审查提交 `85868e86` 上复现 GBK 旁白「好...」「好呀!」和 Amachoco 全 UTF-8 池「……」乱码。本地后续修改已修复句点。最终补丁覆盖 8 票 GBK 共识、半角日文、资源扩展名、非 CJK 文本、混合池及声明与手动优先级。
+- 从 `28c5294` 按顺序重放 11 份补丁，逐步核对目标文件及最终 424 个构建输入。使用 NDK 28.0.13004108、API 26 构建 arm64-v8a。库 SHA-256 为 `dfcb17c3d6567d31a7876d78db34761e6af2681ad16ebf6498e33609b46aa601`（27,716,352 B）。Debug APK SHA-256 为 `1f23913fa2b6ecf8a1460cb642687063ed6171c2d860d06ad55ddc6e68cd9a7e`。库与 Debug APK 均通过 `--local-static`，包内解压字节一致。
+- Rust 四模块 `--lib --locked --no-fail-fast` 使用 `TMPDIR=/private/tmp`，1,037 项通过、15 项忽略、1 项失败。VM 剧情测试 14 项全过。macOS 的 `installed_face_is_found_by_family_name` 在修复前的工作树同样失败。Python 工具测试 80 项通过。
+- 此次未执行 Release、设备或真实游戏验收。下节设备记录对应旧库。来源含本地补丁，`dirty=true`，`release_ready=false`。
+
 ## 2026-12-24 · 0013 Android 剧情编码
 
 - 1.87 Debug（基线 `398d424b`），Pixel 8 模拟器，Android 15 / API 35，arm64-v8a。设备 APK SHA-256 `f6091d273bb1c4846488a810c540c8f9f90b92b4ad4f10071a42b87128cacff4`，解压库 SHA-256 `3391fe14426cd65605c1db3d2a263223fecd724d9170fb3d09d59e7390d703db`，与本地一致。基于 `28c5294` 重放 0001–0003、0006–0013，424 个输入一致。Debug 和 Release 静态校验通过，`release_ready=false`。
