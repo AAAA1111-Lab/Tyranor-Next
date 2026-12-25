@@ -36,6 +36,21 @@ class EthornellSettingsTest {
         assertThrows(IllegalArgumentException::class.java) { NativeEthornell.scenarioEncoding("unknown") }
     }
 
+    @Test fun currentGlobalChoiceSurvivesLegacySettingsWrites() {
+        for (current in EngineSettingsStore.ETHORNELL_NLS_VALUES) {
+            for (legacy in listOf("sjis", "gbk")) {
+                assertEquals(current, EngineSettingsStore.resolveStoredEthornellNls(current, legacy))
+            }
+        }
+    }
+
+    @Test fun legacyGlobalDefaultDoesNotForceShiftJis() {
+        assertEquals("auto", EngineSettingsStore.resolveStoredEthornellNls(null, null))
+        assertEquals("auto", EngineSettingsStore.resolveStoredEthornellNls(null, "sjis"))
+        assertEquals("gbk", EngineSettingsStore.resolveStoredEthornellNls(null, "gbk"))
+        assertEquals("sjis", EffectiveEngineSettings.resolveEthornellNls("sjis", "auto"))
+    }
+
     @Test fun textHidpiFollowsGlobalUnlessExplicitlyOverridden() {
         val key = PerGameSettingsStore.F_ETHORNELL_TEXT_HIDPI
         assertEquals(GameOverridePartitions.KEY_ETHORNELL_TEXT_HIDPI, key)

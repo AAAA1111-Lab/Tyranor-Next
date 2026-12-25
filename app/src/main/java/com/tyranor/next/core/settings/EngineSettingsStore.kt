@@ -73,7 +73,7 @@ object EngineSettingsStore {
 
     // FVP（rfvp）应用级默认（文本编码 / 系统字体回退 / 文本高分辨率渲染 / 自定义字体）
     const val KEY_FVP_NLS = "fvp_nls"
-    const val KEY_ETHORNELL_NLS = "ethornell_nls"
+    private const val KEY_ETHORNELL_NLS = "ethornell_nls_v2"
     const val KEY_ETHORNELL_TEXT_HIDPI = "ethornell_text_hidpi"
     const val KEY_ETHORNELL_FONT = "ethornell_font"
     const val KEY_FVP_SYSTEM_FONT = "fvp_system_font"
@@ -1043,8 +1043,12 @@ object EngineSettingsStore {
         v?.trim()?.lowercase()?.takeIf { it in FB_NLS_VALUES } ?: FB_NLS_AUTO
 
     // ---------- Ethornell / BGI ----------
-    fun getEthornellNls(c: Context): String =
-        normalizeEthornellNls(prefs(c).getString(KEY_ETHORNELL_NLS, null))
+    fun getEthornellNls(c: Context): String = prefs(c).run {
+        resolveStoredEthornellNls(getString(KEY_ETHORNELL_NLS, null), getString("ethornell_nls", null))
+    }
+    // Legacy global sjis meant no override, even when saved alongside unrelated settings.
+    internal fun resolveStoredEthornellNls(current: String?, legacy: String?): String =
+        normalizeEthornellNls(current ?: legacy?.takeUnless { it == ETHORNELL_NLS_SJIS })
     fun setEthornellNls(c: Context, value: String) =
         prefs(c).edit().putString(KEY_ETHORNELL_NLS, normalizeEthornellNls(value)).apply()
     fun normalizeEthornellNls(value: String?): String =
