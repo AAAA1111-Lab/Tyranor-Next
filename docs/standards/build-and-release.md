@@ -14,7 +14,7 @@
 
 运行 `./gradlew fetchKrkrWgpu3Runtime` 可提前准备内核。每次在线执行都会解析最新 Release；`build/krkrwgpu3-runtime/arm64-v8a/` 中的缓存符合该 Release 的 `SHA256SUMS` 时直接复用，无需重复下载，缺失或损坏时重新下载，校验通过后替换。`--offline` 不访问网络，按 `build/krkrwgpu3-runtime/runtime.properties` 校验并复用上次缓存；若缓存被删除（例如新克隆或手动删除 `build/krkrwgpu3-runtime/`），离线构建会因缺少元数据或库直接失败。APK 的 `assets/engine-runtime/krkrwgpu3.zip.xz` 仅包含内核单库。启动准备时按同一 SHA-256 复核解压缓存，切换运行库后重建。游戏启动无需下载。
 
-发布内核前由维护者手动测试并核实 Release 的 `runtime.md` 与 `SHA256SUMS`；新的 `native-arm64-*` Release 会在下一次构建自动采用，无需手改宿主仓库。TYN 侧仍需完成下方成品检查和对应真机回归。运行 `python3 tools/check-krkrwgpu3-runtime.py app/build/outputs/apk/debug/*.apk` 读取已解析元数据并检查成品的分片位置、库字节和 JNI 名称，拒绝混入 SDL3、旧图形桥或额外内核。Android CI 与 Beta 发版分别对 Debug、Release 执行此检查。跨双库与单库版本回退时必须整包切换，不能只替换同名内核。
+发布内核前由维护者手动测试并核实 Release 的 `runtime.md` 与 `SHA256SUMS`；新的 `native-arm64-*` Release 会在下一次构建自动采用，无需手改宿主仓库。TYN 侧仍需完成下方成品检查和对应真机回归。应用内也可在 KRKR 全局引擎设置的「内核切换与更新」二级页查看最近三个包含 `libkrkrwgpu3.so` 的 Release（及其 SHA-256），选中并确定后后台下载，校验一致后切换到 `files/engine_runtime/krkrwgpu3_downloaded/` 并激活；APK 内置内核保留，可随时恢复。该页面的「导入本地内核」经 SAF 选取本地 so 文件后不做验证、原样替换激活，风险由用户自行承担。运行 `python3 tools/check-krkrwgpu3-runtime.py app/build/outputs/apk/debug/*.apk` 读取已解析元数据并检查成品的分片位置、库字节和 JNI 名称，拒绝混入 SDL3、旧图形桥或额外内核。Android CI 与 Beta 发版分别对 Debug、Release 执行此检查。跨双库与单库版本回退时必须整包切换，不能只替换同名内核。
 
 ### krkrwgpu3 渲染器
 

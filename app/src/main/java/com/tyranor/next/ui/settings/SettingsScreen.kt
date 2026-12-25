@@ -1480,6 +1480,7 @@ private fun LazyListPlaceholder(
     onWebShellPort: (Int) -> Unit,
 ) {
     val krSelectMap = krSelectOptions()
+    val context = LocalContext.current
     val krKernelMap = krKernelOptions()
     val krPatchOverlayMap = krPatchOverlayOptions()
     val krRendererMap = krRendererOptions()
@@ -1529,6 +1530,18 @@ private fun LazyListPlaceholder(
                 )
                 DropdownRow(stringResource(R.string.engine_settings_engine_version), krSelectMap, krVersion, onKrVersion)
                 DropdownRow(stringResource(R.string.engine_settings_engine_kernel), krKernelMap, krKernel, onKrKernel)
+                ExpandVisibility(visible = isWgpu3) {
+                    ArrowPreference(
+                        title = stringResource(R.string.krkrwgpu3_kernel_entry),
+                        summary = stringResource(R.string.krkrwgpu3_kernel_entry_summary),
+                        onClick = {
+                            startActivityWithPageTransition(
+                                context,
+                                KrkrWgpu3KernelActivity.createIntent(context),
+                            )
+                        },
+                    )
+                }
                 ExpandVisibility(visible = !isWgpu3) {
                     DropdownRow(stringResource(R.string.engine_settings_krkr_patch_overlay), krPatchOverlayMap, krPatchOverlayMode, onKrPatchOverlayMode)
                 }
