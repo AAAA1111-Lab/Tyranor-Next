@@ -144,7 +144,7 @@ object NativeRuntimePack {
     }
 
     private fun validKrkr(root: File): Boolean =
-        digestMatches(File(root, "libkrkrwgpu3.so"), BuildConfig.KRKRWGPU3_RUNTIME_SHA256)
+        digestMatches(File(root, "libkrkrwgpu3.so"), KrkrWgpu3RuntimeInfo.SHA256)
 
     private fun validSystemnnn(root: File): Boolean =
         digestMatches(File(root, "libsystemnnn.so"), BuildConfig.SYSTEMNNN_RUNTIME_SHA256)
@@ -213,7 +213,7 @@ object NativeRuntimePack {
         val stamp = installStamp(app).orEmpty()
         // 升级或整包回退时，即使安装时间和版本相同也不能复用同名的旧运行库。
         return when (packId) {
-            PACK_KRKRWGPU3 -> "$stamp:${BuildConfig.KRKRWGPU3_RUNTIME_SHA256}"
+            PACK_KRKRWGPU3 -> "$stamp:${KrkrWgpu3RuntimeInfo.SHA256}"
             PACK_SYSTEMNNN -> "$stamp:${BuildConfig.SYSTEMNNN_RUNTIME_SHA256}"
             else -> stamp
         }
