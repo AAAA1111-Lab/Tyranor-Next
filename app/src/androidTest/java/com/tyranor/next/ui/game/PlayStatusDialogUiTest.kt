@@ -34,6 +34,7 @@ import com.tyranor.next.core.game.storage.GameLibraryFacade
 import com.tyranor.next.core.i18n.AppLocaleController
 import com.tyranor.next.core.net.HttpJsonResult
 import com.tyranor.next.core.net.testHttpRoundTrip
+import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.theme.TyranorNextTheme
 import com.tyranor.next.ui.cover.CredentialDialogOutcome
 import com.tyranor.next.ui.cover.CredentialTokenDialog
@@ -288,5 +289,159 @@ class PlayStatusDialogUiTest {
         }
         assertEquals(1, confirmCalls.get())
         assertEquals(0, dismissCount.get())
+    }
+
+    @Test
+    fun playtimeSyncDialogCoversNextMoeLocalFillValidationSubmitClearAndLoadingGate() {
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_playtime_nextmoe",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            nextmoeId = "207379",
+        )
+        var readState by mutableStateOf<PlaytimeRemoteReadState>(PlaytimeRemoteReadState.Loading)
+        val submitted = mutableListOf<Int>()
+        val clearCalls = AtomicInteger(0)
+
+        composeRule.setContent {
+            TyranorNextTheme {
+                PlaytimeSyncDialog(
+                    game = game,
+                    source = AppSettingsStore.COVER_SOURCE_NEXTMOE,
+                    boundId = "207379",
+                    sessionEpoch = 1L,
+                    readState = readState,
+                    localPlaytimeMinutes = 65_000,
+                    writing = false,
+                    canDismiss = { true },
+                    onDismiss = {},
+                    onSubmit = { submitted.add(it) },
+                    onClearNextMoe = { clearCalls.incrementAndGet() },
+                )
+            }
+        }
+
+        val submitLabel = context.getString(R.string.game_playtime_sync_submit)
+        val clearLabel = context.getString(R.string.game_playtime_nextmoe_clear)
+        val fillLocalLabel = context.getString(R.string.game_playtime_fill_local)
+
+        // 读回未就绪时，写入禁用且不展示清除按钮
+        composeRule.onNodeWithText(submitLabel).assertIsNotEnabled()
+        composeRule.onNodeWithText(clearLabel).assertDoesNotExist()
+
+        // 读回就绪（12h = 720 分钟）：校验非法输入拦截、本地超上限截断填入、合法提交与清除
+        readState = PlaytimeRemoteReadState.Ready(720)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(clearLabel)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("60001")
+        composeRule.onNodeWithText(submitLabel).performClick()
+        val invalidHint = context.getString(R.string.game_playtime_input_invalid, 0, 60_000)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(invalidHint)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(submitted.isEmpty())
+
+        composeRule.onNodeWithText(fillLocalLabel).performClick()
+        composeRule.onNodeWithText(submitLabel).performClick()
+        assertEquals(listOf(60_000), submitted)
+
+        composeRule.onNodeWithText(clearLabel).performClick()
+        assertEquals(1, clearCalls.get())
+    }
+
+    @Test
+    fun playtimeSyncDialogCoversHikarinagiZeroClearPreviewAndSubmit() {
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_playtime_hikarinagi",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            hikarinagiId = "hkn-42",
+        )
+        val submitted = mutableListOf<Int>()
+
+        composeRule.setContent {
+            TyranorNextTheme {
+                PlaytimeSyncDialog(
+                    game = game,
+                    source = AppSettingsStore.COVER_SOURCE_HIKARINAGI,
+                    boundId = "hkn-42",
+                    sessionEpoch = 1L,
+                    readState = PlaytimeRemoteReadState.Ready(600),
+                    localPlaytimeMinutes = 930,
+                    writing = false,
+                    canDismiss = { true },
+                    onDismiss = {},
+                    onSubmit = { submitted.add(it) },
+                    onClearNextMoe = null,
+                )
+            }
+        }
+
+        val submitLabel = context.getString(R.string.game_playtime_sync_submit)
+        val zeroPreview = context.getString(R.string.game_playtime_hikarinagi_zero_preview)
+        composeRule.onNodeWithText(context.getString(R.string.game_playtime_nextmoe_clear)).assertDoesNotExist()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("0")
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(zeroPreview)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(submitLabel).performClick()
+        assertEquals(listOf(0), submitted)
+    }
+
+    @Test
+    fun playStatusDialogShowsRemotePlaytimeAndOpensEntryInsideScrollablePickList() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(NextMoeAuthStore.saveTokens(context, "nm_tok", "nm_ref", future))
+
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_playtime_entry",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            nextmoeId = "207379",
+        )
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+
+        testHttpRoundTrip = { url, method, _, _ ->
+            if (url.contains("api.nextmoe.dev/v2/me/work-records/207379") && method == "GET") {
+                HttpJsonResult(
+                    200,
+                    JSONObject()
+                        .put("object", "work_record")
+                        .put("work_id", "207379")
+                        .put("work_state", JSONObject().put("state", "doing"))
+                        .put("playtime", JSONObject().put("object", "playtime").put("minutes", 720)),
+                )
+            } else {
+                HttpJsonResult(404, null)
+            }
+        }
+
+        composeRule.setContent {
+            TyranorNextTheme {
+                PlayStatusDialog(
+                    game = game,
+                    onDismiss = {},
+                    onBindingUpdated = { _, _ -> },
+                )
+            }
+        }
+
+        val nextmoeTitle = context.getString(R.string.cover_source_nextmoe)
+        val nextmoePlaytimeRow = context.getString(R.string.game_playtime_row_nextmoe_title)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("12h", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(nextmoeTitle).performClick()
+        val statusList = composeRule.onNode(hasScrollToIndexAction())
+        statusList.performScrollToNode(hasText(nextmoePlaytimeRow))
+        composeRule.onNodeWithText(nextmoePlaytimeRow).assertIsDisplayed().performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(context.getString(R.string.game_playtime_sync_nextmoe_title)))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
     }
 }

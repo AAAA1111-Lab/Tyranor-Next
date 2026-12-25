@@ -196,6 +196,7 @@ Column(fillMaxSize)                                // 页面根
 | WebDAV 地址/用户名/密码 | `WebDavSettingsActivity.kt` | 对应字段语义图标 | Done，显式 Uri/Text/Password 与身份 autofill |
 | 云端游戏标识 | `SaveVersionsPanel.kt`（身份编辑） | `ic_sheet_rename` | Done，内容有效即保存 |
 | 条目绑定搜索 | `PlayStatusDialog.kt`（SubjectBindDialog） | `ic_game_search` | `search()` 网络请求 |
+| 游玩时长 / 通关耗时输入 | `PlaytimeSyncDialog.kt`（`PlaytimeSyncDialog`） | `ic_sheet_play_status` | Done，Number 键盘，按来源声明无障碍标签 |
 | VNDB token 粘贴 | `CredentialTokenDialog.kt` / `CoverScraperSettingsActivity.kt`（`VndbTokenDialog`） | `ic_cover_source` | Done；Password 掩码 + Password 键盘与 autofill 身份 |
 | Bangumi 个人令牌粘贴 | `CredentialTokenDialog.kt` / `CoverScraperSettingsActivity.kt`（`BangumiTokenDialog`） | `ic_cover_source` | Done；Password 掩码 + Password 键盘与 autofill 身份 |
 | 图形倍率 | `GraphicsNodeParameters.kt` | `ic_graphics_parameters` | Done，Decimal 键盘 |
@@ -303,7 +304,7 @@ Column(fillMaxSize)                                // 页面根
 | 妙妙工具面板（WebDAV 存档同步） | `MainScreen.kt`（`AppSidePanel` 的 `content` 槽） | `ic_save_cloud` |
 | 妙妙工具面板（输入与手柄） | `MainScreen.kt`（`AppSidePanel` 的 `content` 槽） | `ic_input_gamepad` |
 | 妙妙工具面板（引擎模块管理） | `MainScreen.kt`（`AppSidePanel` 的 `content` 槽） | `ic_engine_manage` |
-| 游玩状态同步（来源/状态选项/解绑/绑定搜索候选/重试） | `PlayStatusDialog.kt`（`PlaySourceRow` / `PlayStatusPickDialog` / `SubjectBindDialog`） | `ic_play_status_source` / `ic_sheet_play_status` / `ic_sheet_delete` / `ic_cover_source` / `ic_game_scan` |
+| 游玩状态与时长同步（来源/状态选项/时长入口/填入本地时长/解绑/绑定搜索候选/重试） | `PlayStatusDialog.kt`、`PlaytimeSyncDialog.kt`（`PlaySourceRow` / `PlayStatusPickDialog` / `PlaytimeSyncDialog` / `SubjectBindDialog`） | `ic_play_status_source` / `ic_sheet_play_status` / `ic_sheet_delete` / `ic_cover_source` / `ic_game_scan` |
 
 ***
 

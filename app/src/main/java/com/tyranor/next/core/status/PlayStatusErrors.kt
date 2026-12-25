@@ -31,6 +31,12 @@ enum class PlayStatusError {
     /** Hikarinagi 端点返回 404（如 GALGAME_NOT_FOUND）：绑定条目不存在或已删除。 */
     HIKARINAGI_SUBJECT_NOT_FOUND,
 
+    /** Hikarinagi 触发应用级限流（429 COMMON_RATE_LIMITED）。 */
+    HIKARINAGI_RATE_LIMITED,
+
+    /** Hikarinagi 参数校验失败（422 COMMON_VALIDATION_FAILED，如状态与耗时约束不满足）。 */
+    HIKARINAGI_VALIDATION_FAILED,
+
     HIKARINAGI_NETWORK,
 
     /** Bangumi OAuth 凭证未配置或用户未登录。 */
@@ -78,6 +84,9 @@ enum class PlayStatusError {
 
     /** 未萌 NextMoe 触发限流或配额耗尽。 */
     NEXTMOE_RATE_LIMITED,
+
+    /** 未萌 NextMoe 参数校验失败（422 VALIDATION_FAILED，如时长超出 0–60000 分钟范围）。 */
+    NEXTMOE_VALIDATION_FAILED,
 
     NEXTMOE_NETWORK,
 

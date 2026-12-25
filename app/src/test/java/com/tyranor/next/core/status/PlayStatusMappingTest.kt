@@ -6,6 +6,7 @@ import com.tyranor.next.core.auth.VndbPermissionTier
 import com.tyranor.next.core.auth.evaluateVndbPermissionTier
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.model.ScanGame
+import com.tyranor.next.core.game.playtime.localPlaytimeMillisToMinutes
 import com.tyranor.next.core.settings.AppSettingsStore
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
@@ -471,17 +472,43 @@ class PlayStatusMappingTest {
 
         val rated = JSONObject()
             .put("success", true)
-            .put("data", JSONObject().put("status", HikarinagiStatuses.COMPLETED))
+            .put(
+                "data",
+                JSONObject()
+                    .put("status", HikarinagiStatuses.COMPLETED)
+                    .put("time_to_finish_minutes", 900),
+            )
         assertEquals(
-            PlayStatusService.HikarinagiStatus(exists = true, status = HikarinagiStatuses.COMPLETED),
+            PlayStatusService.HikarinagiStatus(
+                exists = true,
+                status = HikarinagiStatuses.COMPLETED,
+                timeToFinishMinutes = 900,
+            ),
             parseHikarinagiRateStatus(rated),
+        )
+
+        val zeroDuration = JSONObject()
+            .put("success", true)
+            .put(
+                "data",
+                JSONObject()
+                    .put("status", HikarinagiStatuses.GOING)
+                    .put("time_to_finish_minutes", 0),
+            )
+        assertEquals(
+            PlayStatusService.HikarinagiStatus(
+                exists = true,
+                status = HikarinagiStatuses.GOING,
+                timeToFinishMinutes = null,
+            ),
+            parseHikarinagiRateStatus(zeroDuration),
         )
 
         val nullStatus = JSONObject()
             .put("success", true)
-            .put("data", JSONObject().put("status", JSONObject.NULL))
+            .put("data", JSONObject().put("status", JSONObject.NULL).put("time_to_finish_minutes", JSONObject.NULL))
         assertEquals(
-            PlayStatusService.HikarinagiStatus(exists = true, status = null),
+            PlayStatusService.HikarinagiStatus(exists = true, status = null, timeToFinishMinutes = null),
             parseHikarinagiRateStatus(nullStatus),
         )
 
@@ -502,10 +529,17 @@ class PlayStatusMappingTest {
     }
 
     @Test
-    fun hikarinagiNonSuccessToErrorSeparates404FromNetwork() {
+    fun hikarinagiNonSuccessToErrorSeparates404ValidationRateLimitFromNetwork() {
         assertEquals(PlayStatusError.HIKARINAGI_SUBJECT_NOT_FOUND, hikarinagiNonSuccessToError(404))
+        assertEquals(PlayStatusError.HIKARINAGI_RATE_LIMITED, hikarinagiNonSuccessToError(429))
+        assertEquals(PlayStatusError.HIKARINAGI_RATE_LIMITED, hikarinagiNonSuccessToError(400, "COMMON_RATE_LIMITED"))
+        assertEquals(PlayStatusError.HIKARINAGI_VALIDATION_FAILED, hikarinagiNonSuccessToError(422))
+        assertEquals(
+            PlayStatusError.HIKARINAGI_VALIDATION_FAILED,
+            hikarinagiNonSuccessToError(400, "COMMON_VALIDATION_FAILED", hasJsonBody = true),
+        )
+        assertEquals(PlayStatusError.HIKARINAGI_NETWORK, hikarinagiNonSuccessToError(422, hasJsonBody = false))
         assertEquals(PlayStatusError.HIKARINAGI_NETWORK, hikarinagiNonSuccessToError(400))
-        assertEquals(PlayStatusError.HIKARINAGI_NETWORK, hikarinagiNonSuccessToError(429))
         assertEquals(PlayStatusError.HIKARINAGI_NETWORK, hikarinagiNonSuccessToError(500))
         assertEquals(PlayStatusError.HIKARINAGI_NETWORK, hikarinagiNonSuccessToError(0))
     }
@@ -553,6 +587,8 @@ class PlayStatusMappingTest {
         assertEquals(PlayStatusError.NEXTMOE_SUBJECT_NOT_FOUND, nextMoeNonSuccessToError(410, "ENTITY_DELETED"))
         assertEquals(PlayStatusError.NEXTMOE_RATE_LIMITED, nextMoeNonSuccessToError(429, "RATE_LIMITED"))
         assertEquals(PlayStatusError.NEXTMOE_RATE_LIMITED, nextMoeNonSuccessToError(429, "QUOTA_EXCEEDED"))
+        assertEquals(PlayStatusError.NEXTMOE_VALIDATION_FAILED, nextMoeNonSuccessToError(422, "VALIDATION_FAILED"))
+        assertEquals(PlayStatusError.NEXTMOE_NETWORK, nextMoeNonSuccessToError(422, null, hasJsonBody = false))
         assertEquals(PlayStatusError.NEXTMOE_NETWORK, nextMoeNonSuccessToError(503, "SERVICE_UNAVAILABLE"))
         assertEquals(PlayStatusError.NEXTMOE_NETWORK, nextMoeNonSuccessToError(0, null))
 
@@ -677,5 +713,148 @@ class PlayStatusMappingTest {
             parseBangumiCollectionStatus(null)
         }
         assertEquals(PlayStatusError.BANGUMI_NETWORK, err.error)
+    }
+
+    @Test
+    fun parseNextMoeWorkRecordCoversFullUnmarkedPlaytimeOnlyAndMalformedBodies() {
+        val full = JSONObject()
+            .put("object", "work_record")
+            .put("work_id", "207379")
+            .put("work_state", JSONObject().put("state", "doing").put("completion", "main"))
+            .put("playtime", JSONObject().put("object", "playtime").put("work_id", "207379").put("minutes", 720))
+            .put("rating", JSONObject.NULL)
+        assertEquals(
+            PlayStatusService.NextMoeStatus(
+                exists = true,
+                state = "doing",
+                completion = "main",
+                playtimeMinutes = 720,
+            ),
+            parseNextMoeWorkRecord(full),
+        )
+
+        val empty = JSONObject()
+            .put("object", "work_record")
+            .put("work_id", "207379")
+            .put("work_state", JSONObject.NULL)
+            .put("playtime", JSONObject.NULL)
+            .put("rating", JSONObject.NULL)
+        assertEquals(
+            PlayStatusService.NextMoeStatus(exists = false, state = null, completion = null, playtimeMinutes = null),
+            parseNextMoeWorkRecord(empty),
+        )
+
+        val playtimeOnlyZero = JSONObject()
+            .put("object", "work_record")
+            .put("work_state", JSONObject.NULL)
+            .put("playtime", JSONObject().put("minutes", 0))
+        assertEquals(
+            PlayStatusService.NextMoeStatus(exists = false, state = null, completion = null, playtimeMinutes = 0),
+            parseNextMoeWorkRecord(playtimeOnlyZero),
+        )
+
+        // 兼容裸 work-state 对象
+        val bareState = JSONObject().put("state", "done").put("completion", "all")
+        assertEquals(
+            PlayStatusService.NextMoeStatus(exists = true, state = "done", completion = "all", playtimeMinutes = null),
+            parseNextMoeWorkRecord(bareState),
+        )
+
+        assertEquals(
+            PlayStatusError.NEXTMOE_NETWORK,
+            assertThrows(PlayStatusException::class.java) { parseNextMoeWorkRecord(null) }.error,
+        )
+        assertEquals(
+            PlayStatusError.NEXTMOE_NETWORK,
+            assertThrows(PlayStatusException::class.java) {
+                parseNextMoeWorkRecord(JSONObject().put("work_state", "bad"))
+            }.error,
+        )
+        assertEquals(
+            PlayStatusError.NEXTMOE_NETWORK,
+            assertThrows(PlayStatusException::class.java) {
+                parseNextMoeWorkRecord(JSONObject().put("playtime", "bad"))
+            }.error,
+        )
+        assertEquals(
+            PlayStatusError.NEXTMOE_NETWORK,
+            assertThrows(PlayStatusException::class.java) {
+                parseNextMoeWorkRecord(JSONObject().put("playtime", JSONObject()))
+            }.error,
+        )
+        // 无 work_state / playtime / state 识别字段的 200 JSON 必须按网络异常抛出，不得伪报未标记
+        assertEquals(
+            PlayStatusError.NEXTMOE_NETWORK,
+            assertThrows(PlayStatusException::class.java) {
+                parseNextMoeWorkRecord(JSONObject())
+            }.error,
+        )
+        assertEquals(
+            PlayStatusError.NEXTMOE_NETWORK,
+            assertThrows(PlayStatusException::class.java) {
+                parseNextMoeWorkRecord(JSONObject().put("message", "maintenance"))
+            }.error,
+        )
+    }
+
+    @Test
+    fun playtimeHelpersValidateBoundsBodiesAndMillisConversion() {
+        assertNull(localPlaytimeMillisToMinutes(0L))
+        assertNull(localPlaytimeMillisToMinutes(-100L))
+        assertEquals(1, localPlaytimeMillisToMinutes(1_000L))
+        assertEquals(1, localPlaytimeMillisToMinutes(59_999L))
+        assertEquals(1, localPlaytimeMillisToMinutes(60_000L))
+        assertEquals(90, localPlaytimeMillisToMinutes(90L * 60_000L + 30_000L))
+
+        // 小数拒绝，精确整数 Double 放行
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", 12.6), "minutes", treatZeroAsNull = false))
+        assertEquals(12, parseOptionalMinutesField(JSONObject().put("minutes", 12.0), "minutes", treatZeroAsNull = false))
+
+        assertEquals(720, JSONObject(buildNextMoePutPlaytimeBody(720)).getInt("minutes"))
+        assertEquals(900, JSONObject(buildHikarinagiPutPlaytimeBody(900)).getInt("time_to_finish_minutes"))
+        assertEquals(0, parseNextMoePlaytimeMinutes(JSONObject().put("minutes", 0)))
+        assertEquals(
+            PlayStatusError.NEXTMOE_NETWORK,
+            assertThrows(PlayStatusException::class.java) {
+                parseNextMoePlaytimeMinutes(JSONObject().put("minutes", -5))
+            }.error,
+        )
+
+        // 新增三个错误码均纳入诊断失败码
+        assertEquals(
+            PlayStatusError.HIKARINAGI_RATE_LIMITED.name,
+            PlayStatusService.diagnosticFailureCode(PlayStatusException(PlayStatusError.HIKARINAGI_RATE_LIMITED)),
+        )
+        assertEquals(
+            PlayStatusError.HIKARINAGI_VALIDATION_FAILED.name,
+            PlayStatusService.diagnosticFailureCode(PlayStatusException(PlayStatusError.HIKARINAGI_VALIDATION_FAILED)),
+        )
+        assertEquals(
+            PlayStatusError.NEXTMOE_VALIDATION_FAILED.name,
+            PlayStatusService.diagnosticFailureCode(PlayStatusException(PlayStatusError.NEXTMOE_VALIDATION_FAILED)),
+        )
+
+        val dummyCtx = object : android.content.ContextWrapper(null) {}
+        assertThrows(IllegalArgumentException::class.java) {
+            PlayStatusService.writeNextMoePlaytime(dummyCtx, "207379", -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PlayStatusService.writeNextMoePlaytime(dummyCtx, "207379", NextMoePlaytimeLimits.MAX_MINUTES + 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PlayStatusService.writeNextMoePlaytime(dummyCtx, "  ", 10)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PlayStatusService.deleteNextMoePlaytime(dummyCtx, "  ")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PlayStatusService.writeHikarinagiPlaytime(dummyCtx, "gal-1", -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PlayStatusService.writeHikarinagiPlaytime(dummyCtx, "gal-1", HikarinagiPlaytimeLimits.MAX_MINUTES + 1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PlayStatusService.writeHikarinagiPlaytime(dummyCtx, "  ", 10)
+        }
     }
 }

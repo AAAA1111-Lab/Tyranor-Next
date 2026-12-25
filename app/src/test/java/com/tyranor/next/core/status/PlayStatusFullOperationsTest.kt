@@ -27,7 +27,7 @@ import org.junit.Test
 /**
  * 游玩状态 HTTP 与绑定链路全量回归：
  * 1. VNDB `verifyVndbToken`、`checkVndbPermissions`、`readVndbStatus`、`writeVndbStatus`（含 401/403/500/会话变更）；
- * 2. NextMoe `readNextMoeStatus`（200 `completion` / 404 `NOT_FOUND` 未标记 / 404 `ENTITY_DELETED` / 410 / 429）；
+ * 2. NextMoe `readNextMoeStatus`（`/v2/me/work-records` 200 `completion`/`playtime` / 200 null 块未标记 / 404 `NOT_FOUND` 与 `ENTITY_DELETED` / 410 / 429）；
  * 3. Hikarinagi `writeHikarinagiStatus`（200 `success=false`）；
  * 4. `bindSubject` / `unbindSubject` 幂等与游戏不在库分支。
  */
@@ -141,20 +141,48 @@ class PlayStatusFullOperationsTest {
             ),
         )
 
-        testHttpRoundTrip = { _, _, _, _ ->
-            HttpJsonResult(200, JSONObject().put("state", "doing").put("completion", "main"))
+        testHttpRoundTrip = { url, _, _, _ ->
+            assertTrue(url.endsWith("/v2/me/work-records/207379"))
+            HttpJsonResult(
+                200,
+                JSONObject()
+                    .put("object", "work_record")
+                    .put("work_id", "207379")
+                    .put("work_state", JSONObject().put("state", "doing").put("completion", "main"))
+                    .put("playtime", JSONObject().put("object", "playtime").put("minutes", 720)),
+            )
         }
         val active = PlayStatusService.readNextMoeStatus(context, "207379")
         assertTrue(active.exists)
         assertEquals("doing", active.state)
         assertEquals("main", active.completion)
+        assertEquals(720, active.playtimeMinutes)
 
         testHttpRoundTrip = { _, _, _, _ ->
-            HttpJsonResult(404, JSONObject().put("code", "NOT_FOUND"))
+            HttpJsonResult(
+                200,
+                JSONObject()
+                    .put("object", "work_record")
+                    .put("work_id", "207379")
+                    .put("work_state", JSONObject.NULL)
+                    .put("playtime", JSONObject.NULL)
+                    .put("rating", JSONObject.NULL),
+            )
         }
         val unmarked = PlayStatusService.readNextMoeStatus(context, "207379")
         assertFalse(unmarked.exists)
         assertNull(unmarked.state)
+        assertNull(unmarked.playtimeMinutes)
+
+        testHttpRoundTrip = { _, _, _, _ ->
+            HttpJsonResult(404, JSONObject().put("code", "NOT_FOUND"))
+        }
+        try {
+            PlayStatusService.readNextMoeStatus(context, "207379")
+            fail("expected NEXTMOE_SUBJECT_NOT_FOUND on work-records 404 NOT_FOUND")
+        } catch (e: PlayStatusException) {
+            assertEquals(PlayStatusError.NEXTMOE_SUBJECT_NOT_FOUND, e.error)
+        }
 
         testHttpRoundTrip = { _, _, _, _ ->
             HttpJsonResult(404, JSONObject().put("code", "ENTITY_DELETED"))

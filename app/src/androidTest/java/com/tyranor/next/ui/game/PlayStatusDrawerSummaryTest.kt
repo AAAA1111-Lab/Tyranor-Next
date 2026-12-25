@@ -78,6 +78,8 @@ class PlayStatusDrawerSummaryTest {
     @Test
     fun playStatusDrawerSummaryAggregatesAllFourSourcesAndMarksCacheability() {
         val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(BangumiAuthStore.saveTokens(context, "bgm_tok", "", 0L))
+        BangumiAuthStore.saveUserIdentity(context, 42L, "alice")
         assertTrue(VndbAuthStore.saveToken(context, "vndb_tok", "u1", "alice", listOf("listread")))
         assertTrue(HikarinagiAuthStore.saveTokens(context, "hika_tok", "hika_ref", future))
         assertTrue(NextMoeAuthStore.saveTokens(context, "nm_tok", "nm_ref", future))
@@ -108,9 +110,20 @@ class PlayStatusDrawerSummaryTest {
                         ),
                     )
                 url.contains("api.hikarinagi.org") ->
-                    HttpJsonResult(200, JSONObject().put("success", true).put("data", JSONObject().put("status", "COMPLETED")))
+                    HttpJsonResult(
+                        200,
+                        JSONObject()
+                            .put("success", true)
+                            .put("data", JSONObject().put("status", "COMPLETED").put("time_to_finish_minutes", 900)),
+                    )
                 url.contains("api.nextmoe.dev") ->
-                    HttpJsonResult(200, JSONObject().put("state", "doing"))
+                    HttpJsonResult(
+                        200,
+                        JSONObject()
+                            .put("object", "work_record")
+                            .put("work_state", JSONObject().put("state", "doing"))
+                            .put("playtime", JSONObject().put("minutes", 720)),
+                    )
                 url.contains("api.bgm.tv") ->
                     // 单条收藏 GET 404（JSON 错误体）= 未收藏（读回独立状态而非错误）
                     HttpJsonResult(404, JSONObject().put("title", "Not Found"))
@@ -129,11 +142,49 @@ class PlayStatusDrawerSummaryTest {
         assertTrue(allOk.cacheable)
         val expected = listOf(
             "VNDB · " + context.getString(R.string.play_status_vndb_playing),
-            "Hikarinagi · " + context.getString(R.string.play_status_hikarinagi_completed),
-            context.getString(R.string.cover_source_nextmoe) + " · " + context.getString(R.string.play_status_nextmoe_doing),
+            "Hikarinagi · " + context.getString(R.string.play_status_hikarinagi_completed) + " · 15h",
+            context.getString(R.string.cover_source_nextmoe) + " · " + context.getString(R.string.play_status_nextmoe_doing) + " · 12h",
             "Bangumi · " + context.getString(R.string.game_play_status_bangumi_not_collected),
         ).joinToString(" · ")
         assertEquals(expected, allOk.line)
+
+        // 无时长（0 / null）不附加时长段；不足 60 分钟按本地化分钟格式展示
+        testHttpRoundTrip = { url, _, _, _ ->
+            when {
+                url.contains("api.hikarinagi.org") ->
+                    HttpJsonResult(
+                        200,
+                        JSONObject()
+                            .put("success", true)
+                            .put("data", JSONObject().put("status", "COMPLETED").put("time_to_finish_minutes", 0)),
+                    )
+                url.contains("api.nextmoe.dev") ->
+                    HttpJsonResult(
+                        200,
+                        JSONObject()
+                            .put("object", "work_record")
+                            .put("work_state", JSONObject().put("state", "doing"))
+                            .put("playtime", JSONObject().put("minutes", 45)),
+                    )
+                else -> HttpJsonResult(404, null)
+            }
+        }
+        val shortAndEmpty = playStatusDrawerSummary(
+            context = context,
+            game = game,
+            bangumiAuthorized = false,
+            vndbAuthorized = false,
+            hikarinagiAuthorized = true,
+            nextmoeAuthorized = true,
+        )
+        assertTrue(shortAndEmpty.cacheable)
+        val expectedShortAndEmpty = listOf(
+            "Hikarinagi · " + context.getString(R.string.play_status_hikarinagi_completed),
+            context.getString(R.string.cover_source_nextmoe) + " · " +
+                context.getString(R.string.play_status_nextmoe_doing) + " · " +
+                context.getString(R.string.game_shelf_minutes, 45),
+        ).joinToString(" · ")
+        assertEquals(expectedShortAndEmpty, shortAndEmpty.line)
 
         testHttpRoundTrip = { url, _, _, _ ->
             when {

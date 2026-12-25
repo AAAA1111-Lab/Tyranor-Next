@@ -458,7 +458,7 @@ _Avoid_: 二段选择、多图选择
 _Avoid_: 关联、绑定（泛指 UI 控件绑定）
 
 **游玩状态（同步）（Play Status Sync）**:
-用户手动触发的远端游玩状态操作：对 VNDB、Hikarinagi、未萌NextMoe 与 Bangumi 四源均支持远端状态回读与显式写入（Bangumi 经 `GET /v0/users/{username}/collections/{subject_id}` 单条收藏读回，404 归一「未收藏」，读 401/403 与写路径分位处理；条目绑定四源共用）。
+用户手动触发的远端游玩状态与游玩时长操作：对 VNDB、Hikarinagi、未萌NextMoe 与 Bangumi 四源支持远端状态回读与显式写入（条目绑定四源共用），并对开放对应接口的未萌NextMoe（累计游玩时长与清除本应用上报）与 Hikarinagi（通关耗时）支持时长读回与显式写入，不自动覆盖本地时长统计。
 _Avoid_: 进度同步（各站均无逐章进度概念）、成就同步
 
 **封面缓存（CoverImageCache / CoverThumbnailLoader）**:

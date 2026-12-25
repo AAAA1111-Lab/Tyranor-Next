@@ -21,6 +21,7 @@ BOOK_ONLY_FILES = (
     "ui/game/ShelfBookReaderPages.kt",
     "ui/game/GameQuickActionsDialog.kt",
     "ui/game/PlayStatusDialog.kt",
+    "ui/game/PlaytimeSyncDialog.kt",
     "ui/game/ArtemisPatchChoiceDialog.kt",
     "ui/game/RpgSaveFormatDialog.kt",
     "ui/game/GameShortcutCropDialog.kt",

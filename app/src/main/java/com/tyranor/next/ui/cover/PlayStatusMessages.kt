@@ -14,6 +14,8 @@ internal fun PlayStatusError.playStatusErrorResource(): Int = when (this) {
     PlayStatusError.HIKARINAGI_TOKEN_EXPIRED -> R.string.auth_hikarinagi_expired
     PlayStatusError.HIKARINAGI_TOKEN_PERMISSION -> R.string.play_error_hikarinagi_token_permission
     PlayStatusError.HIKARINAGI_SUBJECT_NOT_FOUND -> R.string.play_error_hikarinagi_not_found
+    PlayStatusError.HIKARINAGI_RATE_LIMITED -> R.string.play_error_hikarinagi_rate_limited
+    PlayStatusError.HIKARINAGI_VALIDATION_FAILED -> R.string.play_error_hikarinagi_validation_failed
     PlayStatusError.HIKARINAGI_NETWORK -> R.string.play_error_hikarinagi_network
     PlayStatusError.BANGUMI_AUTH_MISSING -> R.string.play_error_bangumi_auth_missing
     PlayStatusError.BANGUMI_TOKEN_EXPIRED -> R.string.auth_bangumi_expired
@@ -30,6 +32,7 @@ internal fun PlayStatusError.playStatusErrorResource(): Int = when (this) {
     PlayStatusError.NEXTMOE_TOKEN_PERMISSION -> R.string.play_error_nextmoe_token_permission
     PlayStatusError.NEXTMOE_SUBJECT_NOT_FOUND -> R.string.play_error_nextmoe_not_found
     PlayStatusError.NEXTMOE_RATE_LIMITED -> R.string.play_error_nextmoe_rate_limited
+    PlayStatusError.NEXTMOE_VALIDATION_FAILED -> R.string.play_error_nextmoe_validation_failed
     PlayStatusError.NEXTMOE_NETWORK -> R.string.play_error_nextmoe_network
     PlayStatusError.AUTH_SESSION_CHANGED -> R.string.play_error_auth_session_changed
     PlayStatusError.UNKNOWN -> R.string.play_error_unknown

@@ -156,3 +156,9 @@ fun playtimeHoursMinutes(millis: Long): Pair<Long, Int> {
     val minutes = (millis / 60_000L).coerceAtLeast(1L)
     return minutes / 60L to (minutes % 60L).toInt()
 }
+
+/** 本地统计毫秒数换算为正分钟数（不足 1 分钟但 > 0 按 1 分钟，与 [playtimeHoursMinutes] 同口径）。 */
+fun localPlaytimeMillisToMinutes(millis: Long): Int? {
+    if (millis <= 0L) return null
+    return (millis / 60_000L).coerceAtLeast(1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+}

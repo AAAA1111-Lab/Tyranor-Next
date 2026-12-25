@@ -84,6 +84,32 @@ internal object NextMoeCompletions {
     val ALL = setOf("one_route", "main", "all")
 }
 
+/** 未萌 NextMoe 游玩时长范围（PutPlaytimeInputBody.minutes：0–60000 分钟，上限 1000 小时）。 */
+object NextMoePlaytimeLimits {
+    const val MIN_MINUTES = 0
+    const val MAX_MINUTES = 60_000
+}
+
+/** Hikarinagi 通关耗时输入范围（单位：分钟；服务端额外业务约束由 422 分档反馈）。 */
+object HikarinagiPlaytimeLimits {
+    const val MIN_MINUTES = 0
+    const val MAX_MINUTES = 600_000
+}
+
+/** 纯映射（JVM 可测）：解析 JSON 中的可选非负整数分钟字段；小数、非法或超范围返回 null。 */
+internal fun parseOptionalMinutesField(
+    json: JSONObject,
+    key: String,
+    treatZeroAsNull: Boolean,
+): Int? {
+    if (!json.has(key) || json.isNull(key)) return null
+    val raw = json.opt(key) as? Number ?: return null
+    val value = raw.toDouble()
+    if (!value.isFinite() || value < 0.0 || value > Int.MAX_VALUE.toDouble() || value % 1.0 != 0.0) return null
+    val minutes = value.toInt()
+    return if (treatZeroAsNull && minutes == 0) null else minutes
+}
+
 /** 纯映射（JVM 可测）：VNDB 写入某标签时需要显式 unset 的其余互斥标签。 */
 internal fun vndbLabelsToUnset(label: Int): List<Int> =
     VndbLabels.ALL.filter { it != label }
@@ -222,12 +248,22 @@ internal fun isHikarinagiStatus(status: String?): Boolean = status in Hikarinagi
 
 /**
  * 纯映射（JVM 可测）：Hikarinagi 非 2xx 且非 401/403 HTTP 状态码 → 类型化错误分档（BK-39）。
- * 实测写接口对不存在条目返回 HTTP 404（`err=GALGAME_NOT_FOUND`），归为条目不存在提示重绑，
- * 避免与网络/服务故障混同；其余非 2xx 回退网络档。
+ * 429 / `COMMON_RATE_LIMITED` 独立限流档；422 / `COMMON_VALIDATION_FAILED` 且带 JSON 体分档校验失败；
+ * 404 且带 JSON 体（`GALGAME_NOT_FOUND` / `COMMON_NOT_FOUND`）归为条目不存在提示重绑；
+ * 非 JSON 响应与其余非 2xx 回退网络档。
  */
-internal fun hikarinagiNonSuccessToError(status: Int, hasJsonBody: Boolean = true): PlayStatusError = when (status) {
+internal fun hikarinagiNonSuccessToError(
+    status: Int,
+    errorCode: String? = null,
+    hasJsonBody: Boolean = true,
+): PlayStatusError = when {
+    status == 429 || errorCode == "COMMON_RATE_LIMITED" ->
+        PlayStatusError.HIKARINAGI_RATE_LIMITED
+    status == 422 || errorCode == "COMMON_VALIDATION_FAILED" ->
+        if (hasJsonBody) PlayStatusError.HIKARINAGI_VALIDATION_FAILED else PlayStatusError.HIKARINAGI_NETWORK
     // 非 JSON 404（CDN/反代 HTML 页）归为网络故障，不得误报条目不存在
-    404 -> if (hasJsonBody) PlayStatusError.HIKARINAGI_SUBJECT_NOT_FOUND else PlayStatusError.HIKARINAGI_NETWORK
+    status == 404 ->
+        if (hasJsonBody) PlayStatusError.HIKARINAGI_SUBJECT_NOT_FOUND else PlayStatusError.HIKARINAGI_NETWORK
     else -> PlayStatusError.HIKARINAGI_NETWORK
 }
 
@@ -257,6 +293,8 @@ internal fun nextMoeNonSuccessToError(
 ): PlayStatusError = when {
     status == 429 || problemCode == "RATE_LIMITED" || problemCode == "QUOTA_EXCEEDED" ->
         PlayStatusError.NEXTMOE_RATE_LIMITED
+    status == 422 || problemCode == "VALIDATION_FAILED" ->
+        if (hasJsonBody) PlayStatusError.NEXTMOE_VALIDATION_FAILED else PlayStatusError.NEXTMOE_NETWORK
     // 非 JSON 404（CDN/反代 HTML 页）归为网络故障，不得误报条目不存在
     status == 404 ->
         if (hasJsonBody) PlayStatusError.NEXTMOE_SUBJECT_NOT_FOUND else PlayStatusError.NEXTMOE_NETWORK
@@ -276,6 +314,51 @@ internal fun parseNextMoeWorkState(json: JSONObject?): PlayStatusService.NextMoe
     return PlayStatusService.NextMoeStatus(exists = state != null, state = state, completion = completion)
 }
 
+internal fun parseNextMoePlaytimeMinutes(json: JSONObject?): Int {
+    val payload = json
+        ?: throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "playtime read non-json body")
+    return parseOptionalMinutesField(payload, "minutes", treatZeroAsNull = false)
+        ?: throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "playtime missing minutes")
+}
+
+/**
+ * 纯映射（JVM 可测）：未萌 NextMoe `GET /v2/me/work-records/{work_id}` 2xx 响应体 → 状态 + 时长。
+ * 无任何记录时接口仍返回 200 且 `work_state` / `playtime` 为 null；任一非 null 块类型非法按网络档抛出。
+ * 兼容直接传入裸 work-state 对象（`state` 在顶层且无 `work_state`/`playtime` 包装键）。
+ */
+internal fun parseNextMoeWorkRecord(json: JSONObject?): PlayStatusService.NextMoeStatus {
+    val payload = json
+        ?: throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "work record read non-json body")
+    val isRecordShape = payload.optNonBlankString("object") == "work_record" ||
+        payload.has("work_state") ||
+        payload.has("playtime")
+    if (!isRecordShape && payload.has("state")) {
+        return parseNextMoeWorkState(payload)
+    }
+    if (!isRecordShape) {
+        throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "work record unexpected shape")
+    }
+    val workStateObj = when {
+        !payload.has("work_state") || payload.isNull("work_state") -> null
+        else -> payload.optJSONObject("work_state")
+            ?: throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "work record invalid work_state")
+    }
+    val playtimeObj = when {
+        !payload.has("playtime") || payload.isNull("playtime") -> null
+        else -> payload.optJSONObject("playtime")
+            ?: throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "work record invalid playtime")
+    }
+    val state = workStateObj?.optNonBlankString("state")
+    val completion = workStateObj?.optNonBlankString("completion")
+    val playtimeMinutes = playtimeObj?.let { parseNextMoePlaytimeMinutes(it) }
+    return PlayStatusService.NextMoeStatus(
+        exists = state != null,
+        state = state,
+        completion = completion,
+        playtimeMinutes = playtimeMinutes,
+    )
+}
+
 internal fun buildNextMoePutWorkStateBody(state: String, preservedCompletion: String? = null): String {
     val body = JSONObject().put("state", state)
     if (state != NextMoeWorkStates.WISH && preservedCompletion in NextMoeCompletions.ALL) {
@@ -284,10 +367,17 @@ internal fun buildNextMoePutWorkStateBody(state: String, preservedCompletion: St
     return body.toString()
 }
 
+internal fun buildNextMoePutPlaytimeBody(minutes: Int): String =
+    JSONObject().put("minutes", minutes).toString()
+
+internal fun buildHikarinagiPutPlaytimeBody(minutes: Int): String =
+    JSONObject().put("time_to_finish_minutes", minutes).toString()
+
 /**
- * 纯映射（JVM 可测）：Hikarinagi `GET /v3/user/me/rates/galgames/{id}` 2xx 响应体 → 状态。
+ * 纯映射（JVM 可测）：Hikarinagi `GET /v3/user/me/rates/galgames/{id}` 2xx 响应体 → 状态与通关耗时。
  * 实测未评分条目返回 HTTP 200 且 `{"success":true,"data":null}`（而非 404）；
- * `success=true` 且 `data` 缺失或为 null 归一为未标记（`exists=false, status=null`），
+ * `success=true` 且 `data` 缺失或为 null 归一为未标记（`exists=false, status=null, timeToFinishMinutes=null`），
+ * `time_to_finish_minutes` 缺失、null 或 ≤ 0 归一为 null；
  * 仅当 `success=false` 或非 null `data` 非对象/响应非 JSON 时按网络档抛出。
  */
 internal fun parseHikarinagiRateStatus(json: JSONObject?): PlayStatusService.HikarinagiStatus {
@@ -297,12 +387,17 @@ internal fun parseHikarinagiRateStatus(json: JSONObject?): PlayStatusService.Hik
         throw PlayStatusException(PlayStatusError.HIKARINAGI_NETWORK, "rate read success=false")
     }
     if (!payload.has("data") || payload.isNull("data")) {
-        return PlayStatusService.HikarinagiStatus(exists = false, status = null)
+        return PlayStatusService.HikarinagiStatus(exists = false, status = null, timeToFinishMinutes = null)
     }
     val data = payload.optJSONObject("data")
         ?: throw PlayStatusException(PlayStatusError.HIKARINAGI_NETWORK, "rate read invalid data")
     val status = data.optNonBlankString("status")
-    return PlayStatusService.HikarinagiStatus(exists = true, status = status)
+    val timeToFinishMinutes = parseOptionalMinutesField(data, "time_to_finish_minutes", treatZeroAsNull = true)
+    return PlayStatusService.HikarinagiStatus(
+        exists = true,
+        status = status,
+        timeToFinishMinutes = timeToFinishMinutes,
+    )
 }
 
 /**
@@ -343,18 +438,21 @@ internal fun unbindSubjectTransform(source: String, current: ScanGame): ScanGame
 }
 
 /**
- * 游玩状态读写（Bangumi 收藏、VNDB ulist、Hikarinagi 评分与未萌 NextMoe 作品状态）。请求全部为阻塞 IO，
- * 须在 Dispatchers.IO 调用；失败抛 [PlayStatusException]，文案由 UI 映射。
+ * 游玩状态与游玩时长读写（Bangumi 收藏、VNDB ulist、Hikarinagi 评分/通关耗时与未萌 NextMoe
+ * 作品记录/游玩时长）。请求全部为阻塞 IO，须在 Dispatchers.IO 调用；失败抛 [PlayStatusException]，
+ * 文案由 UI 映射。
  *
  * 每次写入都是用户显式操作：写入会出现在站点的公开主页（VNDB 预置标签无私有选项），
- * 不做任何自动状态推送。
+ * 不做任何自动状态或时长推送。
  */
 object PlayStatusService {
     // 失败排障埋点 tag（adb logcat -s PlayStatus，记录 HTTP 状态码与端点，不含令牌）
     // 引用 PlayStatusErrors.PLAY_STATUS_LOG_TAG 单一事实源（BK-76），不再私有复制
 
     private const val HIKARINAGI_RATE_GALGAME_BASE = "https://api.hikarinagi.org/v3/user/me/rates/galgames/"
+    private const val NEXTMOE_WORK_RECORD_BASE = "https://api.nextmoe.dev/v2/me/work-records/"
     private const val NEXTMOE_WORK_STATE_BASE = "https://api.nextmoe.dev/v2/me/work-states/"
+    private const val NEXTMOE_PLAYTIME_BASE = "https://api.nextmoe.dev/v2/me/playtimes/"
     private const val BANGUMI_COLLECTION_BASE = "https://api.bgm.tv/v0/users/-/collections/"
     // 读回基址：GET /v0/users/{username}/collections/{subject_id} 的 username 参数不接受
     // `me`/`-` 通配，且官方 spec 明确「设置了用户名之后无法使用 UID」（与
@@ -390,13 +488,17 @@ object PlayStatusService {
         /** false 表示远端尚未记录该条目（GET 返回 200 且 data 为 null）。 */
         val exists: Boolean,
         val status: String?,
+        /** 通关耗时（单位：分钟）；null 表示远端未记录或为 0。 */
+        val timeToFinishMinutes: Int? = null,
     )
 
     data class NextMoeStatus(
-        /** false 表示远端尚未记录该条目（GET 404 NOT_FOUND）。 */
+        /** false 表示远端尚未记录该条目状态（work_state 为 null）。 */
         val exists: Boolean,
         val state: String?,
         val completion: String? = null,
+        /** 远端游玩时长（各应用上报中的最大分钟数）；null 表示尚无时长上报。 */
+        val playtimeMinutes: Int? = null,
     )
 
     data class BangumiStatus(
@@ -502,15 +604,21 @@ object PlayStatusService {
         return parsed
     }
 
+    /**
+     * 未萌 NextMoe 单作记录读回：`GET /v2/me/work-records/{work_id}`（官方文档明确仅需用户令牌，
+     * 无需额外 scope），一次请求同时返回游玩状态（`work_state`）与聚合游玩时长（`playtime`）。
+     * 无记录时服务端返回 200 且对应块为 null；404 / 410 表示作品不存在、已合并或已删除，
+     * 按 [PlayStatusError.NEXTMOE_SUBJECT_NOT_FOUND] 分档。
+     */
     fun readNextMoeStatus(context: Context, workId: String): NextMoeStatus {
         return AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "READ", ::diagnosticFailureCode) {
             val id = workId.trim()
             require(id.isNotEmpty()) { "invalid nextmoe work id" }
             val (json, token) = nextMoeRequestWithToken(
                 context,
-                "$NEXTMOE_WORK_STATE_BASE${id.urlEncodePathSegment()}",
+                "$NEXTMOE_WORK_RECORD_BASE${id.urlEncodePathSegment()}",
                 method = "GET",
-                treatNotFoundAsNull = true,
+                treatNotFoundAsNull = false,
                 recordAuthError = true,
             )
             finishNextMoeStatusRead(context, token, json)
@@ -522,7 +630,7 @@ object PlayStatusService {
         token: String,
         json: JSONObject?,
     ): NextMoeStatus {
-        val parsed = if (json == null) NextMoeStatus(exists = false, state = null, completion = null) else parseNextMoeWorkState(json)
+        val parsed = parseNextMoeWorkRecord(json)
         NextMoeAuthStore.clearLastErrorIfAccessTokenMatches(context, token)
         NextMoeAuthStore.clearPermissionErrorIfAccessTokenMatches(context, token)
         return parsed
@@ -673,6 +781,7 @@ object PlayStatusService {
 
     /**
      * Hikarinagi：PUT /v3/user/me/rates/galgames/{id}，body 全可选、只传 status。写失败不回写授权态。
+     * 若响应包含 `data` 对象则解析并返回服务端权威记录（含最新 `time_to_finish_minutes`），缺省返回 null。
      * 成功侧（2xx）不同步清 lastError（BK-23）：写后开抽屉/回读会经读路径「成功即清」补清
      * （[readHikarinagiStatus]），写路径保持与「写失败不回写授权态」同侧的单侧约束，不触碰授权态。
      */
@@ -681,8 +790,8 @@ object PlayStatusService {
         galgameId: String,
         status: String,
         expectedSessionEpoch: Long? = null,
-    ) {
-        AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "WRITE", ::diagnosticFailureCode) {
+    ): HikarinagiStatus? {
+        return AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "WRITE", ::diagnosticFailureCode) {
             require(isHikarinagiStatus(status)) { "invalid hikarinagi status: $status" }
             val id = galgameId.trim()
             require(id.isNotEmpty()) { "invalid hikarinagi galgame id" }
@@ -697,12 +806,57 @@ object PlayStatusService {
             if (!json.optBoolean("success", false)) {
                 throw PlayStatusException(PlayStatusError.HIKARINAGI_NETWORK, "rate write invalid response")
             }
+            if (json.has("data") && !json.isNull("data")) {
+                parseHikarinagiRateStatus(json)
+            } else {
+                null
+            }
+        }
+    }
+
+    /**
+     * Hikarinagi：PUT /v3/user/me/rates/galgames/{id}，仅提交 `time_to_finish_minutes`（局部更新，
+     * 服务端保留既有 status 与评分）。写失败不回写授权态；成功时解析返回的最新记录。
+     */
+    fun writeHikarinagiPlaytime(
+        context: Context,
+        galgameId: String,
+        minutes: Int,
+        expectedSessionEpoch: Long? = null,
+    ): HikarinagiStatus {
+        return AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "WRITE", ::diagnosticFailureCode) {
+            require(minutes in HikarinagiPlaytimeLimits.MIN_MINUTES..HikarinagiPlaytimeLimits.MAX_MINUTES) {
+                "invalid hikarinagi playtime minutes: $minutes"
+            }
+            val id = galgameId.trim()
+            require(id.isNotEmpty()) { "invalid hikarinagi galgame id" }
+            val json = hikarinagiRequest(
+                context,
+                "$HIKARINAGI_RATE_GALGAME_BASE${id.urlEncodePathSegment()}",
+                method = "PUT",
+                body = buildHikarinagiPutPlaytimeBody(minutes),
+                recordAuthError = false,
+                expectedSessionEpoch = expectedSessionEpoch,
+            )
+            if (!json.optBoolean("success", false)) {
+                throw PlayStatusException(PlayStatusError.HIKARINAGI_NETWORK, "rate playtime write invalid response")
+            }
+            if (json.has("data") && !json.isNull("data")) {
+                parseHikarinagiRateStatus(json)
+            } else {
+                HikarinagiStatus(
+                    exists = true,
+                    status = null,
+                    timeToFinishMinutes = minutes.takeIf { it > 0 },
+                )
+            }
         }
     }
 
     /**
      * 未萌 NextMoe：PUT /v2/me/work-states/{work_id}。天然幂等；写失败不回写授权态。
      * 仅在目标状态不为 `wish` 且已有合法 completion 时透传 [preservedCompletion]，避免误清网页端完成度。
+     * 不走 `PUT /v2/me/work-records/{work_id}`，以免整包替换误删游玩时长或评分。
      */
     fun writeNextMoeStatus(
         context: Context,
@@ -723,6 +877,65 @@ object PlayStatusService {
                 treatNotFoundAsNull = false,
                 recordAuthError = false,
                 requireJsonBody = false,
+                expectedSessionEpoch = expectedSessionEpoch,
+            )
+        }
+    }
+
+    /**
+     * 未萌 NextMoe：PUT /v2/me/playtimes/{work_id}，覆盖本应用的累计游玩分钟数（0–60000，天然幂等；
+     * 仅需用户令牌、无需额外 scope）。200 响应须为含合法 `minutes` 的 JSON，204 放行空体；
+     * 拒绝 200 HTML 劫持页或畸形 JSON。不影响游玩状态、评分及其他应用上报行；写失败不回写授权态。
+     */
+    fun writeNextMoePlaytime(
+        context: Context,
+        workId: String,
+        minutes: Int,
+        expectedSessionEpoch: Long? = null,
+    ): Int {
+        return AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "WRITE", ::diagnosticFailureCode) {
+            require(minutes in NextMoePlaytimeLimits.MIN_MINUTES..NextMoePlaytimeLimits.MAX_MINUTES) {
+                "invalid nextmoe playtime minutes: $minutes"
+            }
+            val id = workId.trim()
+            require(id.isNotEmpty()) { "invalid nextmoe work id" }
+            val (json, _) = nextMoeRequestWithToken(
+                context,
+                "$NEXTMOE_PLAYTIME_BASE${id.urlEncodePathSegment()}",
+                method = "PUT",
+                body = buildNextMoePutPlaytimeBody(minutes),
+                treatNotFoundAsNull = false,
+                recordAuthError = false,
+                requireJsonBody = true,
+                allowNoContent204 = true,
+                expectedSessionEpoch = expectedSessionEpoch,
+            )
+            if (json == null) minutes else parseNextMoePlaytimeMinutes(json)
+        }
+    }
+
+    /**
+     * 未萌 NextMoe：DELETE /v2/me/playtimes/{work_id}，仅删除本应用对该作品的时长上报行
+     * （其他应用的上报不受影响，服务端通常返回 204 无响应体）；若本应用从未上报而服务端返回
+     * 404 JSON `NOT_FOUND`，按幂等已清除处理（不误报条目不存在）；`ENTITY_DELETED` /
+     * `ENTITY_MERGED` / 410 仍归为条目不存在；拒绝 200 非 JSON 劫持页。写失败不回写授权态。
+     */
+    fun deleteNextMoePlaytime(
+        context: Context,
+        workId: String,
+        expectedSessionEpoch: Long? = null,
+    ) {
+        AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "DELETE", ::diagnosticFailureCode) {
+            val id = workId.trim()
+            require(id.isNotEmpty()) { "invalid nextmoe work id" }
+            nextMoeRequestWithToken(
+                context,
+                "$NEXTMOE_PLAYTIME_BASE${id.urlEncodePathSegment()}",
+                method = "DELETE",
+                treatNotFoundAsNull = true,
+                recordAuthError = false,
+                requireJsonBody = true,
+                allowNoContent204 = true,
                 expectedSessionEpoch = expectedSessionEpoch,
             )
         }
@@ -1153,9 +1366,15 @@ object PlayStatusService {
             throw PlayStatusException(PlayStatusError.HIKARINAGI_TOKEN_PERMISSION)
         }
         if (result.status !in 200..299) {
+            val errorCode = result.json?.optJSONObject("error")?.optNonBlankString("code")
+                ?: result.json?.optNonBlankString("err")
             throw PlayStatusException(
-                hikarinagiNonSuccessToError(result.status, hasJsonBody = result.json != null),
-                "status=${result.status}",
+                hikarinagiNonSuccessToError(
+                    result.status,
+                    errorCode = errorCode,
+                    hasJsonBody = result.json != null,
+                ),
+                "status=${result.status} code=$errorCode",
             )
         }
         val json = result.json
@@ -1171,6 +1390,7 @@ object PlayStatusService {
         treatNotFoundAsNull: Boolean = false,
         recordAuthError: Boolean = true,
         requireJsonBody: Boolean = true,
+        allowNoContent204: Boolean = false,
         expectedSessionEpoch: Long? = null,
     ): Pair<JSONObject?, String> {
         val activeToken = resolveOAuthRequestToken(
@@ -1220,9 +1440,9 @@ object PlayStatusService {
                 "status=${result.status} code=$problemCode",
             )
         }
-        // GET /v2/me/work-states/{work_id} 对从未设置过状态的用户返回 404 JSON NOT_FOUND
-        // （归一「未标记」）；非 JSON 404（CDN/反代错误页）与 404 ENTITY_MERGED / ENTITY_DELETED
-        // 不得误判为「未标记」，按条目不存在/网络档分档抛出
+        // 当调用方允许将 404 JSON NOT_FOUND 归一为 null（例如 DELETE /v2/me/playtimes/{work_id}
+        // 本应用无上报行时的幂等删除）时放行；非 JSON 404（CDN/反代错误页）与 404 ENTITY_MERGED /
+        // ENTITY_DELETED 仍按网络档或条目不存在分档抛出
         if (treatNotFoundAsNull && isNextMoeNotFoundUnmarked(result.status, result.json, problemCode)) {
             return null to activeToken
         }
@@ -1231,6 +1451,9 @@ object PlayStatusService {
                 nextMoeNonSuccessToError(result.status, problemCode, hasJsonBody = result.json != null),
                 "status=${result.status} code=$problemCode",
             )
+        }
+        if (allowNoContent204 && result.status == 204) {
+            return null to activeToken
         }
         if (requireJsonBody && result.json == null) {
             throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "non-json body")

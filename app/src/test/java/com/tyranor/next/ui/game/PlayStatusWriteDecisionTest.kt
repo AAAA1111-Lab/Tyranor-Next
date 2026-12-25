@@ -391,17 +391,25 @@ class PlayStatusWriteDecisionTest {
         NextMoeAuthStore.markNeedsReauth(context, NextMoeAuthError.EXPIRED.name)
         NextMoeAuthStore.markPermissionDenied(context, NextMoeAuthError.PERMISSION.name)
 
-        val okJson = JSONObject().put("state", NextMoeWorkStates.DOING).put("completion", "one_route")
+        val okJson = JSONObject()
+            .put("object", "work_record")
+            .put("work_state", JSONObject().put("state", NextMoeWorkStates.DOING).put("completion", "one_route"))
+            .put("playtime", JSONObject().put("minutes", 180))
+        val emptyJson = JSONObject()
+            .put("object", "work_record")
+            .put("work_state", JSONObject.NULL)
+            .put("playtime", JSONObject.NULL)
         PlayStatusService.finishNextMoeStatusRead(context, "nm_tok_old", okJson)
         assertTrue(NextMoeAuthStore.getStatus(context).needsReauth)
         assertTrue(NextMoeAuthStore.getStatus(context).permissionDenied)
 
-        PlayStatusService.finishNextMoeStatusRead(context, "nm_tok_old", null)
+        PlayStatusService.finishNextMoeStatusRead(context, "nm_tok_old", emptyJson)
         assertTrue(NextMoeAuthStore.getStatus(context).needsReauth)
         assertTrue(NextMoeAuthStore.getStatus(context).permissionDenied)
 
-        val notFound = PlayStatusService.finishNextMoeStatusRead(context, "nm_tok_new", null)
+        val notFound = PlayStatusService.finishNextMoeStatusRead(context, "nm_tok_new", emptyJson)
         assertFalse(notFound.exists)
+        assertNull(notFound.playtimeMinutes)
         assertFalse(NextMoeAuthStore.getStatus(context).needsReauth)
         assertFalse(NextMoeAuthStore.getStatus(context).permissionDenied)
 
@@ -411,8 +419,68 @@ class PlayStatusWriteDecisionTest {
         assertTrue(loaded.exists)
         assertEquals(NextMoeWorkStates.DOING, loaded.state)
         assertEquals("one_route", loaded.completion)
+        assertEquals(180, loaded.playtimeMinutes)
         assertFalse(NextMoeAuthStore.getStatus(context).needsReauth)
         assertFalse(NextMoeAuthStore.getStatus(context).permissionDenied)
+    }
+
+    @Test
+    fun playtimeInputParsingAndSubDialogReconciliationValidateBounds() {
+        assertEquals(0, parsePlaytimeMinutesInput("0", 0, 60_000))
+        assertEquals(720, parsePlaytimeMinutesInput(" 720 ", 0, 60_000))
+        assertEquals(60_000, parsePlaytimeMinutesInput("60000", 0, 60_000))
+        assertNull(parsePlaytimeMinutesInput("", 0, 60_000))
+        assertNull(parsePlaytimeMinutesInput("-50", 0, 60_000))
+        assertNull(parsePlaytimeMinutesInput("12.5", 0, 60_000))
+        assertNull(parsePlaytimeMinutesInput("1:30", 0, 60_000))
+        assertNull(parsePlaytimeMinutesInput("１２３", 0, 60_000))
+        assertNull(parsePlaytimeMinutesInput("60001", 0, 60_000))
+        assertNull(parsePlaytimeMinutesInput("00123456", 0, 60_000))
+        assertNull(parsePlaytimeMinutesInput("99999999999999999999", 0, 60_000))
+
+        assertTrue(supportsPlaytimeSync(AppSettingsStore.COVER_SOURCE_NEXTMOE))
+        assertTrue(supportsPlaytimeSync(AppSettingsStore.COVER_SOURCE_HIKARINAGI))
+        assertFalse(supportsPlaytimeSync(AppSettingsStore.COVER_SOURCE_BANGUMI))
+        assertFalse(supportsPlaytimeSync(AppSettingsStore.COVER_SOURCE_VNDB))
+
+        val boundGame = baseGame.copy(nextmoeId = "207379", hikarinagiId = "hkn-1", bangumiId = "4154")
+        assertEquals(
+            AppSettingsStore.COVER_SOURCE_NEXTMOE,
+            reconcilePlayStatusPlaytimeSource(
+                boundGame,
+                pickSource = AppSettingsStore.COVER_SOURCE_NEXTMOE,
+                playtimeSource = AppSettingsStore.COVER_SOURCE_NEXTMOE,
+            ),
+        )
+        // 二级弹窗关闭或切换来源时，三级时长弹窗同步失效
+        assertNull(
+            reconcilePlayStatusPlaytimeSource(
+                boundGame,
+                pickSource = null,
+                playtimeSource = AppSettingsStore.COVER_SOURCE_NEXTMOE,
+            ),
+        )
+        assertNull(
+            reconcilePlayStatusPlaytimeSource(
+                boundGame,
+                pickSource = AppSettingsStore.COVER_SOURCE_HIKARINAGI,
+                playtimeSource = AppSettingsStore.COVER_SOURCE_NEXTMOE,
+            ),
+        )
+        assertNull(
+            reconcilePlayStatusPlaytimeSource(
+                boundGame,
+                pickSource = AppSettingsStore.COVER_SOURCE_BANGUMI,
+                playtimeSource = AppSettingsStore.COVER_SOURCE_BANGUMI,
+            ),
+        )
+        assertNull(
+            reconcilePlayStatusPlaytimeSource(
+                baseGame.copy(nextmoeId = null),
+                pickSource = AppSettingsStore.COVER_SOURCE_NEXTMOE,
+                playtimeSource = AppSettingsStore.COVER_SOURCE_NEXTMOE,
+            ),
+        )
     }
 
     @Test
