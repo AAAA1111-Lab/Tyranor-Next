@@ -128,7 +128,7 @@ class BuiltinEthornellContractDeviceTest {
         val adapter = BuiltinEngineRegistry.migrated.getValue(EngineType.ETHORNELL)
         val base = resolveSettings(game, gameDir.absolutePath)
 
-        for (nls in listOf("", "sjis", "gbk", "日本語")) {
+        for (nls in listOf("", "auto", "utf8", "gbk", "big5", "sjis", "日本語")) {
             val intent = adapter.buildIntent(app, gameDir.absolutePath, game, base.copy(ethornellNls = nls))
             assertTrue("nls key must stay present for [$nls]", intent.hasExtra(LaunchContract.ETHORNELL_NLS))
             assertEquals(nls, intent.getStringExtra(LaunchContract.ETHORNELL_NLS))

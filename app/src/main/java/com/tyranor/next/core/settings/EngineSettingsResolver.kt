@@ -535,7 +535,7 @@ data class ResolvedEngineSettings(
     val fbNls: String,
     /** FVP 生效文本编码（sjis/gbk/utf8；创建引擎时固定，改动需重启本局）。 */
     val fvpNls: String,
-    /** Graphics text only, sjis/gbk; resource names and UI locale are independent. */
+    /** Scenario encoding (auto or a manual code page). Resource names and UI locale are independent. */
     val ethornellNls: String,
     val ethornellTextHidpi: Boolean,
     /** Empty = engine fallback; nonempty paths must pass the private-font launch preflight. */

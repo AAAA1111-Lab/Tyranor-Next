@@ -230,6 +230,7 @@ object NativeRuntimePack {
         val stamp = installStamp(app).orEmpty()
         // 升级或整包回退时，即使安装时间和版本相同也不能复用同名的旧运行库。
         return when (packId) {
+            PACK_ETHORNELL -> "abi2:$stamp"
             PACK_KRKRWGPU3 -> "$stamp:${KrkrWgpu3RuntimeInfo.SHA256}"
             PACK_SYSTEMNNN -> "$stamp:${BuildConfig.SYSTEMNNN_RUNTIME_SHA256}"
             else -> stamp

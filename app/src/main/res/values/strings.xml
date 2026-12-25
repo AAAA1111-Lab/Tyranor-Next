@@ -1846,12 +1846,12 @@
     <string name="graphics_filter_increase">+</string>
     <string name="ethornell_settings_title">Ethornell / BGI 设置</string>
     <string name="ethornell_error_session_busy">Ethornell 正在运行另一个游戏，或会话正在初始化/关闭。请先退出当前游戏再重试。</string>
-    <string name="ethornell_nls_title">剧情文本编码（回退）</string>
+    <string name="ethornell_nls_title">剧情文本编码</string>
     <string name="ethornell_text_hidpi_title">文本高分辨率渲染</string>
     <string name="ethornell_text_hidpi_summary">放大游戏画面时，以最高 2 倍分辨率绘制文字，让字形更清晰。</string>
     <string name="ethornell_font_title">自定义字体</string>
     <string name="ethornell_font_default">使用引擎字体回退</string>
-    <string name="ethornell_settings_note">剧情编码仅在游戏未指定时生效，不影响资源名。修改后需重启游戏。存档保存在游戏目录的 savedata 文件夹中。</string>
+    <string name="ethornell_settings_note">自动模式优先使用游戏指定的剧情编码。未指定或与对白明显冲突时，按脚本识别。手动选择会覆盖游戏设置，不影响资源名。修改后需重启游戏。存档保存在游戏目录的 savedata 文件夹中。</string>
     <string name="ethornell_error_root">游戏目录不可读取。请选择可访问的本地目录并重新授权。</string>
     <string name="ethornell_error_bootstrap">未能在 system.arc 或受支持的语言归档中验证 ipl._bp 启动条目。</string>
     <string name="ethornell_error_font">字体无效或不可读取，请重新导入 TTF、TTC、OTF 或 OTC 字体。</string>

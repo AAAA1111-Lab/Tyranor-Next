@@ -8,6 +8,18 @@ import com.core.nativeplugin.NativeRuntimePack;
 /** JNI transport only. Every call, including loading, belongs to Ethornell-engine. */
 public final class NativeEthornell {
     private NativeEthornell() {}
+    /** EthornellConfigV1.text_encoding. A missing extra follows the default auto mode. */
+    public static int scenarioEncoding(String value) {
+        return switch (value == null ? "auto" : value) {
+            case "auto" -> 0;
+            case "gbk" -> 1;
+            case "utf8" -> 2;
+            case "big5" -> 3;
+            case "sjis" -> 4;
+            default -> throw new IllegalArgumentException("encoding");
+        };
+    }
+
     private static boolean loaded;
     public static synchronized void load() {
         if (!loaded) { System.loadLibrary("ethornell_bridge"); loaded = true; }

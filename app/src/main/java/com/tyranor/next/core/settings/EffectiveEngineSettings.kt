@@ -40,12 +40,10 @@ object EffectiveEngineSettings {
         return candidate.takeIf { it in allowed } ?: fallback
     }
 
-    /** Ethornell encoding has no auto/UTF-8 mode; normalize spelling before whitelist merging. */
     fun resolveEthornellNls(override: String?, global: String): String = resolveAllowed(
-        override?.trim()?.lowercase(java.util.Locale.ROOT),
-        global.trim().lowercase(java.util.Locale.ROOT),
+        override?.lowercase(), global.lowercase(),
         EngineSettingsStore.ETHORNELL_NLS_VALUES,
-        EngineSettingsStore.ETHORNELL_NLS_SJIS,
+        EngineSettingsStore.ETHORNELL_NLS_AUTO,
     )
 
     /** The distributed single library requires API 29, including its software path. */

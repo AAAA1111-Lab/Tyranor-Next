@@ -1846,12 +1846,12 @@
     <string name="graphics_filter_increase">+</string>
     <string name="ethornell_settings_title">Ethornell / BGI 設定</string>
     <string name="ethornell_error_session_busy">Ethornell で別のゲームが実行中、またはセッションを開始・終了しています。現在のゲームを終了してから再試行してください。</string>
-    <string name="ethornell_nls_title">シナリオの文字コード（既定値）</string>
+    <string name="ethornell_nls_title">シナリオの文字コード</string>
     <string name="ethornell_text_hidpi_title">テキスト高解像度描画</string>
     <string name="ethornell_text_hidpi_summary">画面を拡大するときに最大 2 倍の解像度で文字を描画し、読みやすくします。</string>
     <string name="ethornell_font_title">カスタムフォント</string>
     <string name="ethornell_font_default">エンジンのフォント候補を使用</string>
-    <string name="ethornell_settings_note">シナリオの文字コードはゲーム側で未指定の場合にのみ適用され、リソース名には影響しません。変更後はゲームを再起動してください。セーブデータはゲームフォルダー内の savedata に保存されます。</string>
+    <string name="ethornell_settings_note">自動ではゲーム側の指定を優先します。指定がない場合や台詞と明らかに食い違う場合は、スクリプトごとに文字コードを判定します。手動で選ぶとゲーム側の設定より優先されます。リソース名には影響しません。変更後はゲームを再起動してください。セーブデータはゲームフォルダー内の savedata に保存されます。</string>
     <string name="ethornell_error_root">ゲームフォルダーを読み取れません。アクセス可能なローカルフォルダーを選び、再度許可してください。</string>
     <string name="ethornell_error_bootstrap">system.arc または対応する言語別アーカイブで、有効な起動項目 ipl._bp を確認できませんでした。</string>
     <string name="ethornell_error_font">フォントが無効、または読み取れません。TTF、TTC、OTF、OTC フォントを再度取り込んでください。</string>

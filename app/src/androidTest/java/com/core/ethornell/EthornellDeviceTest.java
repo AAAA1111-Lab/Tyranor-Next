@@ -48,9 +48,7 @@ public final class EthornellDeviceTest {
     private static Context app() { return InstrumentationRegistry.getInstrumentation().getTargetContext().getApplicationContext(); }
     private static Bundle args() { return InstrumentationRegistry.getArguments(); }
     private static int encoding() {
-        String selected = args().getString("encoding", "sjis");
-        assertTrue("encoding must be sjis or gbk", selected.equals("sjis") || selected.equals("gbk"));
-        return selected.equals("gbk") ? 1 : 0;
+        return NativeEthornell.scenarioEncoding(args().getString("encoding", "auto"));
     }
 
     /**
@@ -513,7 +511,7 @@ public final class EthornellDeviceTest {
                 NativeEthornell.setPaused(handle, 0);
                 awaitFrames(handle, consumer, 3, events);
                 Log.i(TAG, "GAME real buffers=" + consumer.frames.get() + " events=" + events.describe()
-                        + " encoding=" + args().getString("encoding", "sjis") + " (not playability/text/audio/save acceptance)");
+                        + " encoding=" + args().getString("encoding", "auto") + " (not playability/text/audio/save acceptance)");
                 NativeEthornell.requestClose(handle);
                 poll(handle, events, true); // WM_CLOSE may be intercepted; never pretend Closed.
                 Log.i(TAG, "GAME host requestClose observed closed=" + events.closed);

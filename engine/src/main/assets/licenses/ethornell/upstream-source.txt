@@ -4,7 +4,7 @@ Source baseline: https://github.com/Weiss-UltimateSavior/ethornell-rs/tree/28c52
 The ethornell-rs source and the local modifications are available under the
 Mozilla Public License, v. 2.0. A copy is provided in MPL-2.0.txt.
 
-Apply patches 0001, 0002, 0003, 0006, 0007, 0008, 0009, 0010, 0011 and 0012 in order to the source baseline.
+Apply patches 0001, 0002, 0003, 0006, 0007, 0008, 0009, 0010, 0011, 0012 and 0013 in order to the source baseline.
 Patch sources and build instructions:
 https://github.com/Weiss-UltimateSavior/Tyranor-Next/tree/main/tools/ethornell/patches
 
@@ -20,3 +20,6 @@ Game configuration uses toml_edit 0.25.12, toml_datetime 1.1.1 and toml_parser
   https://github.com/toml-rs/toml
 The TOML parser uses winnow 1.0.3 (MIT), see winnow-LICENSE-MIT.txt.
   https://github.com/winnow-rs/winnow
+
+Scenario encoding detection uses chardetng 0.1.17 (MIT), see chardetng-LICENSE-MIT.txt.
+  https://github.com/hsivonen/chardetng

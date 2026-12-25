@@ -1846,12 +1846,12 @@
     <string name="graphics_filter_increase">+</string>
     <string name="ethornell_settings_title">Ethornell / BGI settings</string>
     <string name="ethornell_error_session_busy">Ethornell is running another game, or its session is starting or closing. Exit the current game before trying again.</string>
-    <string name="ethornell_nls_title">Scenario text encoding (fallback)</string>
+    <string name="ethornell_nls_title">Scenario text encoding</string>
     <string name="ethornell_text_hidpi_title">HiDPI text rendering</string>
     <string name="ethornell_text_hidpi_summary">Render text at up to twice the original resolution for sharper lettering when the game is scaled up.</string>
     <string name="ethornell_font_title">Custom font</string>
     <string name="ethornell_font_default">Use engine font fallback</string>
-    <string name="ethornell_settings_note">The scenario encoding applies only when the game leaves it unset. It does not affect resource names. Restart the game after changes. Saves are stored in the savedata folder inside the game directory.</string>
+    <string name="ethornell_settings_note">Auto detects the encoding of each script when the game omits it or the dialogue clearly contradicts it. Manual selection overrides the game setting. Resource names are unaffected. Restart the game after changes. Saves are stored in the savedata folder inside the game directory.</string>
     <string name="ethornell_error_root">Cannot read the game directory. Select an accessible local directory and grant access again.</string>
     <string name="ethornell_error_bootstrap">Could not verify a valid ipl._bp bootstrap entry in system.arc or a supported language archive.</string>
     <string name="ethornell_error_font">Invalid or unreadable font. Import a TTF, TTC, OTF or OTC font again.</string>
