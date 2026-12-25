@@ -94,6 +94,15 @@ object NativeRuntimePack {
         // 解压中途被杀会留下同级的 *.staging-* / *.backup-*（24–41 MB），入口先清掉。
         runCatching { cleanupResidue(root.parentFile) }
             .onFailure { Log.w(TAG, "clean $packId runtime pack residue failed", it) }
+        if (packId == PACK_KRKRWGPU3) {
+            val kernel = KrkrWgpu3KernelStore.active(app)
+            if (kernel != null) {
+                val file = KrkrWgpu3KernelStore.libraryFile(app)
+                if (file.isFile && (kernel.local || digestMatches(file, kernel.sha256))) return true
+                Log.w(TAG, "Downloaded krkrwgpu3 kernel invalid; falling back to bundled runtime pack")
+                KrkrWgpu3KernelStore.useBundled(app)
+            }
+        }
         val stamp = expectedStamp(app, packId)
         if (isCurrent(root, stamp) && validPack(root, packId)) return true
         if (!hasFreeSpace(app, packId)) return false
@@ -117,6 +126,14 @@ object NativeRuntimePack {
     @JvmStatic
     fun libraryPath(context: Context, packId: String, libraryName: String): String? {
         val app = context.applicationContext
+        if (packId == PACK_KRKRWGPU3 && libraryName == "libkrkrwgpu3.so") {
+            val kernel = KrkrWgpu3KernelStore.active(app)
+            if (kernel != null) {
+                val file = KrkrWgpu3KernelStore.libraryFile(app)
+                if (file.isFile) return file.absolutePath
+                KrkrWgpu3KernelStore.useBundled(app)
+            }
+        }
         val root = rootDir(app, packId)
         if (!isCurrent(root, expectedStamp(app, packId))) return null
         val file = File(root, libraryName)
@@ -144,7 +161,7 @@ object NativeRuntimePack {
     }
 
     private fun validKrkr(root: File): Boolean =
-        digestMatches(File(root, "libkrkrwgpu3.so"), BuildConfig.KRKRWGPU3_RUNTIME_SHA256)
+        digestMatches(File(root, "libkrkrwgpu3.so"), KrkrWgpu3RuntimeInfo.SHA256)
 
     private fun validSystemnnn(root: File): Boolean =
         digestMatches(File(root, "libsystemnnn.so"), BuildConfig.SYSTEMNNN_RUNTIME_SHA256)
@@ -214,7 +231,7 @@ object NativeRuntimePack {
         // 升级或整包回退时，即使安装时间和版本相同也不能复用同名的旧运行库。
         return when (packId) {
             PACK_ETHORNELL -> "abi2:$stamp"
-            PACK_KRKRWGPU3 -> "$stamp:${BuildConfig.KRKRWGPU3_RUNTIME_SHA256}"
+            PACK_KRKRWGPU3 -> "$stamp:${KrkrWgpu3RuntimeInfo.SHA256}"
             PACK_SYSTEMNNN -> "$stamp:${BuildConfig.SYSTEMNNN_RUNTIME_SHA256}"
             else -> stamp
         }

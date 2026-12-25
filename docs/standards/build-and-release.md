@@ -10,15 +10,15 @@
 
 ## krkrwgpu3 运行库
 
-本地、Android CI 和 Beta 发版共用 `fetchKrkrWgpu3Runtime`。Gradle 从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-f0f97bd-11) 匿名下载 arm64-v8a 的 `libkrkrwgpu3.so`。[内核工作流](https://github.com/SIRENA-Core/krkrwgpu3-android/actions/runs/51390247638)从[源码 f0f97bd](https://github.com/SIRENA-Core/krkrwgpu3-android/tree/f0f97bd52b2a422f61de6e00c9a25f05fa220e2c)以 NDK 28.0.13004108、CMake 3.31.1 和构建平台 API 28 构建 C 组单库（运行最低 API 29）。许可见[引擎](https://github.com/SIRENA-Core/krkrwgpu3-android/blob/f0f97bd/LICENSE)和 [Cubism Core](https://github.com/SIRENA-Core/krkrwgpu3-android/blob/f0f97bd/third_party/CubismCore/LICENSE.md)。
+本地、Android CI 和 Beta 发版共用 `fetchKrkrWgpu3Runtime`。每次在线构建时，Gradle 从 `https://github.com/SIRENA-Core/krkrwgpu3-android/releases/latest` 解析最新发布的 Release（标签须为 `native-arm64-*`，否则构建失败），匿名下载该 Release 的 arm64-v8a `libkrkrwgpu3.so` 与 `SHA256SUMS`，校验格式与 SHA-256 后写入 `build/krkrwgpu3-runtime/runtime.properties` 并生成编译期常量 `KrkrWgpu3RuntimeInfo.SHA256`；`NativeRuntimePack` 以该摘要复核解压缓存和 stamp。构建不再维护版本锁文件。内核发布由 [native-runtime 工作流](https://github.com/SIRENA-Core/krkrwgpu3-android/actions/workflows/native-runtime.yml) 手动触发，以 NDK 28.0.13004108、CMake 3.31.1 和构建平台 API 28 构建 C 组单库（运行最低 API 29）。许可见[引擎](https://github.com/SIRENA-Core/krkrwgpu3-android/blob/main/LICENSE)和 [Cubism Core](https://github.com/SIRENA-Core/krkrwgpu3-android/blob/main/third_party/CubismCore/LICENSE.md)。
 
-运行 `./gradlew fetchKrkrWgpu3Runtime` 可提前准备内核。每次执行都按 [gradle/krkrwgpu3.properties](../../gradle/krkrwgpu3.properties) 校验 `build/krkrwgpu3-runtime/arm64-v8a/`，命中时无需联网。缺失或损坏时重新下载，校验通过后替换；`--offline` 时直接失败。APK 的 `assets/engine-runtime/krkrwgpu3.zip.xz` 仅包含内核单库。启动准备时按同一 SHA-256 复核解压缓存，切换运行库后重建。游戏启动无需下载。
+运行 `./gradlew fetchKrkrWgpu3Runtime` 可提前准备内核。每次在线执行都会解析最新 Release；`build/krkrwgpu3-runtime/arm64-v8a/` 中的缓存符合该 Release 的 `SHA256SUMS` 时直接复用，无需重复下载，缺失或损坏时重新下载，校验通过后替换。`--offline` 不访问网络，按 `build/krkrwgpu3-runtime/runtime.properties` 校验并复用上次缓存；若缓存被删除（例如新克隆或手动删除 `build/krkrwgpu3-runtime/`），离线构建会因缺少元数据或库直接失败。APK 的 `assets/engine-runtime/krkrwgpu3.zip.xz` 仅包含内核单库。启动准备时按同一 SHA-256 复核解压缓存，切换运行库后重建。游戏启动无需下载。
 
-升级时核实 Release 的 `runtime.md` 与 `SHA256SUMS`，同步更新锁文件的标签及哈希，并复核 JNI、资源和混淆保留规则。运行 `python3 tools/check-krkrwgpu3-runtime.py app/build/outputs/apk/debug/*.apk` 检查成品的分片位置、库字节和 JNI 名称，拒绝混入 SDL3、旧图形桥或额外内核。Android CI 与 Beta 发版分别对 Debug、Release 执行此检查。跨双库与单库版本回退时必须整包切换，不能只替换同名内核。
+发布内核前由维护者手动测试并核实 Release 的 `runtime.md` 与 `SHA256SUMS`；新的 `native-arm64-*` Release 会在下一次构建自动采用，无需手改宿主仓库。TYN 侧仍需完成下方成品检查和对应真机回归。应用内也可在 KRKR 全局引擎设置的「内核切换与更新」二级页查看最近三个包含 `libkrkrwgpu3.so` 的 Release（及其 SHA-256），选中并确定后后台下载，校验一致后切换到 `files/engine_runtime/krkrwgpu3_downloaded/` 并激活；APK 内置内核保留，可随时恢复。该页面的「导入本地内核」经 SAF 选取本地 so 文件后不做验证、原样替换激活，风险由用户自行承担。运行 `python3 tools/check-krkrwgpu3-runtime.py app/build/outputs/apk/debug/*.apk` 读取已解析元数据并检查成品的分片位置、库字节和 JNI 名称，拒绝混入 SDL3、旧图形桥或额外内核。Android CI 与 Beta 发版分别对 Debug、Release 执行此检查。跨双库与单库版本回退时必须整包切换，不能只替换同名内核。
 
 ### krkrwgpu3 渲染器
 
-Debug 和 Release 共用锁定版本。原生宿主要求 Android 10（API 29）及以上，默认使用 `wgpu`，通过 `EngineOutput` 在 SurfaceControl 子图层呈现；`SoftwareOutput` 支持显式 `software` 或 wgpu 初始化失败时的软件输出。内核 JNI 绑定 `org.tvp.nativehost.NativeEngineActivity` 和 `org.tvp.wgpu.*`，无需 SDL3 或旧的 GLES 图形桥。验证 wgpu 时检查 `Render backend initialized: wgpu` 与 `KR wgpu ready: Vulkan`，回退时检查 `wgpu unavailable before startup, falling back to software` 与 `KR software ready: native`，并确认画面、触摸和前后台恢复。
+Debug 和 Release 共用构建时解析出的最新运行库。原生宿主要求 Android 10（API 29）及以上，默认使用 `wgpu`，通过 `EngineOutput` 在 SurfaceControl 子图层呈现；`SoftwareOutput` 支持显式 `software` 或 wgpu 初始化失败时的软件输出。内核 JNI 绑定 `org.tvp.nativehost.NativeEngineActivity` 和 `org.tvp.wgpu.*`，无需 SDL3 或旧的 GLES 图形桥。验证 wgpu 时检查 `Render backend initialized: wgpu` 与 `KR wgpu ready: Vulkan`，回退时检查 `wgpu unavailable before startup, falling back to software` 与 `KR software ready: native`，并确认画面、触摸和前后台恢复。
 
 ## SystemNNN 运行库
 

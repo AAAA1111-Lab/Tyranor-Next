@@ -18,6 +18,8 @@ enum class SaveErrorCode {
     RESOURCE_RESTORE_CONFLICT,
     NO_FILES_IN_ZIP,
     AGE_HOST_ARCHIVE,
+    /** 包内含其他游戏、引擎或 profile 的存档，或没有本引擎的存档文件。 */
+    FOREIGN_SAVE_ARCHIVE,
     READ_IMPORT_ZIP,
     DUPLICATE_ZIP_ENTRY,
     TOO_MANY_ZIP_FILES,

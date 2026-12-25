@@ -26,6 +26,7 @@ internal fun Throwable.toSaveErrorMessage(context: Context, fallback: String): S
             localized.getString(R.string.save_error_resource_restore_conflict)
         SaveErrorCode.NO_FILES_IN_ZIP -> localized.getString(R.string.save_error_no_files_in_zip)
         SaveErrorCode.AGE_HOST_ARCHIVE -> localized.getString(R.string.save_error_age_host_archive)
+        SaveErrorCode.FOREIGN_SAVE_ARCHIVE -> localized.getString(R.string.save_error_foreign_save_archive)
         SaveErrorCode.READ_IMPORT_ZIP -> localized.getString(R.string.save_error_read_import_zip)
         SaveErrorCode.DUPLICATE_ZIP_ENTRY ->
             localized.getString(R.string.save_error_duplicate_zip_entry, detail.orEmpty())

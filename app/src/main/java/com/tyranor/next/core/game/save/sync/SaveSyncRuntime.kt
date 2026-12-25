@@ -216,8 +216,15 @@ object SaveSyncRuntime {
         allowSystemNnnSaveRebind: Boolean = false,
     ): LaunchTicket? = SaveSyncLocks.session(SaveContentHash.text(game.uri)) {
         // 在目录门禁内、同步快照和宿主交接前恢复中断的交换，关闭 WebDAV 时也适用。
-        if (requiresPhysicalSaveHandoff(game.engine) && expectedActiveKey.startsWith(SAVE_DIRECTORY_KEY_PREFIX)) {
-            val destination = File(expectedActiveKey.removePrefix(SAVE_DIRECTORY_KEY_PREFIX))
+        val destination = when {
+            !expectedActiveKey.startsWith(SAVE_DIRECTORY_KEY_PREFIX) -> null
+            requiresPhysicalSaveHandoff(game.engine) -> File(expectedActiveKey.removePrefix(SAVE_DIRECTORY_KEY_PREFIX))
+            // 目录里已有内容时，备份留给下次导入处理，那里会先补回宿主文件。
+            restoresInterruptedImportOnLaunch(game.engine) -> GameSaveManager(context).directoryForIdentity(game)
+                ?.takeIf { !it.exists() || it.list()?.isEmpty() == true }
+            else -> null
+        }
+        if (destination != null) {
             val transaction = SaveImportTransaction(destination, game.uri, physicalIdentity = true)
             try {
                 if (transaction.hasPendingBackup() && !transaction.committed()) {
@@ -912,7 +919,7 @@ object SaveSyncRuntime {
         val admission = optionalSaveSyncLaunchAdmission({
             game.engine == EngineType.XSYS4 || migratesSavesOnExternalLaunch(game.engine) || WebDavSettingsStore.isEnabled(context)
         }) {
-            GameSaveManager(context).resolveSaveLocation(game).directory?.canonicalPath?.let { SAVE_DIRECTORY_KEY_PREFIX + it }
+            GameSaveManager(context).resolveSaveLocation(game).directory?.let { saveDirectoryKey(game.engine, it) }
         }
         return if (admission is SaveSyncLaunchAdmission.Directory && needsSystemNnnSaveRebind(context, game, admission.key)) {
             admission.copy(exclusiveMutation = true)

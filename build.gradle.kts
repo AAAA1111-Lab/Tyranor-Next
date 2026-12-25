@@ -10,8 +10,8 @@ plugins {
 
 tasks.register<buildlogic.FetchKrkrWgpu3Runtime>("fetchKrkrWgpu3Runtime") {
     group = "build setup"
-    lockFile.set(layout.projectDirectory.file("gradle/krkrwgpu3.properties"))
     jniDirectory.set(layout.buildDirectory.dir("krkrwgpu3-runtime"))
+    generatedSourceDirectory.set(layout.buildDirectory.dir("generated/krkrwgpu3-runtime"))
     offline.set(gradle.startParameter.isOffline)
     outputs.upToDateWhen { false }
 }
