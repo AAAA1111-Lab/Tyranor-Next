@@ -74,6 +74,7 @@ internal fun engineSettingsKindOf(engine: EngineType): EngineSettingsKind? = whe
     EngineType.NINTENDO_SWITCH,
     EngineType.RUNTIME_MODULE,
     EngineType.ANDROID_APP,
+    EngineType.AI5WIN,
     EngineType.UNKNOWN,
     -> null
 }

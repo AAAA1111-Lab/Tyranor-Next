@@ -3,13 +3,17 @@ package com.tyranor.next.core.engine.external
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.tyranor.next.core.engine.graphics.GraphicsLaunchPolicy
 import com.tyranor.next.core.engine.graphics.putGraphicsExtras
 import kotlinx.coroutines.CancellationException
+import java.security.MessageDigest
+import java.util.Locale
 
 /** 外置 APK 引擎启动与安装状态检查。 */
 object ExternalEngineLauncher {
@@ -41,16 +45,20 @@ object ExternalEngineLauncher {
         internal class Ready(val request: ExternalEngineLaunchRequest) : PreparedLaunchRequest()
     }
 
-    internal data class InstalledPackage(val code: Long, val versionName: String?)
+    internal data class InstalledPackage(
+        val code: Long,
+        val versionName: String?,
+        val signerCertificateSha256: Set<String> = emptySet(),
+    )
 
     internal fun readPackage(context: Context, packageName: String): InstalledPackage? {
         val manager = context.applicationContext.packageManager
         return try {
             val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                manager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+                manager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(signingQueryFlags().toLong()))
             } else {
                 @Suppress("DEPRECATION")
-                manager.getPackageInfo(packageName, 0)
+                manager.getPackageInfo(packageName, signingQueryFlags())
             }
             val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 info.longVersionCode
@@ -58,10 +66,37 @@ object ExternalEngineLauncher {
                 @Suppress("DEPRECATION")
                 info.versionCode.toLong()
             }
-            InstalledPackage(code, info.versionName)
+            InstalledPackage(code, info.versionName, readSignerCertificateSha256(info))
         } catch (_: PackageManager.NameNotFoundException) {
             null
         }
+    }
+
+    private fun signingQueryFlags(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+
+    private fun readSignerCertificateSha256(info: PackageInfo): Set<String> {
+        val signatures: Array<Signature>? = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.let { signingInfo ->
+                    if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                info.signatures
+            }
+        }.getOrNull()
+        return signatures.orEmpty().mapNotNull { signature ->
+            runCatching {
+                MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+                    .joinToString("") { byte -> "%02x".format(Locale.ROOT, byte.toInt() and 0xFF) }
+            }.getOrNull()
+        }.toSet()
     }
 
     /** 启动前即时读包，页面刷新则复用同一轮的包信息。 */
@@ -82,10 +117,10 @@ object ExternalEngineLauncher {
             return ExternalEngineLaunchResult.failure(ExternalEngineErrorCode.PREPARE_FAILED, messageRes = it)
         }
         val installed = lookup(module.packageName)
-        val error = if (installed == null) {
-            ExternalEngineErrorCode.PACKAGE_NOT_INSTALLED
-        } else {
-            versionCodeError(installed.code, module, target.launchTarget) ?: return null
+        val error = when {
+            installed == null -> ExternalEngineErrorCode.PACKAGE_NOT_INSTALLED
+            !publisherMatches(module, installed) -> ExternalEngineErrorCode.PACKAGE_PUBLISHER_MISMATCH
+            else -> versionCodeError(installed.code, module, target.launchTarget) ?: return null
         }
         return ExternalEngineLaunchResult.failure(
             error,
@@ -94,6 +129,13 @@ object ExternalEngineLauncher {
             engineName = module.engine.displayName,
             installTarget = target.takeIf { module.installUrl != null },
         )
+    }
+
+    /** 发布者校验独立于版本检查：声明了签名证书的模块拒绝同包名的非官方宿主。 */
+    internal fun publisherMatches(module: ExternalEngineModule, installed: InstalledPackage): Boolean {
+        val expected = module.publisherCertificateSha256
+        if (expected.isEmpty()) return true
+        return installed.signerCertificateSha256.any { digest -> expected.any { it.equals(digest, ignoreCase = true) } }
     }
 
     internal fun isVersionCodeSupported(installed: Long, minimum: Long): Boolean =

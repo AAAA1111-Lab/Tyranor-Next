@@ -8,11 +8,11 @@
 
 引擎页的「下载」是外置 APK 引擎模块的获取入口。当前由 [EngineScreen](../app/src/main/java/com/tyranor/next/ui/engine/EngineScreen.kt) 调用 [ExternalEngineLauncher.openInstallPage](../app/src/main/java/com/tyranor/next/core/engine/external/ExternalEngineLauncher.kt)，通过 `ACTION_VIEW` 交给外部应用。返回前台再查询本机包。
 
-[静态注册表](../app/src/main/java/com/tyranor/next/core/engine/external/ExternalEngineModuleRegistry.kt) 有 16 个模块。数量按模块 ID 统计，Ren’Py 一行对应四个模块。
+[静态注册表](../app/src/main/java/com/tyranor/next/core/engine/external/ExternalEngineModuleRegistry.kt) 有 17 个模块。数量按模块 ID 统计，Ren’Py 一行对应四个模块。
 
 | 现有来源 | 模块 | 获取或修复 | 可选更新 |
 | --- | --- | --- | --- |
-| SIRENA-Core 正式发布，8 个 | EasyRPG、MAGES.、YU-RIS、ShiinaRio、AGE、Majiro、Minori、N2System | 外部打开最新发布的固定文件名直链 | 主 App 检查正式发布，发现新版时打开项目 Releases 页 |
+| SIRENA-Core 正式发布，9 个 | EasyRPG、MAGES.、YU-RIS、ShiinaRio、AGE、Majiro、Minori、N2System、AI5WIN | 外部打开最新发布的固定文件名直链 | 主 App 检查正式发布，发现新版时打开项目 Releases 页 |
 | RinneMobile 的 `test` 标签，7 个 | Ren’Py 7.7.1、8.5.0、8.5.3，RPG Maker RGSS、Ruffle、Godot 3、Godot 4 | 外部打开各自的固定 APK 链接 | 主 App 不查更 |
 | 运行时自行查更，1 个 | Ren’Py 8.6 | 外部打开最新发布页，由用户选择文件 | 保留运行时自行查更 |
 
@@ -35,6 +35,7 @@
 
 - `GitHubRelease(source, assetName)` 复用 `ExternalEngineReleaseSource`。从同一仓库派生获取链接 `${source.releasesUrl}/latest/download/$assetName` 和可选更新链接 `source.releasesUrl`。
 - `ExternalLink(url)` 保留指定的 HTTPS 地址，主 App 不检查更新。没有来源的模块不显示获取操作。
+- 可选发布者约束：覆写 `publisherCertificateSha256` 声明允许的安装包签名证书 SHA-256（小写十六进制）。非空时安装状态与启动门禁在包名和版本之外先校验签名证书，匹配不到时返回 `PACKAGE_PUBLISHER_MISMATCH` 并保留获取入口；空集合保持既有仅按包名与版本判定的行为。当前 AI5WIN 模块固定校验官方宿主签名证书，更换宿主签名密钥时须同步更新。
 
 以 [EasyRPG](../app/src/main/java/com/tyranor/next/core/engine/external/EasyRpgExternalEngineModule.kt) 为例，以下是声明示意。
 

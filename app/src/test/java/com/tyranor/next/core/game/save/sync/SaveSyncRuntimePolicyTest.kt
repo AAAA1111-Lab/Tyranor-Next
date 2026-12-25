@@ -16,7 +16,7 @@ class SaveSyncRuntimePolicyTest {
             assertFalse(missingRequiredSaveKey(engine, "directory"))
             assertEquals(required, requiresDurableLaunch(engine, null))
             assertTrue(requiresDurableLaunch(engine, "third.party"))
-            val needsMapping = required || engine == EngineType.N2SYSTEM
+            val needsMapping = required || engine == EngineType.N2SYSTEM || engine == EngineType.AI5WIN
             assertEquals(if (needsMapping) "mapped" else null, storagePermissionCandidate(engine, null) { "mapped" })
             assertEquals("resolved", storagePermissionCandidate(engine, "resolved") { error("unexpected mapping") })
         }

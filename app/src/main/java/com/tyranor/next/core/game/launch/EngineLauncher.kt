@@ -70,7 +70,7 @@ import com.tyranor.next.core.game.save.sync.SaveSyncRuntime
 import com.tyranor.next.core.game.save.sync.SaveSyncException
 import com.tyranor.next.core.game.save.sync.SaveSyncError
 import com.tyranor.next.core.game.save.sync.missingRequiredSaveKey
-import com.tyranor.next.core.game.save.sync.requiresPhysicalSaveHandoff
+import com.tyranor.next.core.game.save.sync.requiresPhysicalHostDirectory
 import com.tyranor.next.core.game.save.sync.storagePermissionCandidate
 import com.tyranor.next.core.game.save.sync.withSaveSyncLaunchAdmission
 import com.tyranor.next.core.game.storage.GameLibraryFacade
@@ -152,6 +152,7 @@ object EngineLauncher {
         EngineType.MINORI,
         EngineType.MAJIRO,
         EngineType.N2SYSTEM,
+        EngineType.AI5WIN,
         // YURIS 走外置宿主；CatSystem2 经外置 Winlator（GAL 分组），引擎页条目点击进入引擎专属弹窗
         EngineType.YURIS,
         EngineType.CATSYSTEM2,
@@ -1616,8 +1617,8 @@ object EngineLauncher {
             }
         }
 
-        // N2System 不托管存档，但与 Majiro 一样允许宿主直接写入所选目录。
-        if (requiresPhysicalSaveHandoff(game.engine) || game.engine == EngineType.N2SYSTEM) {
+        // N2System / AI5WIN 不托管 App 存档，但与 Majiro 一样允许宿主直接读写所选目录。
+        if (requiresPhysicalHostDirectory(game.engine)) {
             return GamePathUtils.resolveMajiroDirectory(context, uriText)
         }
         return GamePathUtils.resolveLocalDirectory(context, uriText, allowSafOnly = game.engine == EngineType.KIRIKIRI)

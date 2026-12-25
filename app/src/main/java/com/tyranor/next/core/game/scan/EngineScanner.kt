@@ -1064,6 +1064,7 @@ object EngineScanner {
     /** 与 MinoriExternalEngineModule.defaultAlias 同值。 */
     internal const val MAJIRO_MODULE_ALIAS = "internal.majiro"
     internal const val N2SYSTEM_MODULE_ALIAS = "internal.n2system"
+    internal const val AI5WIN_MODULE_ALIAS = "internal.ai5win"
     private const val MINORI_MODULE_ALIAS = "internal.minori"
 
     private fun detectRenpyVersionIfNeeded(
@@ -1533,6 +1534,10 @@ object EngineScanner {
         var sys4IniNode: T? = null
         var hasAgeAlf = false
         val n2Files = HashSet<String>()
+        var ai5IniName: String? = null
+        var ai5IniNode: T? = null
+        var ai5IniRank = Int.MAX_VALUE
+        var hasAi5Companion = false
         var hasMajiroStart = false
         val majiroArchives = mutableListOf<T>()
         val minoriCorePazNodes = mutableMapOf<String, MutableList<T>>()
@@ -1654,6 +1659,14 @@ object EngineScanner {
             }
             if (rel.isEmpty()) {
                 n2Files.add(nameOf(entry))
+                Ai5WinGameCatalog.iniRank(lower)?.let { rank ->
+                    if (rank < ai5IniRank) {
+                        ai5IniRank = rank
+                        ai5IniName = lower
+                        ai5IniNode = entry
+                    }
+                }
+                if (Ai5WinGameCatalog.isCompanionFile(lower)) hasAi5Companion = true
                 if (lower == "start.mjo") hasMajiroStart = true
                 if (lower.endsWith(".arc")) majiroArchives.add(entry)
                 if (lower == "rio.ini") hasRioIni = true
@@ -1789,6 +1802,7 @@ object EngineScanner {
             }
         }
         children.forEach { collect(it, "") }
+        val isAi5Win = ai5IniName != null && hasAi5Companion
 
         if (hasGameexeDat && hasScenePck) {
             return Detection(EngineType.SIGLUS, 96, LAUNCH_TARGET_GAME_DIR)
@@ -1824,7 +1838,8 @@ object EngineScanner {
         if (seenKind != null) {
             return Detection(seenKind, 80, LAUNCH_TARGET_GAME_DIR)
         }
-        if (uk2MesNode != null) {
+        // AI5 游戏根目录也常有 START.MES，不能让它被 UK2 的通用 .mes 弱规则抢先判走。
+        if (uk2MesNode != null && !isAi5Win) {
             return Detection(EngineType.UK2, 82, LAUNCH_TARGET_GAME_DIR)
         }
         if (hasGameexeIni && hasScenePck) {
@@ -1997,7 +2012,8 @@ object EngineScanner {
             hasRootIndex && !hasChildDirectory && swfCount == 1 && ruffleSwf != null &&
             !hasTyranoDir && !hasRpgMvCore && !hasRpgMzCore && !hasVnData && !hasAppAsar &&
             xp3Files.isEmpty() && !hasStartupTjs && !hasConfigTjs &&
-            !hasOnsScript && !hasOnsArchive && !isSystem4 && ageDetection == null && !isMinori && !hasConsoleRomChild && !isMajiro &&
+            !hasOnsScript && !hasOnsArchive && !isSystem4 && ageDetection == null && !isMinori && !isAi5Win &&
+            !hasConsoleRomChild && !isMajiro &&
             (!preferN2 || oldEngine == EngineType.RUFFLE)
         ) {
             return Detection(EngineType.RUFFLE, 88, ruffleSwf, RUFFLE_MODULE_ALIAS)
@@ -2010,7 +2026,7 @@ object EngineScanner {
             val launchTarget = shiinaRioCatalog.launchTargetFor(shiinaRioTargetNames) ?: LAUNCH_TARGET_GAME_DIR
             return Detection(EngineType.SHIINARIO, 95, launchTarget, SHIINARIO_MODULE_ALIAS)
         }
-        if (hasIndex && !hasSystemNnnEntry && ageDetection == null && !isMinori && !isMajiro &&
+        if (hasIndex && !hasSystemNnnEntry && ageDetection == null && !isMinori && !isAi5Win && !isMajiro &&
             (!preferN2 || oldEngine == EngineType.WEB_OTHER)
         ) {
             return Detection(EngineType.WEB_OTHER, 70, LAUNCH_TARGET_GAME_DIR)
@@ -2100,6 +2116,18 @@ object EngineScanner {
         }
         if (N2SystemGameCatalog.looksLikeUnverifiedGame(n2Files)) {
             return Detection(EngineType.N2SYSTEM, 60, LAUNCH_TARGET_GAME_DIR, N2SYSTEM_MODULE_ALIAS, unsupported = true)
+        }
+        // AI5WIN（elf AI5 引擎）：排在所有既有引擎之后，避免混合目录里的 AI5 配置抢占；
+        // 启动档案（--game id）存入 launchTarget，未匹配时用 DIR 交由宿主自行识别。
+        val ai5Ini = ai5IniName
+        if (isAi5Win && ai5Ini != null) {
+            val profile = Ai5WinGameCatalog.profileFor(ai5Ini, ai5IniNode?.let(headOf))
+            return Detection(
+                EngineType.AI5WIN,
+                96,
+                profile ?: LAUNCH_TARGET_GAME_DIR,
+                AI5WIN_MODULE_ALIAS,
+            )
         }
         return UNKNOWN_DETECTION
     }

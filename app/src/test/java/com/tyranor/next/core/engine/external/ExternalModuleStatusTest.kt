@@ -46,6 +46,39 @@ class ExternalModuleStatusTest {
     }
 
     @Test
+    fun ai5WinKeepsInstallTargetAndChecksUpdatesOnlyAfterInstallation() = runBlocking {
+        val target = ExternalModuleTarget(Ai5ExternalEngineModule, "yuno")
+        val missing = externalModuleStatuses(
+            listOf(target),
+            lookup = { assertEquals("com.tyranor.next.ai5", it); null },
+            check = { _, _ -> error("uninstalled host must not check for updates") },
+        ).toList().single().getValue(Ai5ExternalEngineModule.id)
+        assertTrue(missing.canInstall)
+        assertEquals(target, missing.failure?.installTarget)
+
+        val snapshots = externalModuleStatuses(
+            listOf(target),
+            lookup = { InstalledPackage(3, "0.1.2", Ai5HostContract.PUBLISHER_CERT_SHA256) },
+            check = { source, installed ->
+                assertEquals(Ai5ExternalEngineModule.distribution.source, source)
+                ExternalEngineUpdate(installed, "0.1.3")
+            },
+        ).toList().map { it.getValue(Ai5ExternalEngineModule.id) }
+        assertTrue(snapshots.first().ready)
+        assertNull(snapshots.first().update)
+        assertEquals(ExternalEngineUpdate("0.1.2", "0.1.3"), snapshots.last().update)
+        assertTrue(snapshots.last().ready)
+
+        val spoofed = externalModuleStatuses(
+            listOf(target),
+            lookup = { InstalledPackage(3, "0.1.2", setOf("00".repeat(32))) },
+            check = { _, _ -> null },
+        ).toList().single().getValue(Ai5ExternalEngineModule.id)
+        assertEquals(ExternalEngineErrorCode.PACKAGE_PUBLISHER_MISMATCH, spoofed.failure?.error)
+        assertTrue(spoofed.canInstall)
+    }
+
+    @Test
     fun samePackageHasOneLookupButSeparateVersionDecisionsEvenWhenMissing() = runBlocking {
         val old = ExternalModuleTarget(RenPyExternalEngineModule)
         val current = ExternalModuleTarget(RenPy853ExternalEngineModule)

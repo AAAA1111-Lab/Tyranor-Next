@@ -57,6 +57,7 @@ internal val ExternalModuleStatus?.summaryRes: Int
         failure?.messageRes != null -> failure.messageRes
         failure?.error == ExternalEngineErrorCode.PACKAGE_NOT_INSTALLED -> R.string.engine_module_not_installed
         failure?.error == ExternalEngineErrorCode.PACKAGE_VERSION_MISMATCH -> R.string.engine_module_mismatch
+        failure?.error == ExternalEngineErrorCode.PACKAGE_PUBLISHER_MISMATCH -> R.string.engine_module_publisher_mismatch
         !ready -> R.string.engine_module_outdated
         update != null -> R.string.engine_module_update_available
         else -> R.string.engine_module_installed

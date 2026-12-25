@@ -1073,6 +1073,9 @@
     <string name="external_majiro_module_name">Majiro</string>
     <string name="external_n2system_requires_android_11">The N2System module requires Android 11 or later.</string>
     <string name="external_n2system_module_name">N2System</string>
+    <string name="external_ai5win_module_name">AI5WIN</string>
+    <string name="engine_settings_ai5win_hint">This game runs in the external AI5WIN host. Saves are written to the game folder; per-game engine settings are not available yet.</string>
+    <string name="engine_module_publisher_mismatch">The installed module is not signed by the official publisher. Uninstall it and install the official module again.</string>
     <string name="engine_settings_minori_title">Minori engine settings</string>
     <string name="engine_settings_majiro_title">Majiro engine settings</string>
     <string name="engine_settings_minori_card">Minori external module</string>

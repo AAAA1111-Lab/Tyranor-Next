@@ -72,6 +72,8 @@ LITERAL_ALLOWLIST = {
     ROOT / "engine" / "src" / "main" / "java" / "com" / "core" / "engine" / "EngineUiText.kt": 6,
     # 导入 txt 攻略的编码识别与排版：常用字表、分隔线 / 选项 / 注释记号与「第 N 章」，是**读别人写的文本用的匹配键**
     ROOT / "app" / "src" / "main" / "java" / "com" / "tyranor" / "next" / "core" / "game" / "guide" / "LocalGuideText.kt": 12,
+    # AI5WIN 游戏根目录 INI 的 TITLE 原文 → --game 档案匹配键（不是 App 界面文案）
+    ROOT / "app" / "src" / "main" / "java" / "com" / "tyranor" / "next" / "core" / "game" / "scan" / "Ai5WinGameCatalog.kt": 7,
 }
 
 ENGINE_RES = ROOT / "engine" / "src" / "main" / "res"
