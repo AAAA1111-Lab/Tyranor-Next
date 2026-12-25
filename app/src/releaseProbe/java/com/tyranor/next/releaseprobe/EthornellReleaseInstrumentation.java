@@ -152,8 +152,7 @@ public final class EthornellReleaseInstrumentation extends Instrumentation {
 
     private void productionJniCreatePollDestroy() throws Exception {
         releaseTargetIdentity();
-        String encoding = arguments.getString("encoding", "sjis");
-        require(encoding.equals("sjis") || encoding.equals("gbk"), "encoding must be sjis or gbk");
+        int encoding = (Integer) call("scenarioEncoding", new Class<?>[]{String.class}, arguments.getString("encoding", "auto"));
         File base = new File(getTargetContext().getFilesDir().getCanonicalFile(), "ethornell-release-probe-" + UUID.randomUUID());
         File resource = new File(base, "resource-\uD83D\uDE80"), user = new File(base, "user-\uD834\uDD1E");
         require(resource.mkdirs() && user.mkdir(), "Fixture directory creation failed");
@@ -171,7 +170,7 @@ public final class EthornellReleaseInstrumentation extends Instrumentation {
                 getTargetContext().getApplicationContext())),
                 "Ethornell runtime pack not ready: prepareEngineLibrary rejected " + library);
         long handle = ((Long) call("create", new Class<?>[]{Context.class, String.class, String.class, String.class, int.class},
-                getTargetContext().getApplicationContext(), resource.getPath(), user.getPath(), "", encoding.equals("gbk") ? 1 : 0));
+                getTargetContext().getApplicationContext(), resource.getPath(), user.getPath(), "", encoding));
         require(handle != 0, "Native create returned zero");
         int events = 0;
         try {

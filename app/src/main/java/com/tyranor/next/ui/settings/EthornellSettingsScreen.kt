@@ -3,9 +3,11 @@ package com.tyranor.next.ui.settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
@@ -41,8 +43,11 @@ import com.tyranor.next.ui.common.notice.AppNotice
 
 @Composable
 internal fun ethornellNlsOptions(): List<Pair<String, String>> = listOf(
-    EngineSettingsStore.ETHORNELL_NLS_SJIS to "SJIS / CP932",
+    EngineSettingsStore.ETHORNELL_NLS_AUTO to stringResource(R.string.common_auto),
+    EngineSettingsStore.ETHORNELL_NLS_UTF8 to "UTF-8",
     EngineSettingsStore.ETHORNELL_NLS_GBK to "GBK / CP936",
+    EngineSettingsStore.ETHORNELL_NLS_BIG5 to "Big5 / CP950",
+    EngineSettingsStore.ETHORNELL_NLS_SJIS to "SJIS / CP932",
 )
 
 /**
@@ -93,8 +98,12 @@ internal fun EthornellSettingsScreen() {
             },
         ) { padding ->
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .padding(top = padding.calculateTopPadding()),
                 contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item {
                     // 设置卡片随页面入场弹入（与其他引擎设置页的卡片同一节奏）

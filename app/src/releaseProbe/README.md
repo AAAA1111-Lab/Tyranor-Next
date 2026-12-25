@@ -36,7 +36,7 @@ Use only isolated `com.tyranor.next.ethornelltest`, never overwrite the user's f
   com.tyranor.next.ethornelltest.test/com.tyranor.next.releaseprobe.EthornellReleaseInstrumentation
 ```
 
-Repeat with `encoding gbk`. NUMTEST=3, per-check START/PASS/FAIL, numtests/current/stack status fields and a final `passed`, `failures`, `scope`, `stream` result bundle are emitted. Final instrumentation result is -1 only when all checks pass, otherwise 0; still inspect `FAILURES` and process-crash output rather than treating adb's exit code as success. 60s independent daemon watchdog logs FAIL and kills only the instrumented PID on stuck JNI; process death is failure, not PASS.
+Repeat with `encoding auto`, `utf8`, `gbk` and `big5`. NUMTEST=3, per-check START/PASS/FAIL, numtests/current/stack status fields and a final `passed`, `failures`, `scope`, `stream` result bundle are emitted. Final instrumentation result is -1 only when all checks pass, otherwise 0; still inspect `FAILURES` and process-crash output rather than treating adb's exit code as success. 60s independent daemon watchdog logs FAIL and kills only the instrumented PID on stuck JNI; process death is failure, not PASS.
 
 1. Target identity: nondebuggable target, exact expected isolated package, target UID, actual device page size.
 2. Actual RTLD_NOW/load/15 exports (`symbols=15`)/ABI/build_info against the extracted runtime-pack path `files/engine_runtime/ethornell/libethornell.so`, never `applicationInfo.nativeLibraryDir`.

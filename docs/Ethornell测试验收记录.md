@@ -1,5 +1,41 @@
 # Ethornell 测试验收记录
 
+## 2026-12-25（UTC）· 0013 资源名与模拟器回归
+
+- 以 `28c5294` 重放 11 份补丁，逐步核对目标文件和 424 个构建输入。NDK 28.0.13004108，API 26，arm64-v8a，ABI v2。库 SHA-256 为 `e34ef3fafa87add1ff08c52edd97f6d54951952aab18a5b1377c1af79614fd03`（27,726,400 B）。1.87 Debug 隔离包 `com.tyranor.next.ethornelltest` 的 APK SHA-256 为 `eb1e2696506a9c16b2c57a50516838b90ef191a5ea48b04b41f41a72a3817bac`。库及 APK 通过 `--local-static`，用 `run-as` 核对设备解压库 SHA-256 与上述库一致。来源含本地补丁，`release_ready=false`。依赖及许可证未变化。
+- Pixel 8 模拟器（Pixel_8_24G，只读冷启动，Android 15 / API 35，arm64-v8a，4 KiB 页，软件渲染）。本机缺少 Android CLI 和对应审查技能，使用 SDK 的 ADB 和 AndroidJUnitRunner，按 [设备测试说明](../app/src/androidTest/README.md) 分别指定编码。未使用旧库的设备结果。
+- `EthornellDeviceTest` 在 auto、sjis、gbk、utf8、big5 下各通过 6 项，覆盖 ABI、UTF-8 路径与线程、普通及高分辨率 GPU 像素和 Surface 重建、脚本关闭与 VM 用户数据。每轮另有 5 项 assumption skip，分别为真实游戏和需要专用启动测试包的 4 项共享存储测试。另跑 `EthornellPauseDeviceTest` 3 项和 `EthornellPrivateActivityTest#closeFixtureNormallyAndReenterAfterAcknowledgedExit` 1 项，全部通过。合计 34 次通过、25 次跳过。
+- Rust 四模块 1,038 项通过、15 项忽略，macOS 字体族查找 1 项失败，与基线相同。新增用例复现 GBK 共识下 DWORD 读取把「背景画像」变成「攚宨夋憸」，验证图像和音频资源名、同文比较、动态字符串复用与对白。设置 JVM 测试 8 项和 Python 工具测试 80 项通过。
+- 未取得可核实的全年龄真实游戏样本。本轮仅证明合成夹具及运行库加载结果，未验证真实游戏对白、回看、存读档、实体设备或 Release。
+
+## 2026-12-25（UTC）· 0013 自动编码回归
+
+- 在审查提交 `85868e86` 上复现 GBK 旁白「好...」「好呀!」和 Amachoco 全 UTF-8 池「……」乱码。本地后续修改已修复句点。最终补丁覆盖 8 票 GBK 共识、半角日文、资源扩展名、非 CJK 文本、混合池及声明与手动优先级。
+- 从 `28c5294` 按顺序重放 11 份补丁，逐步核对目标文件及最终 424 个构建输入。使用 NDK 28.0.13004108、API 26 构建 arm64-v8a。库 SHA-256 为 `dfcb17c3d6567d31a7876d78db34761e6af2681ad16ebf6498e33609b46aa601`（27,716,352 B）。Debug APK SHA-256 为 `1f23913fa2b6ecf8a1460cb642687063ed6171c2d860d06ad55ddc6e68cd9a7e`。库与 Debug APK 均通过 `--local-static`，包内解压字节一致。
+- Rust 四模块 `--lib --locked --no-fail-fast` 使用 `TMPDIR=/private/tmp`，1,037 项通过、15 项忽略、1 项失败。VM 剧情测试 14 项全过。macOS 的 `installed_face_is_found_by_family_name` 在修复前的工作树同样失败。Python 工具测试 80 项通过。
+- 此次未执行 Release、设备或真实游戏验收。下节设备记录对应旧库。来源含本地补丁，`dirty=true`，`release_ready=false`。
+
+## 2026-12-24 · 0013 Android 剧情编码
+
+- 1.87 Debug（基线 `398d424b`），Pixel 8 模拟器，Android 15 / API 35，arm64-v8a。设备 APK SHA-256 `f6091d273bb1c4846488a810c540c8f9f90b92b4ad4f10071a42b87128cacff4`，解压库 SHA-256 `3391fe14426cd65605c1db3d2a263223fecd724d9170fb3d09d59e7390d703db`，与本地一致。基于 `28c5294` 重放 0001–0003、0006–0013，424 个输入一致。Debug 和 Release 静态校验通过，`release_ready=false`。
+- 从 1.86 ABI v1 覆盖安装，缓存更新为 `abi2:` 前缀。通过 `loadAbiBuildInfoAndRejectInvalidTokens` 核对 15 个导出与 ABI v2。本地仪器测试指定旧库，自动和手动 Shift-JIS 均在创建会话前收到 `Ethornell ABI mismatch`。再覆盖降级至 1.86 Debug、升级回 1.87 Debug，两次探针分别加载 ABI v1、v2，均通过。
+- 本机缺少 Android CLI 及其审查技能，使用 ADB、AndroidJUnitRunner 和 `EthornellPrivateActivityTest` 本地副本（延长观察上限、截图后结束观察）。将原目录完整复制到设备，逐文件比对路径和大小，核对主要脚本归档 SHA-256。下表为实际对白及回看截图抽查，未通关，未测实体设备或平板。深色模式对比使用 1.86 原版和 1.87 新版。
+- 模拟器重启后，自动选择的 host GLES 在《樱之诗》两次启动时报告 `EGL_BAD_ALLOC`，未进入剧情。切回 Lavapipe + SwANGLE 后，《樱之诗》和《美好的每一天》各有一次启动未在 15 秒内收到创建确认，重试后进入剧情。游戏结果仅代表该软件渲染环境。
+- 原生测试 1,032 项通过、15 项忽略，macOS 字体查找 `installed_face_is_found_by_family_name` 失败，基线可复现。新增覆盖 Sys81 UTF-8 缓冲区、原址复制和音频资源名，保留自动识别阈值。
+
+| 游戏 | 自动对白和回看 | 手动对照 |
+| --- | --- | --- |
+| 一夜之后（ONE NIGHT AFTER）汉化完整版 | 中文，娜娜 | UTF-8，正文可读，部分姓名出现问号 |
+| 秽翼的尤斯蒂娅 | 中文，年轻人 | GBK，中文正常 |
+| 向日葵的教会与长长的暑假 | 中文，阳介 | GBK，正文可读，回看姓名括号乱码 |
+| 樱之诗（サクラノ詩 －櫻の森の上を舞う－） | 日文，直哉 | Shift-JIS，日文正常 |
+| Making*Lovers | 日文，亜子与父亲 | Shift-JIS，日文正常 |
+| 美好的每一天 ～不连续的存在～ 全语音 HD 版 | 日文，屋顶独白 | Shift-JIS，日文正常 |
+
+- 以下实测使用此前的运行库，SHA-256 `fb6b3b5cdde9d3e545b5dc9f0611cd10ceb07999e8193a5415a021b0aa8c295f`。
+- Tyn 1.86 Debug（`a95b6749`），Pixel 8 模拟器（Android 15 / API 35，arm64）。用延长观察时间的 Activity 测试启动目录副本，核对文件名、大小、主要剧情归档及设备运行库摘要。自动模式下，《秽翼的尤斯蒂娅》《向日葵的教会与长长的暑假》《一夜之后（ONE NIGHT AFTER）》汉化完整版的中文对白和回看正常，《樱之诗（サクラノ詩 －櫻の森の上を舞う－）》《Making*Lovers》《美好的每一天 ～不连续的存在～》全语音 HD 版的日文对白和回看正常。
+- 《一夜之后（ONE NIGHT AFTER）》按说明安装 gemini-4-carbon 简中补丁，快速读档前后同页回看截图一致。离线检查 160 份脚本，22,545 处带引号对白均识别为 UTF-8。118 处 UTF-8 脚本路径（`.bs5`）沿用日文编码，未计入对白。未测实体设备或完整通关。
+
 ## 2026-12-23 · 28c5294 运行库更新（本地化启动支持）
 
 - 基线更新为 `28c5294b80d554e6c7e6d49f6d16d9994b6bc66d`（Weiss-UltimateSavior/ethornell-rs `main`，对应上游 "Fix localized startup in LOVEPICAL-POPPY!"，新增按发行版语言选择标注归档、暴露本地化归档名，并在图文字与默认 BCS 编码中引入发行版码页 CP936 / CP950，`nls` 新增 `big5`）。在干净 `28c5294` 检出上按顺序重放 0001–0003、0006–0012 共 10 份本地补丁，全部直接应用通过，补丁文件无需修改；干净检出与主工作树的 14 个补丁后文件逐字节一致。上游改动集中在 `text_encoding.rs`、`native_profile.rs`、`user_files.rs`、`localized.rs` 及 `lib.rs` / `host_runtime.rs` 的启动本地化区域，与本地补丁所在区域不重叠，重放后文件策略作用域内的 `select_native_bootstrap` 与 `apply_native_locale` 保持正常接线。

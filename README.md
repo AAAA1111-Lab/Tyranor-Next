@@ -103,6 +103,7 @@
 - 当前原生引擎库仅提供 `arm64-v8a`，设备需为 64 位 ARM 架构。
 - 游戏目录需位于 Android 可访问的本地存储，并通过系统文件选择器（SAF）授权。需要直接读取共享存储的引擎会在权限不足时引导授权：Android 8–10 使用系统的应用存储权限，Android 11 及以上使用「所有文件访问」。Android 10 的「下载」入口可通过 MediaStore 解析已索引的本地游戏目录。
 - 实际兼容性取决于游戏使用的引擎版本、封包/加密方式和脚本特性；特殊修改版可能需要调整引擎设置或补丁。
+- **BGI 剧情乱码**时，在单游戏设置中将剧情文本编码改为「自动」或指定编码，退出游戏后重开。混排人名、回看和带英文标点的中文短句建议用自动。旧版全局 Shift-JIS 升级后按自动处理，GBK 和单游戏选择保留。需要固定 Shift-JIS 时，在新版重新选择并保存。
 
 ### 诊断日志
 
@@ -140,7 +141,7 @@
 
 ## 构建
 
-Gradle 首次打包时自动从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-f0f97bd-11) 下载 arm64-v8a 的 `libkrkrwgpu3.so`，按[锁定的 SHA-256](gradle/krkrwgpu3.properties) 校验。可提前运行 `./gradlew fetchKrkrWgpu3Runtime`，详见[离线构建与更新](docs/standards/build-and-release.md#krkrwgpu3-运行库)。
+Gradle 每次在线构建都会自动从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases) 解析最新发布的 Release（标签须为 `native-arm64-*`），下载 arm64-v8a 的 `libkrkrwgpu3.so` 并按该 Release 的 `SHA256SUMS` 校验；解析结果记录在 `build/krkrwgpu3-runtime/runtime.properties`。可提前运行 `./gradlew fetchKrkrWgpu3Runtime`；`--offline` 复用上次校验缓存。详见[离线构建与更新](docs/standards/build-and-release.md#krkrwgpu3-运行库)。
 
 SystemNNN 运行库按固定版本从 [SystemNNN-Emberfall Release](https://github.com/SIRENA-Core/SystemNNN-Emberfall/releases/tag/native-arm64-810a494-3) 下载 arm64-v8a 单库 `libsystemnnn.so`，按[锁定的 SHA-256](gradle/systemnnn.properties) 校验。可提前运行 `./gradlew fetchSystemNnnRuntime`，详见 [SystemNNN 运行库](docs/standards/build-and-release.md#systemnnn-运行库)。
 
