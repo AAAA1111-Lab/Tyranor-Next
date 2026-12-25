@@ -1,5 +1,13 @@
 # Ethornell 测试验收记录
 
+## 2026-12-25（UTC）· 0013 资源名与模拟器回归
+
+- 以 `28c5294` 重放 11 份补丁，逐步核对目标文件和 424 个构建输入。NDK 28.0.13004108，API 26，arm64-v8a，ABI v2。库 SHA-256 为 `e34ef3fafa87add1ff08c52edd97f6d54951952aab18a5b1377c1af79614fd03`（27,726,400 B）。1.87 Debug 隔离包 `com.tyranor.next.ethornelltest` 的 APK SHA-256 为 `eb1e2696506a9c16b2c57a50516838b90ef191a5ea48b04b41f41a72a3817bac`。库及 APK 通过 `--local-static`，用 `run-as` 核对设备解压库 SHA-256 与上述库一致。来源含本地补丁，`release_ready=false`。依赖及许可证未变化。
+- Pixel 8 模拟器（Pixel_8_24G，只读冷启动，Android 15 / API 35，arm64-v8a，4 KiB 页，软件渲染）。本机缺少 Android CLI 和对应审查技能，使用 SDK 的 ADB 和 AndroidJUnitRunner，按 [设备测试说明](../app/src/androidTest/README.md) 分别指定编码。未使用旧库的设备结果。
+- `EthornellDeviceTest` 在 auto、sjis、gbk、utf8、big5 下各通过 6 项，覆盖 ABI、UTF-8 路径与线程、普通及高分辨率 GPU 像素和 Surface 重建、脚本关闭与 VM 用户数据。每轮另有 5 项 assumption skip，分别为真实游戏和需要专用启动测试包的 4 项共享存储测试。另跑 `EthornellPauseDeviceTest` 3 项和 `EthornellPrivateActivityTest#closeFixtureNormallyAndReenterAfterAcknowledgedExit` 1 项，全部通过。合计 34 次通过、25 次跳过。
+- Rust 四模块 1,038 项通过、15 项忽略，macOS 字体族查找 1 项失败，与基线相同。新增用例复现 GBK 共识下 DWORD 读取把「背景画像」变成「攚宨夋憸」，验证图像和音频资源名、同文比较、动态字符串复用与对白。设置 JVM 测试 8 项和 Python 工具测试 80 项通过。
+- 未取得可核实的全年龄真实游戏样本。本轮仅证明合成夹具及运行库加载结果，未验证真实游戏对白、回看、存读档、实体设备或 Release。
+
 ## 2026-12-25（UTC）· 0013 自动编码回归
 
 - 在审查提交 `85868e86` 上复现 GBK 旁白「好...」「好呀!」和 Amachoco 全 UTF-8 池「……」乱码。本地后续修改已修复句点。最终补丁覆盖 8 票 GBK 共识、半角日文、资源扩展名、非 CJK 文本、混合池及声明与手动优先级。

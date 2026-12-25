@@ -228,8 +228,75 @@ index 7489c3f..32c3cad 100644
 +        vm.scenario_mode = self.scenario_mode;
 +        vm.scenario_hints = Arc::clone(&self.scenario_hints);
          vm.system80_shared = Arc::clone(&self.system80_shared);
+diff --git a/crates/ethornell-vm/src/compact_bp.rs b/crates/ethornell-vm/src/compact_bp.rs
+index 0432045..bbc7c8c 100644
+--- a/crates/ethornell-vm/src/compact_bp.rs
++++ b/crates/ethornell-vm/src/compact_bp.rs
+@@ -97,4 +97,3 @@ impl Vm {
+                 let packed = immediate(ins, 0)? as u32;
+-                let value = self.read_value(packed & 0x3fff_ffff, width(packed >> 30))?;
+-                self.push_value(value);
++                self.push_loaded_value(packed & 0x3fff_ffff, width(packed >> 30))?;
+             }
+@@ -103,7 +102,7 @@ impl Vm {
+                 let ptr = self.compact_frame_address(packed)?;
+-                let value = self.read_value(ptr, width(packed >> 14))?;
+                 if code == 0x19 {
+-                    self.push_value(value);
++                    self.push_loaded_value(ptr, width(packed >> 14))?;
+                     return Ok(None);
+                 }
++                let value = self.read_value(ptr, width(packed >> 14))?;
+                 let value = self.value_as_numeric_operand(value)?;
+@@ -127,4 +126,3 @@ impl Vm {
+                 let ptr = self.pop_ptr()?.wrapping_add((packed >> 2) as u32);
+-                let value = self.read_value(ptr, width(packed as u32 & 3))?;
+-                self.push_value(value);
++                self.push_loaded_value(ptr, width(packed as u32 & 3))?;
+             }
+diff --git a/crates/ethornell-vm/src/fused_bp.rs b/crates/ethornell-vm/src/fused_bp.rs
+index 39a2ab4..d0ec870 100644
+--- a/crates/ethornell-vm/src/fused_bp.rs
++++ b/crates/ethornell-vm/src/fused_bp.rs
+@@ -31,4 +31,3 @@ impl Vm {
+             0xd4 => {
+-                let value = self.read_value(self.modern_frame_offset(arg(0)? as u32)?, 2)?;
+-                self.push_value(value);
++                self.push_loaded_value(self.modern_frame_offset(arg(0)? as u32)?, 2)?;
+             }
+@@ -46,4 +45,3 @@ impl Vm {
+                 let pointer = self.fused_indirect(arg(0)?, arg(2)?)?;
+-                let value = self.read_value(pointer, width(arg(1)? as u32))?;
+-                self.push_value(value);
++                self.push_loaded_value(pointer, width(arg(1)? as u32))?;
+             }
+@@ -172,4 +170,3 @@ impl Vm {
+                 // their value and turns the following LoadProgram into "".
+-                let value = self.read_value(pointer, width(packed >> 14))?;
+-                self.push_value(value);
++                self.push_loaded_value(pointer, width(packed >> 14))?;
+             }
+diff --git a/crates/ethornell-vm/src/host_request.rs b/crates/ethornell-vm/src/host_request.rs
+index 07fe1f2..75ee9ee 100644
+--- a/crates/ethornell-vm/src/host_request.rs
++++ b/crates/ethornell-vm/src/host_request.rs
+@@ -1015,2 +1015,10 @@ impl Vm {
+         // original stack/ring intact (including DWORD-pointer conversions).
++        let caller_resources = std::mem::take(&mut self.bcs_resource_slots);
++        let capacity = crate::OPERAND_STACK_CAPACITY;
++        let first = self.stack.len() + capacity - args.len() % capacity;
++        for index in 0..args.len() {
++            if let Some(names) = caller_resources.get(&((first + index) % capacity)) {
++                self.bcs_resource_slots.insert(index, names.clone());
++            }
++        }
+         let caller_stack = std::mem::replace(&mut self.stack, args);
+@@ -1031,2 +1039,3 @@ impl Vm {
+         let args = std::mem::replace(&mut self.stack, caller_stack);
++        self.bcs_resource_slots = caller_resources;
+         self.operand_slots = caller_slots;
 diff --git a/crates/ethornell-vm/src/lib.rs b/crates/ethornell-vm/src/lib.rs
-index be4682c..5ccaa3b 100644
+index be4682c..d6b656e 100644
 --- a/crates/ethornell-vm/src/lib.rs
 +++ b/crates/ethornell-vm/src/lib.rs
 @@ -53,2 +53,11 @@ mod resource_io;
@@ -253,7 +320,13 @@ index be4682c..5ccaa3b 100644
 -    guest_strings: BTreeMap<u32, (u32, &'static encoding_rs::Encoding)>,
 +    guest_strings: BTreeMap<u32, (u32, &'static encoding_rs::Encoding, bool)>,
      pub stack: Vec<Value>,
-@@ -2834,2 +2845,9 @@ impl Vm {
+@@ -2473,2 +2484,5 @@ pub struct Vm {
+     operand_slots_synced_len: usize,
++    // BP loads keep string value semantics. Only resource slots consult the
++    // alternate system-code-page snapshot, keyed by the operand ring position.
++    bcs_resource_slots: BTreeMap<usize, (String, String)>,
+     pub pc: usize,
+@@ -2834,2 +2848,9 @@ impl Vm {
 
 +    pub fn set_scenario_mode(&mut self, mode: ScenarioMode) {
 +        self.scenario_mode = mode;
@@ -263,14 +336,74 @@ index be4682c..5ccaa3b 100644
 +    }
 +
      pub fn system_encoding(&self) -> &'static encoding_rs::Encoding {
-@@ -8838,2 +8856,5 @@ impl Vm {
+@@ -2868,2 +2889,3 @@ impl Vm {
+         self.operand_slots.fill(Value::Int(0));
++        self.bcs_resource_slots.clear();
+         self.operand_slots_synced_len = 0;
+@@ -3463,4 +3485,3 @@ impl Vm {
+                 let ptr = self.pop_ptr()?;
+-                let value = self.read_value(ptr, width)?;
+-                self.push_value(value);
++                self.push_loaded_value(ptr, width)?;
+             }
+@@ -6291,2 +6312,3 @@ impl Vm {
+                     );
++                    let caller_resources = std::mem::take(&mut self.bcs_resource_slots);
+                     self.stack = call_stack;
+@@ -6296,2 +6318,3 @@ impl Vm {
+                     let mut local_stack = std::mem::replace(&mut self.stack, caller_stack);
++                    self.bcs_resource_slots = caller_resources;
+                     self.operand_slots = caller_slots;
+@@ -7655,2 +7678,16 @@ impl Vm {
+
++    fn push_loaded_value(&mut self, ptr: u32, width: u8) -> VmResult<()> {
++        let value = self.read_value(ptr, width)?;
++        let slot = self.stack.len();
++        self.push_value(value);
++        if let Value::Str(text) = &self.operand_slots[slot]
++            && !text.is_ascii()
++            && let Some(name) = self.bcs_resource_name(&Value::Ptr(ptr))
++            && name != *text
++        {
++            self.bcs_resource_slots.insert(slot, (text.clone(), name));
++        }
++        Ok(())
++    }
++
+     fn push_value(&mut self, value: Value) {
+@@ -7661,2 +7698,3 @@ impl Vm {
+         let sp = self.stack.len();
++        self.bcs_resource_slots.remove(&sp);
+         self.operand_slots[sp] = value.clone();
+@@ -7708,2 +7746,3 @@ impl Vm {
+     fn replace_stack_value(&mut self, index: usize, value: Value) {
++        self.bcs_resource_slots.remove(&index);
+         self.stack[index] = value.clone();
+@@ -7743,3 +7782,6 @@ impl Vm {
+             Operand::Stack(index) => self.replace_stack_value(index, value),
+-            Operand::Wrapped(slot) => self.operand_slots[slot] = value,
++            Operand::Wrapped(slot) => {
++                self.bcs_resource_slots.remove(&slot);
++                self.operand_slots[slot] = value;
++            }
+         }
+@@ -8838,2 +8880,5 @@ impl Vm {
          let source = self.read_guest_string(src)?;
 +        if matches!(self.guest_strings.get(&self.value_key(src)), Some((_, _, true))) {
 +            return self.copy_buffer(dst, src, source.bytes.len() + 1);
 +        }
          self.write_guest_string(dst, &source)
-@@ -12117,2 +12138,14 @@ impl Vm {
+@@ -12117,2 +12162,23 @@ impl Vm {
 
++    fn resource_operand_name(&self, operand: Operand, value: &Value) -> Option<String> {
++        if let Value::Str(text) = value {
++            let (Operand::Stack(slot) | Operand::Wrapped(slot)) = operand;
++            let (expected, name) = self.bcs_resource_slots.get(&slot)?;
++            return (expected == text).then(|| name.clone());
++        }
++        self.bcs_resource_name(value)
++    }
++
 +    // Only direct BCS literals use the system code page in resource slots.
 +    // Copies and Sys81 conversions keep their own encoding.
 +    fn bcs_resource_name(&self, value: &Value) -> Option<String> {
@@ -284,15 +417,15 @@ index be4682c..5ccaa3b 100644
 +    }
 +
      fn normalize_sound_string_args(&mut self, group: u8, id: u16) -> VmResult<()> {
-@@ -12140,3 +12173,6 @@ impl Vm {
+@@ -12140,3 +12206,6 @@ impl Vm {
              }
 -            let text = if matches!(
 +            let original = self.operand_value(operand);
-+            let text = if let Some(name) = self.bcs_resource_name(&original) {
++            let text = if let Some(name) = self.resource_operand_name(operand, &original) {
 +                name
 +            } else if matches!(
                  (group, id, from_top),
-@@ -12144,5 +12180,5 @@ impl Vm {
+@@ -12144,5 +12213,5 @@ impl Vm {
              ) {
 -                self.value_as_sound_file_string(self.operand_value(operand))?
 +                self.value_as_sound_file_string(original)?
@@ -300,7 +433,7 @@ index be4682c..5ccaa3b 100644
 -                self.value_as_string_lossy(self.operand_value(operand))?
 +                self.value_as_string_lossy(original)?
              };
-@@ -12211,2 +12247,33 @@ impl Vm {
+@@ -12211,2 +12280,33 @@ impl Vm {
 
 +    // Native message formatting may copy the script literal into an untagged
 +    // window buffer. Inspect only display arguments, never paths or file keys.
@@ -334,13 +467,13 @@ index be4682c..5ccaa3b 100644
 +    }
 +
      fn graph_message_encoding(&mut self, group: u8, id: u16) -> Option<&'static encoding_rs::Encoding> {
-@@ -12224,2 +12291,3 @@ impl Vm {
+@@ -12224,2 +12324,3 @@ impl Vm {
          };
 +        if let Some((codec, _)) = self.android_display_text(ptr) { return Some(codec); }
          self.guest_string_encoding(ptr).or_else(|| {
-@@ -12302,2 +12370,12 @@ impl Vm {
+@@ -12302,2 +12403,12 @@ impl Vm {
              );
-+            if !text_slot && let Some(name) = self.bcs_resource_name(&original) {
++            if !text_slot && let Some(name) = self.resource_operand_name(operand, &original) {
 +                self.replace_operand(operand, Value::Str(name));
 +                continue;
 +            }
@@ -351,7 +484,7 @@ index be4682c..5ccaa3b 100644
 +                continue;
 +            }
              let encoding = if text_slot {
-@@ -17544,2 +17622,18 @@ mod tests {
+@@ -17544,2 +17655,18 @@ mod tests {
 
 +    #[test]
 +    fn graph_text_android_mixed_window_buffers() {
@@ -370,6 +503,22 @@ index be4682c..5ccaa3b 100644
 +    }
 +
      #[test]
+diff --git a/crates/ethornell-vm/src/modern_bp.rs b/crates/ethornell-vm/src/modern_bp.rs
+index c125601..57713cc 100644
+--- a/crates/ethornell-vm/src/modern_bp.rs
++++ b/crates/ethornell-vm/src/modern_bp.rs
+@@ -170,4 +170,3 @@ impl Vm {
+                     let ptr = self.modern_frame_offset(packed & 0x3fff)?;
+-                    let value = self.read_value(ptr, width(packed >> 14))?;
+-                    self.push_value(value);
++                    self.push_loaded_value(ptr, width(packed >> 14))?;
+                 }
+@@ -200,4 +199,3 @@ impl Vm {
+                 } else {
+-                    let loaded = self.read_value(value as u32, selector)?;
+-                    self.push_value(loaded);
++                    self.push_loaded_value(value as u32, selector)?;
+                 }
 diff --git a/crates/ethornell-vm/src/records.rs b/crates/ethornell-vm/src/records.rs
 index 88c3463..751c777 100644
 --- a/crates/ethornell-vm/src/records.rs
@@ -426,7 +575,7 @@ index 88c3463..751c777 100644
 +                encoding, literal,
              );
 diff --git a/crates/ethornell-vm/src/scenario.rs b/crates/ethornell-vm/src/scenario.rs
-index a827933..492f350 100644
+index a827933..5b7fb47 100644
 --- a/crates/ethornell-vm/src/scenario.rs
 +++ b/crates/ethornell-vm/src/scenario.rs
 @@ -2,2 +2,3 @@ use crate::{Value, Vm, VmResult};
@@ -655,7 +804,7 @@ index a827933..492f350 100644
 +                    }
 +                    self.tag_guest_string(addr, raw.to_bytes_with_nul().len(), codec, true);
                  }
-@@ -422,2 +595,197 @@ mod tests {
+@@ -422,2 +595,234 @@ mod tests {
 
 +    fn dialogue_fixture(lines: &[(&str, &'static Encoding)]) -> Vec<u8> {
 +        let mut bytes = BCS_MAGIC.to_vec();
@@ -730,6 +879,43 @@ index a827933..492f350 100644
 +            let addr = 0x1000 + program.commands[1].string_refs[0].offset;
 +            assert_eq!(vm.guest_string_encoding(addr), Some(SHIFT_JIS));
 +        }
++    }
++
++    #[test]
++    fn bcs_resource_survives_dword_load_under_gbk_consensus() {
++        let mut lines = ["「一」", "「二」", "「三」", "「四」", "「五」", "「六」", "「七」", "「八」"]
++            .map(|s| (s, GBK)).to_vec();
++        lines.extend([("背景画像", SHIFT_JIS), ("好呀!", GBK), ("好呀!", GBK)]);
++        let mut vm = Vm::new();
++        vm.set_game_encodings(SHIFT_JIS, SHIFT_JIS);
++        vm.set_scenario_mode(ScenarioMode::Auto);
++        let program = load_dialogue(&mut vm, &lines);
++        let addr = |i: usize| 0x1000 + program.commands[i].string_refs[0].offset;
++        for sound in [false, true] {
++            vm.stack.clear();
++            vm.push_value(Value::Str("archive".into()));
++            vm.push_loaded_value(addr(8), 2).unwrap();
++            if sound {
++                vm.normalize_sound_string_args(0xa0, 0x20).unwrap();
++            } else {
++                vm.normalize_graph_string_args(0x92, 0x14).unwrap();
++            }
++            assert_eq!(vm.stack[1], Value::Str("背景画像".into()));
++        }
++        // Reusing a slot for an identical dynamic string must drop the resource name.
++        vm.pop_value().unwrap();
++        vm.push_loaded_value(addr(8), 2).unwrap();
++        let dynamic = vm.pop_value().unwrap();
++        vm.push_value(dynamic.clone());
++        vm.normalize_graph_string_args(0x92, 0x14).unwrap();
++        assert_eq!(vm.stack[1], dynamic);
++        vm.stack.clear();
++        vm.push_loaded_value(addr(9), 2).unwrap();
++        vm.push_loaded_value(addr(10), 2).unwrap();
++        assert!(vm.values_equal(&vm.stack[0], &vm.stack[1]).unwrap());
++        vm.pop_value().unwrap();
++        vm.normalize_graph_string_args(0x92, 0x1f).unwrap();
++        assert_eq!(vm.stack, [Value::Str("好呀!".into())]);
 +    }
 +
 +    #[test]

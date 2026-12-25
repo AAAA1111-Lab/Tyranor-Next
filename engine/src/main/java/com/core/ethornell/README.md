@@ -20,7 +20,7 @@ removing a library entry retains game-local saves.
 Upstream runtime implements hosted virtual roots and user-data read aliases, including
 Sys81 generic Header loading, BP frame-memory preservation across growth, and the
 modern Graph90:58 mismatched-bitmap transition handling. Local patches 0001–0003 and
-0006–0012 retain the game-local save policy, shared-storage writer lock, integer
+0006–0013 retain the game-local save policy, shared-storage writer lock, integer
 graph-text arguments, numeric host failure diagnostics, draw-time font-id fallback,
 cached descriptor-scoped directory lookups, BCS label/extension parsing, UTF-8
 translated BCS string pools (kept through the legacy Sys81:21 conversion), and
@@ -132,7 +132,7 @@ performance guarantees: slow-init/present injection tests and real-device measur
 must tune/validate them before release. Fault termination does not promise saved progress.
 
 JNI uses RegisterNatives, bounded standard UTF-8 conversion, shim registry handles,
-RTLD_NOW/LOCAL fixed SONAME loading, exact v1 structures, and explicit borrowed window
+RTLD_NOW/LOCAL fixed SONAME loading, ABI v2 with the original V1 structure layouts, and explicit borrowed window
 ownership. `engine/src/main/cpp/ethornell_android.h` is copied byte-for-byte from
 `ethornell-rs/platform/android/include/ethornell_android.h`; compare hashes whenever
 updating the runtime. ABI v2 retains ndk-context for the isolated process lifetime;

@@ -61,7 +61,7 @@ backup/restore/delete only; the ZIP budget is 1 GiB but the native atomic-write 
 slot compatibility is not claimed. Historically it remained unavailable until those tests passed;
 that earlier state is kept in the acceptance records rather than rewritten here.
 
-The current local patch fixes the startup/global-data **write** paths: `Sys80:32` resolved a name
+The earlier file policy patch fixed the startup/global-data **write** paths: `Sys80:32` resolved a name
 that already carried the `bgi-resource\` prefix a second time, so the write targeted the read-only
 resource root. Clicking the language selection additionally makes `SaveGlobalUserData` write
 `bgi-resource\BGI.gdb`; the old `7ee` build wrote a bare `BGI.gdb`, so this is a `0cfff1d` behaviour
@@ -132,9 +132,9 @@ device installation, and native runtime validation remain with the integration o
 delegation was attempted but blocked by the harness subagent-depth limit; parent-session independent
 reviews are still required.
 
-## Acceptance status (2026-11-02)
+## Historical acceptance (2026-11-02)
 
-- Artifact/static: current `libethornell.so` is `043fef05...` (27,259,224 bytes), upstream
+- Artifact/static: then-bundled `libethornell.so` was `043fef05...` (27,259,224 bytes), upstream
   `0cfff1d` plus one local patch (SHA-256 `77b99d93...`, patched `file_policy.rs` `be3547f7...`).
   `verify_provenance.py --local-static` and `--apk` passed for both
   debug and release APKs (exact native bytes); release `zipalign -c -P 16 -v 4` passed with
