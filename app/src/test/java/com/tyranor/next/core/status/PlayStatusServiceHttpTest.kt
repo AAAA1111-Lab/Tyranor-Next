@@ -645,9 +645,15 @@ class PlayStatusServiceHttpTest {
         PlayStatusService.deleteNextMoePlaytime(context, "207379")
         assertTrue(seen.any { it.first == "DELETE" && it.second.endsWith("/v2/me/playtimes/207379") })
 
-        // PUT 204 放行空体并返回写入值；200 非 JSON 劫持页或畸形 JSON 按网络档拒绝
+        // PUT 204 放行空体并返回写入值；GET 204 与 200 非 JSON 劫持页/畸形 JSON 均按网络档拒绝
         testHttpRoundTrip = { _, _, _, _ -> HttpJsonResult(204, null) }
         assertEquals(120, PlayStatusService.writeNextMoePlaytime(context, "207379", 120))
+        assertEquals(
+            PlayStatusError.NEXTMOE_NETWORK,
+            assertThrows(PlayStatusException::class.java) {
+                PlayStatusService.readNextMoeStatus(context, "207379")
+            }.error,
+        )
         testHttpRoundTrip = { _, _, _, _ -> HttpJsonResult(200, null) }
         assertEquals(
             PlayStatusError.NEXTMOE_NETWORK,
@@ -799,7 +805,12 @@ class PlayStatusServiceHttpTest {
         assertNull(PlayStatusService.writeHikarinagiStatus(context, "gal-1", HikarinagiStatuses.GOING))
         val nonObjectPlaytime = PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 180)
         assertEquals(
-            PlayStatusService.HikarinagiStatus(exists = true, status = null, timeToFinishMinutes = 180),
+            PlayStatusService.HikarinagiStatus(
+                exists = true,
+                status = null,
+                timeToFinishMinutes = null,
+                timeToFinishConfirmed = false,
+            ),
             nonObjectPlaytime,
         )
         assertNull(PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 0).timeToFinishMinutes)
@@ -818,12 +829,40 @@ class PlayStatusServiceHttpTest {
         assertEquals(HikarinagiStatuses.COMPLETED, partialPlaytime.status)
         assertNull(partialPlaytime.timeToFinishMinutes)
 
-        // 200 success=false -> HIKARINAGI_NETWORK
+        // 200 success=false -> HIKARINAGI_NETWORK；带结构化错误码时按错误码分档
         testHttpRoundTrip = { _, _, _, _ -> HttpJsonResult(200, JSONObject().put("success", false)) }
         assertEquals(
             PlayStatusError.HIKARINAGI_NETWORK,
             assertThrows(PlayStatusException::class.java) {
                 PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 60)
+            }.error,
+        )
+        testHttpRoundTrip = { _, _, _, _ ->
+            HttpJsonResult(
+                200,
+                JSONObject()
+                    .put("success", false)
+                    .put("error", JSONObject().put("code", "COMMON_RATE_LIMITED")),
+            )
+        }
+        assertEquals(
+            PlayStatusError.HIKARINAGI_RATE_LIMITED,
+            assertThrows(PlayStatusException::class.java) {
+                PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 60)
+            }.error,
+        )
+        testHttpRoundTrip = { _, _, _, _ ->
+            HttpJsonResult(
+                200,
+                JSONObject()
+                    .put("success", false)
+                    .put("err", "COMMON_VALIDATION_FAILED"),
+            )
+        }
+        assertEquals(
+            PlayStatusError.HIKARINAGI_VALIDATION_FAILED,
+            assertThrows(PlayStatusException::class.java) {
+                PlayStatusService.writeHikarinagiStatus(context, "gal-1", HikarinagiStatuses.GOING)
             }.error,
         )
 
@@ -898,5 +937,78 @@ class PlayStatusServiceHttpTest {
                 PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 60, expectedSessionEpoch = staleEpoch)
             }.error,
         )
+    }
+
+    @Test
+    fun writeHikarinagiPlaytimeMarksUnconfirmedWhenTimeToFinishOmittedOrDataNonObject() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(HikarinagiAuthStore.saveTokens(context, "hkn_valid", "hkn_refresh", future))
+
+        testHttpRoundTrip = { _, _, _, _ ->
+            HttpJsonResult(
+                200,
+                JSONObject()
+                    .put("success", true)
+                    .put("data", JSONObject().put("status", HikarinagiStatuses.COMPLETED)),
+            )
+        }
+        val partial = PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 0)
+        assertEquals(HikarinagiStatuses.COMPLETED, partial.status)
+        assertNull(partial.timeToFinishMinutes)
+        assertFalse(partial.timeToFinishConfirmed)
+
+        testHttpRoundTrip = { _, _, _, _ ->
+            HttpJsonResult(200, JSONObject().put("success", true).put("data", true))
+        }
+        val nonObject = PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 180)
+        assertNull(nonObject.status)
+        assertNull(nonObject.timeToFinishMinutes)
+        assertFalse(nonObject.timeToFinishConfirmed)
+
+        for (malformed in listOf<Any>("bad", -5, 12.5)) {
+            testHttpRoundTrip = { _, _, _, _ ->
+                HttpJsonResult(
+                    200,
+                    JSONObject()
+                        .put("success", true)
+                        .put(
+                            "data",
+                            JSONObject()
+                                .put("status", HikarinagiStatuses.COMPLETED)
+                                .put("time_to_finish_minutes", malformed),
+                        ),
+                )
+            }
+            val result = PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 0)
+            assertEquals(HikarinagiStatuses.COMPLETED, result.status)
+            assertNull(result.timeToFinishMinutes)
+            assertFalse(result.timeToFinishConfirmed)
+            assertNull(PlayStatusService.writeHikarinagiStatus(context, "gal-1", HikarinagiStatuses.COMPLETED))
+        }
+    }
+
+    @Test
+    fun cancellationPropagatesFromPlaytimeWriteAndDeleteApis() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(HikarinagiAuthStore.saveTokens(context, "hkn_valid", "hkn_refresh", future))
+        assertTrue(NextMoeAuthStore.saveTokens(context, "nm_valid", "nm_refresh", future))
+
+        val cancelled = CancellationException("cancelled playtime op")
+        testHttpRoundTrip = { _, _, _, _ -> throw cancelled }
+
+        val hknFailure = assertThrows(CancellationException::class.java) {
+            PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 60)
+        }
+        assertSame(cancelled, hknFailure)
+
+        val nmWriteFailure = assertThrows(CancellationException::class.java) {
+            PlayStatusService.writeNextMoePlaytime(context, "207379", 60)
+        }
+        assertSame(cancelled, nmWriteFailure)
+
+        val nmDeleteFailure = assertThrows(CancellationException::class.java) {
+            PlayStatusService.deleteNextMoePlaytime(context, "207379")
+        }
+        assertSame(cancelled, nmDeleteFailure)
     }
 }

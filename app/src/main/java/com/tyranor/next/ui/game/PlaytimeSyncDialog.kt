@@ -146,8 +146,12 @@ internal fun PlaytimeSyncDialog(
     onDismiss: () -> Unit,
     onSubmit: (Int) -> Unit,
     onClearNextMoe: (() -> Unit)?,
+    remotePlaytimeMalformed: Boolean = false,
+    refreshRuntimePlaytime: Boolean = true,
 ) {
-    RefreshRuntimeModulePlaytime(game)
+    if (refreshRuntimePlaytime) {
+        RefreshRuntimeModulePlaytime(game)
+    }
     val context = LocalContext.current
     val isNextMoe = source == AppSettingsStore.COVER_SOURCE_NEXTMOE
     val minMinutes = if (isNextMoe) NextMoePlaytimeLimits.MIN_MINUTES else HikarinagiPlaytimeLimits.MIN_MINUTES
@@ -161,7 +165,7 @@ internal fun PlaytimeSyncDialog(
         mutableStateOf(preferredPlaytimeInputText(readReady, remoteMinutes, localPlaytimeMinutes, maxMinutes))
     }
     var userEdited by rememberSaveable(stateKey) { mutableStateOf(false) }
-    var inputError by remember(stateKey) { mutableStateOf<String?>(null) }
+    var showValidationError by rememberSaveable(stateKey) { mutableStateOf(false) }
     var rejectCount by remember(stateKey) { mutableIntStateOf(0) }
     val latestWriting by rememberUpdatedState(writing)
     val latestReadReady by rememberUpdatedState(readReady)
@@ -184,24 +188,29 @@ internal fun PlaytimeSyncDialog(
         if (latestWriting || !latestReadReady) return
         val value = parsePlaytimeMinutesInput(inputText, minMinutes, maxMinutes)
         if (value == null) {
-            inputError = AppLocaleController.wrap(context).getString(
-                R.string.game_playtime_input_invalid,
-                minMinutes,
-                maxMinutes,
-            )
+            showValidationError = true
             rejectCount++
             return
         }
-        inputError = null
+        showValidationError = false
         onSubmit(value)
     }
 
+    val inputError = if (showValidationError) {
+        AppLocaleController.wrap(context).getString(
+            R.string.game_playtime_input_invalid,
+            minMinutes,
+            maxMinutes,
+        )
+    } else {
+        null
+    }
     val remoteLine = formatRemoteSummaryText(context, readState)
     val remoteLineIsError = readState is PlaytimeRemoteReadState.Failed
     val remoteLoading = readState is PlaytimeRemoteReadState.Loading
     val shownLocalMinutes = rememberLastNonNull(localPlaytimeMinutes)
     val feedback: PlaytimeInputFeedback = when {
-        !inputError.isNullOrBlank() -> PlaytimeInputFeedback.Error(inputError!!)
+        !inputError.isNullOrBlank() -> PlaytimeInputFeedback.Error(inputError)
         parsedMinutes != null && !isNextMoe && parsedMinutes == 0 -> PlaytimeInputFeedback.Preview(
             stringResource(R.string.game_playtime_hikarinagi_zero_preview),
         )
@@ -244,6 +253,13 @@ internal fun PlaytimeSyncDialog(
                         modifier = Modifier.breathing(active = isLoading),
                     )
                 }
+                ExpandVisibility(visible = readReady && remotePlaytimeMalformed, label = "playtimeRemoteMalformed") {
+                    Text(
+                        stringResource(R.string.game_playtime_remote_malformed_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = secondaryColor,
+                    )
+                }
                 ExpandVisibility(visible = localPlaytimeMinutes != null, label = "playtimeLocalInfo") {
                     shownLocalMinutes?.let { localMinutes ->
                         val clampedLocal = localMinutes.coerceAtMost(maxMinutes)
@@ -269,7 +285,7 @@ internal fun PlaytimeSyncDialog(
                                 onClick = if (writing || !readReady) null else ({
                                     userEdited = true
                                     inputText = clampedLocal.toString()
-                                    inputError = null
+                                    showValidationError = false
                                 }),
                                 leadingIcon = R.drawable.ic_sheet_play_status,
                                 indication = null,
@@ -293,7 +309,7 @@ internal fun PlaytimeSyncDialog(
                         onQueryChange = { raw ->
                             userEdited = true
                             inputText = clampPlaytimeInputChars(raw)
-                            inputError = null
+                            showValidationError = false
                         },
                         onSearch = { submit() },
                         imeAction = ImeAction.Done,

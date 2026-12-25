@@ -143,6 +143,18 @@ class PlaytimeSummaryTest {
     }
 
     @Test
+    fun localPlaytimeMillisToMinutesConvertsAndClampsToMinutes() {
+        assertNull(localPlaytimeMillisToMinutes(0L))
+        assertNull(localPlaytimeMillisToMinutes(-100L))
+        assertEquals(1, localPlaytimeMillisToMinutes(1_000L))
+        assertEquals(1, localPlaytimeMillisToMinutes(59_999L))
+        assertEquals(1, localPlaytimeMillisToMinutes(60_000L))
+        assertEquals(90, localPlaytimeMillisToMinutes(90L * 60_000L + 30_000L))
+        assertEquals(Int.MAX_VALUE, localPlaytimeMillisToMinutes((Int.MAX_VALUE.toLong() + 1L) * 60_000L))
+        assertEquals(Int.MAX_VALUE, localPlaytimeMillisToMinutes(Long.MAX_VALUE))
+    }
+
+    @Test
     fun emptyHistoryIsEmpty() {
         val summary = PlaytimeSummary.of(PlaytimeHistory(), today, zone)
         assertTrue(summary.isEmpty)

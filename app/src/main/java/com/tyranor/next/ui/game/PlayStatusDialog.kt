@@ -72,6 +72,7 @@ import com.tyranor.next.ui.common.appDialogSecondaryTextColor
 import com.tyranor.next.ui.common.dialogListHeight
 import com.tyranor.next.ui.common.formatPlaytimeMinutesCompact
 import com.tyranor.next.ui.common.NoIndication
+import com.tyranor.next.ui.common.RefreshRuntimeModulePlaytime
 import com.tyranor.next.ui.common.observeGamePlaytime
 import com.tyranor.next.ui.common.motion.BlurCrossfade
 import com.tyranor.next.ui.common.motion.ExpandVisibility
@@ -407,6 +408,9 @@ internal fun PlayStatusDialog(
     val context = LocalContext.current
     val latestGame by rememberUpdatedState(game)
     val hasPlaytimeCapableBinding = !game.hikarinagiId.isNullOrBlank() || !game.nextmoeId.isNullOrBlank()
+    if (hasPlaytimeCapableBinding) {
+        RefreshRuntimeModulePlaytime(game)
+    }
     val localPlaytimeStats = if (hasPlaytimeCapableBinding) observeGamePlaytime(game) else null
     val localPlaytimeMinutes = localPlaytimeMillisToMinutes(localPlaytimeStats?.totalMillis ?: 0L)
     val bangumiSessionEpoch by BangumiAuthStore.sessionEpoch.collectAsStateWithLifecycle()
@@ -567,10 +571,20 @@ internal fun PlayStatusDialog(
                 }
             } else {
                 val error = (outcome.exceptionOrNull() as? PlayStatusException)?.error ?: PlayStatusError.UNKNOWN
+                val toastDuration = when (error) {
+                    PlayStatusError.HIKARINAGI_RATE_LIMITED,
+                    PlayStatusError.HIKARINAGI_VALIDATION_FAILED,
+                    PlayStatusError.HIKARINAGI_TOKEN_PERMISSION,
+                    PlayStatusError.NEXTMOE_RATE_LIMITED,
+                    PlayStatusError.NEXTMOE_VALIDATION_FAILED,
+                    PlayStatusError.NEXTMOE_TOKEN_PERMISSION,
+                    -> Toast.LENGTH_LONG
+                    else -> Toast.LENGTH_SHORT
+                }
                 AppNotice.makeText(
                     context,
                     error.playStatusErrorMessage(context),
-                    Toast.LENGTH_SHORT,
+                    toastDuration,
                     AppNotice.Kind.Failure,
                 ).show()
             }
@@ -710,6 +724,11 @@ internal fun PlayStatusDialog(
                                 state = code,
                                 completion = nextCompletion,
                                 playtimeMinutes = minutesToKeep,
+                                playtimeMalformed = if (nextmoeState.result?.isSuccess == true) {
+                                    livePrevious?.playtimeMalformed == true
+                                } else {
+                                    false
+                                },
                             ),
                         )
                         if (carryReread) {
@@ -783,18 +802,20 @@ internal fun PlayStatusDialog(
                     AppSettingsStore.COVER_SOURCE_HIKARINAGI -> {
                         val previous = hikarinagiState.result?.getOrNull() ?: initialHikarinagiPrevious
                         val serverMinutes = hikarinagiWritten?.timeToFinishMinutes
-                        val missingPositiveField = minutes > 0 && serverMinutes == null
-                        val effectiveMinutes = if (missingPositiveField) previous?.timeToFinishMinutes else serverMinutes
+                        val confirmed = hikarinagiWritten?.timeToFinishConfirmed == true
+                        val missingField = !confirmed || (minutes > 0 && serverMinutes == null)
+                        val effectiveMinutes = if (missingField) previous?.timeToFinishMinutes else serverMinutes
                         val needsReread = decision.triggerHikarinagiReread ||
                             hikarinagiWritten?.status == null ||
-                            missingPositiveField
-                        val blockPlaytime = missingPositiveField || (minutes == 0 && hikarinagiWritten?.status == null)
+                            missingField
+                        val blockPlaytime = missingField || (minutes == 0 && hikarinagiWritten?.status == null)
                         ++hikarinagiState.opEpoch
                         hikarinagiState.result = Result.success(
                             PlayStatusService.HikarinagiStatus(
                                 exists = true,
                                 status = hikarinagiWritten?.status ?: previous?.status,
                                 timeToFinishMinutes = effectiveMinutes,
+                                timeToFinishConfirmed = !missingField,
                             ),
                         )
                         if (needsReread) {
@@ -806,14 +827,16 @@ internal fun PlayStatusDialog(
                     }
                     AppSettingsStore.COVER_SOURCE_NEXTMOE -> {
                         val previous = nextmoeState.result?.getOrNull() ?: initialNextMoePrevious
+                        val writtenMinutes = nextmoeWrittenMinutes ?: minutes
                         ++nextmoeState.opEpoch
                         if (previous != null) {
+                            val optimisticMinutes = previous.playtimeMinutes?.let { maxOf(it, writtenMinutes) } ?: writtenMinutes
                             nextmoeState.result = Result.success(
                                 PlayStatusService.NextMoeStatus(
                                     exists = previous.exists,
                                     state = previous.state,
                                     completion = previous.completion,
-                                    playtimeMinutes = nextmoeWrittenMinutes ?: minutes,
+                                    playtimeMinutes = optimisticMinutes,
                                 ),
                             )
                         } else {
@@ -825,13 +848,22 @@ internal fun PlayStatusDialog(
                     }
                 }
                 closePlaytimeDialog()
+                val hikarinagiConfirmed = hikarinagiWritten?.timeToFinishConfirmed == true
+                val hikarinagiMissingField = source == AppSettingsStore.COVER_SOURCE_HIKARINAGI &&
+                    (!hikarinagiConfirmed || (minutes > 0 && hikarinagiWritten?.timeToFinishMinutes == null))
                 val (doneRes, noticeKind) = when {
                     source == AppSettingsStore.COVER_SOURCE_HIKARINAGI &&
-                        minutes == 0 && hikarinagiWritten?.timeToFinishMinutes == null ->
+                        minutes == 0 && !hikarinagiConfirmed ->
+                        R.string.game_playtime_hikarinagi_clear_pending to AppNotice.Kind.Info
+                    source == AppSettingsStore.COVER_SOURCE_HIKARINAGI &&
+                        minutes == 0 && hikarinagiConfirmed && hikarinagiWritten?.timeToFinishMinutes == null ->
                         R.string.game_playtime_hikarinagi_cleared to AppNotice.Kind.Success
                     source == AppSettingsStore.COVER_SOURCE_HIKARINAGI &&
                         minutes == 0 && hikarinagiWritten?.timeToFinishMinutes != null ->
                         R.string.game_playtime_hikarinagi_clear_unchanged to AppNotice.Kind.Info
+                    source == AppSettingsStore.COVER_SOURCE_HIKARINAGI &&
+                        minutes > 0 && hikarinagiMissingField ->
+                        R.string.game_playtime_hikarinagi_sync_pending to AppNotice.Kind.Info
                     source == AppSettingsStore.COVER_SOURCE_HIKARINAGI ->
                         R.string.game_playtime_hikarinagi_sync_done to AppNotice.Kind.Success
                     else -> R.string.game_playtime_sync_done to AppNotice.Kind.Success
@@ -1041,6 +1073,9 @@ internal fun PlayStatusDialog(
                 onDismiss = { closePlaytimeDialog() },
                 onSubmit = { minutes -> writePlaytime(source, minutes) },
                 onClearNextMoe = if (source == AppSettingsStore.COVER_SOURCE_NEXTMOE) ({ clearNextMoePlaytime() }) else null,
+                remotePlaytimeMalformed = source == AppSettingsStore.COVER_SOURCE_NEXTMOE &&
+                    nextmoeState.result?.getOrNull()?.playtimeMalformed == true,
+                refreshRuntimePlaytime = false,
             )
         }
     }
@@ -1157,6 +1192,9 @@ private fun PlayStatusPickHost(
     val playtimeSummary = if (playtimeTitle != null) {
         when {
             playtimeReadResult == null -> stringResource(R.string.common_loading)
+            // 确认回读失败时提示时长暂锁，引导用户点击重试后再修改
+            playtimeAwaitingConfirm && playtimeReadResult.isFailure ->
+                stringResource(R.string.game_playtime_confirm_reread_failed)
             // 读失败时顶部 statusHint 已展示完整错误文案，时长行不再重复渲染相同长报错
             playtimeReadResult.isFailure -> null
             playtimeAwaitingConfirm -> stringResource(R.string.common_loading)
@@ -1316,9 +1354,15 @@ internal fun hikarinagiStatusLine(
         else -> statusOptionText(context, hikarinagiStatusOptions, rate.status)
             ?: AppLocaleController.wrap(context).getString(R.string.game_play_status_unknown_state)
     }
-    val minutes = rate.timeToFinishMinutes
-    return if (minutes != null && minutes > 0) base + " · " + formatPlaytimeMinutesCompact(context, minutes) else base
+    return appendCompactPlaytime(context, base, rate.timeToFinishMinutes)
 }
+
+/**
+ * 将远端时长附加到紧凑状态行；有意省略 `0` 分钟（与抽屉摘要口径一致），
+ * 而二级选择弹窗与三级同步弹窗仍会显示 `0` 分钟以区分未萌已存在的 0 分钟记录与未记录 `null`。
+ */
+private fun appendCompactPlaytime(context: Context, base: String, minutes: Int?): String =
+    if (minutes != null && minutes > 0) base + " · " + formatPlaytimeMinutesCompact(context, minutes) else base
 
 internal fun nextmoeStatusLine(
     context: Context,
@@ -1340,8 +1384,7 @@ internal fun nextmoeStatusLine(
         else -> statusOptionText(context, nextmoeStatusOptions, state.state)
             ?: AppLocaleController.wrap(context).getString(R.string.game_play_status_unknown_state)
     }
-    val minutes = state.playtimeMinutes
-    return if (minutes != null && minutes > 0) base + " · " + formatPlaytimeMinutesCompact(context, minutes) else base
+    return appendCompactPlaytime(context, base, state.playtimeMinutes)
 }
 
 /**

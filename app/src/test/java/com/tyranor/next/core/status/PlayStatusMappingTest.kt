@@ -6,8 +6,9 @@ import com.tyranor.next.core.auth.VndbPermissionTier
 import com.tyranor.next.core.auth.evaluateVndbPermissionTier
 import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.game.model.ScanGame
-import com.tyranor.next.core.game.playtime.localPlaytimeMillisToMinutes
 import com.tyranor.next.core.settings.AppSettingsStore
+import java.math.BigDecimal
+import java.math.BigInteger
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -522,6 +523,29 @@ class PlayStatusMappingTest {
         }
         assertEquals(PlayStatusError.HIKARINAGI_NETWORK, errFalse.error)
 
+        val errRateLimited = assertThrows(PlayStatusException::class.java) {
+            parseHikarinagiRateStatus(
+                JSONObject()
+                    .put("success", false)
+                    .put("error", JSONObject().put("code", "COMMON_RATE_LIMITED")),
+            )
+        }
+        assertEquals(PlayStatusError.HIKARINAGI_RATE_LIMITED, errRateLimited.error)
+
+        val errValidation = assertThrows(PlayStatusException::class.java) {
+            parseHikarinagiRateStatus(
+                JSONObject().put("success", false).put("err", "COMMON_VALIDATION_FAILED"),
+            )
+        }
+        assertEquals(PlayStatusError.HIKARINAGI_VALIDATION_FAILED, errValidation.error)
+
+        val errNotFound = assertThrows(PlayStatusException::class.java) {
+            parseHikarinagiRateStatus(
+                JSONObject().put("success", false).put("err", "GALGAME_NOT_FOUND"),
+            )
+        }
+        assertEquals(PlayStatusError.HIKARINAGI_SUBJECT_NOT_FOUND, errNotFound.error)
+
         val errInvalidData = assertThrows(PlayStatusException::class.java) {
             parseHikarinagiRateStatus(JSONObject().put("success", true).put("data", "unexpected"))
         }
@@ -760,17 +784,18 @@ class PlayStatusMappingTest {
             parseNextMoeWorkRecord(bareState),
         )
 
-        // 合法 work_record 内 playtime 子块异常时降级为 null，不拖垮既有五态读写
+        // 合法 work_record 内 playtime 子块异常时降级为 null 并标记 playtimeMalformed = true，不拖垮既有五态读写
         val degradedPlaytime = JSONObject()
             .put("object", "work_record")
             .put("work_state", JSONObject().put("state", "doing").put("completion", "main"))
-            .put("playtime", JSONObject().put("minutes", "unexpected"))
+            .put("playtime", JSONObject().put("minutes", "120"))
         assertEquals(
             PlayStatusService.NextMoeStatus(
                 exists = true,
                 state = "doing",
                 completion = "main",
                 playtimeMinutes = null,
+                playtimeMalformed = true,
             ),
             parseNextMoeWorkRecord(degradedPlaytime),
         )
@@ -778,7 +803,13 @@ class PlayStatusMappingTest {
             .put("work_state", JSONObject().put("state", "done"))
             .put("playtime", "bad")
         assertEquals(
-            PlayStatusService.NextMoeStatus(exists = true, state = "done", completion = null, playtimeMinutes = null),
+            PlayStatusService.NextMoeStatus(
+                exists = true,
+                state = "done",
+                completion = null,
+                playtimeMinutes = null,
+                playtimeMalformed = true,
+            ),
             parseNextMoeWorkRecord(degradedNonObjectPlaytime),
         )
 
@@ -805,6 +836,12 @@ class PlayStatusMappingTest {
                 parseNextMoeWorkRecord(JSONObject().put("playtime", JSONObject()))
             }.error,
         )
+        assertEquals(
+            PlayStatusError.NEXTMOE_NETWORK,
+            assertThrows(PlayStatusException::class.java) {
+                parseNextMoeWorkRecord(JSONObject().put("playtime", JSONObject.NULL))
+            }.error,
+        )
         // 无 work_state / playtime / state 识别字段的 200 JSON 必须按网络异常抛出，不得伪报未标记
         assertEquals(
             PlayStatusError.NEXTMOE_NETWORK,
@@ -821,22 +858,34 @@ class PlayStatusMappingTest {
     }
 
     @Test
-    fun playtimeHelpersValidateBoundsBodiesAndMillisConversion() {
-        assertNull(localPlaytimeMillisToMinutes(0L))
-        assertNull(localPlaytimeMillisToMinutes(-100L))
-        assertEquals(1, localPlaytimeMillisToMinutes(1_000L))
-        assertEquals(1, localPlaytimeMillisToMinutes(59_999L))
-        assertEquals(1, localPlaytimeMillisToMinutes(60_000L))
-        assertEquals(90, localPlaytimeMillisToMinutes(90L * 60_000L + 30_000L))
+    fun playtimeHelpersValidateBoundsAndBodies() {
+        fun rawJson(value: Any?): JSONObject = object : JSONObject() {
+            override fun has(name: String?): Boolean = name == "minutes" || super.has(name)
+            override fun isNull(name: String?): Boolean = if (name == "minutes") value == null else super.isNull(name)
+            override fun opt(name: String?): Any? = if (name == "minutes") value else super.opt(name)
+        }
 
         // 小数（含高精度 BigDecimal 微小小数）拒绝，精确整数 Double/Long/BigInteger/BigDecimal 放行
         assertNull(parseOptionalMinutesField(JSONObject().put("minutes", 12.6), "minutes", treatZeroAsNull = false))
         assertEquals(12, parseOptionalMinutesField(JSONObject().put("minutes", 12.0), "minutes", treatZeroAsNull = false))
         assertEquals(120, parseOptionalMinutesField(JSONObject().put("minutes", 120L), "minutes", treatZeroAsNull = false))
+        assertEquals(Int.MAX_VALUE, parseOptionalMinutesField(JSONObject().put("minutes", Int.MAX_VALUE), "minutes", treatZeroAsNull = false))
         assertNull(parseOptionalMinutesField(JSONObject().put("minutes", Long.MAX_VALUE), "minutes", treatZeroAsNull = false))
+        assertNull(parseOptionalMinutesField(rawJson(Double.NaN), "minutes", treatZeroAsNull = false))
+        assertNull(parseOptionalMinutesField(rawJson(Double.POSITIVE_INFINITY), "minutes", treatZeroAsNull = false))
+        assertNull(parseOptionalMinutesField(rawJson(Double.NEGATIVE_INFINITY), "minutes", treatZeroAsNull = false))
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", BigDecimal("-1")), "minutes", treatZeroAsNull = false))
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", BigInteger.valueOf(-1L)), "minutes", treatZeroAsNull = false))
         assertNull(
             parseOptionalMinutesField(
-                JSONObject().put("minutes", java.math.BigDecimal("10.0000000000000000001")),
+                JSONObject().put("minutes", BigDecimal.valueOf(Int.MAX_VALUE.toLong() + 1L)),
+                "minutes",
+                treatZeroAsNull = false,
+            ),
+        )
+        assertNull(
+            parseOptionalMinutesField(
+                JSONObject().put("minutes", BigDecimal("10.0000000000000000001")),
                 "minutes",
                 treatZeroAsNull = false,
             ),
@@ -844,7 +893,7 @@ class PlayStatusMappingTest {
         assertEquals(
             10,
             parseOptionalMinutesField(
-                JSONObject().put("minutes", java.math.BigDecimal("10.00")),
+                JSONObject().put("minutes", BigDecimal("10.00")),
                 "minutes",
                 treatZeroAsNull = false,
             ),
@@ -852,18 +901,27 @@ class PlayStatusMappingTest {
         assertEquals(
             42,
             parseOptionalMinutesField(
-                JSONObject().put("minutes", java.math.BigInteger.valueOf(42L)),
+                JSONObject().put("minutes", BigInteger.valueOf(42L)),
                 "minutes",
                 treatZeroAsNull = false,
             ),
         )
         assertNull(
             parseOptionalMinutesField(
-                JSONObject().put("minutes", java.math.BigInteger.valueOf(Int.MAX_VALUE.toLong() + 1L)),
+                JSONObject().put("minutes", BigInteger.valueOf(Int.MAX_VALUE.toLong() + 1L)),
                 "minutes",
                 treatZeroAsNull = false,
             ),
         )
+        // 非 Number 类型（字符串数字、布尔、对象、数组）拒绝
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", "120"), "minutes", treatZeroAsNull = false))
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", true), "minutes", treatZeroAsNull = false))
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", JSONObject()), "minutes", treatZeroAsNull = false))
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", org.json.JSONArray()), "minutes", treatZeroAsNull = false))
+        // treatZeroAsNull = true 对浮点/高精度零值均归一为 null
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", 0.0), "minutes", treatZeroAsNull = true))
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", BigDecimal("0.00")), "minutes", treatZeroAsNull = true))
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", BigInteger.ZERO), "minutes", treatZeroAsNull = true))
 
         assertEquals(720, JSONObject(buildNextMoePutPlaytimeBody(720)).getInt("minutes"))
         assertEquals(900, JSONObject(buildHikarinagiPutPlaytimeBody(900)).getInt("time_to_finish_minutes"))

@@ -444,4 +444,114 @@ class PlayStatusDialogUiTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
     }
+
+    @Test
+    fun playtimeSyncDialogShowsMalformedRemotePlaytimeHint() {
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_playtime_malformed",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            nextmoeId = "207379",
+        )
+        var readState by mutableStateOf<PlaytimeRemoteReadState>(PlaytimeRemoteReadState.Loading)
+
+        composeRule.setContent {
+            TyranorNextTheme {
+                PlaytimeSyncDialog(
+                    game = game,
+                    source = AppSettingsStore.COVER_SOURCE_NEXTMOE,
+                    boundId = "207379",
+                    sessionEpoch = 1L,
+                    readState = readState,
+                    localPlaytimeMinutes = 120,
+                    writing = false,
+                    canDismiss = { true },
+                    onDismiss = {},
+                    onSubmit = {},
+                    onClearNextMoe = {},
+                    remotePlaytimeMalformed = true,
+                )
+            }
+        }
+
+        val malformedHint = context.getString(R.string.game_playtime_remote_malformed_hint)
+        // 未就绪时不展示异常提示
+        composeRule.onNodeWithText(malformedHint).assertDoesNotExist()
+
+        readState = PlaytimeRemoteReadState.Ready(null)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(malformedHint)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(malformedHint).assertIsDisplayed()
+    }
+
+    @Test
+    fun playStatusDialogShowsConfirmRereadFailedSubtitleWhenRereadFails() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(NextMoeAuthStore.saveTokens(context, "nm_tok", "nm_ref", future))
+
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_playtime_reread_failed",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            nextmoeId = "207379",
+        )
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+
+        val readCount = AtomicInteger(0)
+        testHttpRoundTrip = { url, method, _, _ ->
+            when {
+                url.contains("api.nextmoe.dev/v2/me/work-records/207379") && method == "GET" -> {
+                    if (readCount.getAndIncrement() == 0) {
+                        HttpJsonResult(
+                            200,
+                            JSONObject()
+                                .put("object", "work_record")
+                                .put("work_id", "207379")
+                                .put("work_state", JSONObject().put("state", "doing"))
+                                .put("playtime", JSONObject().put("object", "playtime").put("minutes", 720)),
+                        )
+                    } else {
+                        HttpJsonResult(500, null)
+                    }
+                }
+                url.contains("api.nextmoe.dev/v2/me/playtimes/207379") && method == "DELETE" ->
+                    HttpJsonResult(204, null)
+                else -> HttpJsonResult(404, null)
+            }
+        }
+
+        composeRule.setContent {
+            TyranorNextTheme {
+                PlayStatusDialog(
+                    game = game,
+                    onDismiss = {},
+                    onBindingUpdated = { _, _ -> },
+                )
+            }
+        }
+
+        val nextmoeTitle = context.getString(R.string.cover_source_nextmoe)
+        val nextmoePlaytimeRow = context.getString(R.string.game_playtime_row_nextmoe_title)
+        val clearLabel = context.getString(R.string.game_playtime_nextmoe_clear)
+        val lockedSubtitle = context.getString(R.string.game_playtime_confirm_reread_failed)
+
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("12h", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(nextmoeTitle).performClick()
+        val statusList = composeRule.onNode(hasScrollToIndexAction())
+        statusList.performScrollToNode(hasText(nextmoePlaytimeRow))
+        composeRule.onNodeWithText(nextmoePlaytimeRow).performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(clearLabel)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(clearLabel).performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(lockedSubtitle)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(lockedSubtitle).assertIsDisplayed()
+    }
 }

@@ -960,6 +960,10 @@
     <string name="game_playtime_hikarinagi_cleared">Completion time cleared</string>
     <string name="game_playtime_hikarinagi_clear_unchanged">Server kept the existing completion time</string>
     <string name="game_playtime_nextmoe_cleared">Cleared this app\'s reported playtime</string>
+    <string name="game_playtime_hikarinagi_clear_pending">Clear request submitted; waiting for remote confirmation</string>
+    <string name="game_playtime_hikarinagi_sync_pending">Playtime submitted; confirming remote state</string>
+    <string name="game_playtime_remote_malformed_hint">Remote playtime format was invalid; saving will overwrite it</string>
+    <string name="game_playtime_confirm_reread_failed">Confirmation refresh failed; tap Retry before editing</string>
     <string name="game_playtime_hours_exact">%1$d hr</string>
     <string name="game_playtime_hours_minutes_exact">%1$d hr %2$d min</string>
     <string name="game_bind_subject_title">Bind %1$s entry</string>

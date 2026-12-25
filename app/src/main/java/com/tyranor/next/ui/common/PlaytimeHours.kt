@@ -4,8 +4,9 @@ import android.content.Context
 import com.tyranor.next.R
 import com.tyranor.next.core.i18n.AppLocaleController
 
-/** Format a positive duration for compact labels, with at least one minute below an hour. */
+/** Format a duration for compact labels; non-positive returns 0, positive below an hour clamps to 1 minute. */
 internal inline fun formatCompactPlaytime(millis: Long, formatMinutes: (Int) -> String): String {
+    if (millis <= 0L) return formatMinutes(0)
     val minutes = millis / 60_000L
     return if (minutes < 60L) {
         formatMinutes(minutes.coerceAtLeast(1L).toInt())

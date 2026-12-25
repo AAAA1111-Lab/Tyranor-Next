@@ -960,6 +960,10 @@
     <string name="game_playtime_hikarinagi_cleared">已清除通关耗时</string>
     <string name="game_playtime_hikarinagi_clear_unchanged">服务端保留了原通关耗时</string>
     <string name="game_playtime_nextmoe_cleared">已清除本应用上报的时长</string>
+    <string name="game_playtime_hikarinagi_clear_pending">已提交清除请求，等待远端回读确认</string>
+    <string name="game_playtime_hikarinagi_sync_pending">已提交游玩时长，正在确认远端状态</string>
+    <string name="game_playtime_remote_malformed_hint">远端游玩时长格式异常，写入时将覆盖原值</string>
+    <string name="game_playtime_confirm_reread_failed">确认回读失败，请点击重试后再修改</string>
     <string name="game_playtime_hours_exact">%1$d 小时</string>
     <string name="game_playtime_hours_minutes_exact">%1$d 小时 %2$d 分钟</string>
     <string name="game_bind_subject_title">绑定 %1$s 条目</string>

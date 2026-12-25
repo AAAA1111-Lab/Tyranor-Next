@@ -960,6 +960,10 @@
     <string name="game_playtime_hikarinagi_cleared">クリア時間を消去しました</string>
     <string name="game_playtime_hikarinagi_clear_unchanged">サーバーは既存のクリア時間を保持しました</string>
     <string name="game_playtime_nextmoe_cleared">このアプリのプレイ時間記録を削除しました</string>
+    <string name="game_playtime_hikarinagi_clear_pending">消去リクエストを送信しました。リモートの再読み込みで確認待ちです</string>
+    <string name="game_playtime_hikarinagi_sync_pending">プレイ時間を送信しました。リモート状態を確認中</string>
+    <string name="game_playtime_remote_malformed_hint">リモートのプレイ時間形式が異常です。書き込むと上書きされます</string>
+    <string name="game_playtime_confirm_reread_failed">確認の再読み込みに失敗しました。再試行してから変更してください</string>
     <string name="game_playtime_hours_exact">%1$d 時間</string>
     <string name="game_playtime_hours_minutes_exact">%1$d 時間 %2$d 分</string>
     <string name="game_bind_subject_title">%1$s 項目をバインド</string>

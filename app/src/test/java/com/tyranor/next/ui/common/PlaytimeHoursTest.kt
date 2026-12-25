@@ -1,5 +1,6 @@
 package com.tyranor.next.ui.common
 
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -7,7 +8,11 @@ class PlaytimeHoursTest {
     @Test
     fun compactLabelsShowMinutesBelowOneHour() {
         val formatMinutes: (Int) -> String = { "$it min" }
+        assertEquals("0 min", formatCompactPlaytime(0L, formatMinutes))
+        assertEquals("0 min", formatCompactPlaytime(-1L, formatMinutes))
+        assertEquals("0 min", formatCompactPlaytime(-60_000L, formatMinutes))
         assertEquals("1 min", formatCompactPlaytime(1L, formatMinutes))
+        assertEquals("1 min", formatCompactPlaytime(59_999L, formatMinutes))
         assertEquals("2 min", formatCompactPlaytime(120_000L, formatMinutes))
         assertEquals("59 min", formatCompactPlaytime(3_599_999L, formatMinutes))
         assertEquals("1h", formatCompactPlaytime(3_600_000L, formatMinutes))
@@ -20,6 +25,18 @@ class PlaytimeHoursTest {
         assertEquals("0.1h", formatPlaytimeHours(360_000L))
         assertEquals("1h", formatPlaytimeHours(3_600_000L))
         assertEquals("100h", formatPlaytimeHours(360_000_000L))
+    }
+
+    @Test
+    fun hoursAlwaysUseAsciiDotUnderGermanLocale() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.GERMAN)
+            assertEquals("0.1h", formatPlaytimeHours(360_000L))
+            assertEquals("1.5h", formatPlaytimeHours(5_400_000L))
+        } finally {
+            Locale.setDefault(previous)
+        }
     }
 
     @Test
@@ -40,6 +57,7 @@ class PlaytimeHoursTest {
         assertEquals("1h", formatCompactPlaytimeMinutes(60, fmtMin))
         assertEquals("1.5h", formatCompactPlaytimeMinutes(90, fmtMin))
         assertEquals("15h", formatCompactPlaytimeMinutes(900, fmtMin))
+        assertEquals("35791394.1h", formatCompactPlaytimeMinutes(Int.MAX_VALUE, fmtMin))
     }
 
     @Test
@@ -54,6 +72,7 @@ class PlaytimeHoursTest {
         assertEquals("1 小时", formatExactPlaytimeMinutes(60, fmtMin, fmtHr, fmtHrMin))
         assertEquals("1 小时 30 分钟", formatExactPlaytimeMinutes(90, fmtMin, fmtHr, fmtHrMin))
         assertEquals("15 小时", formatExactPlaytimeMinutes(900, fmtMin, fmtHr, fmtHrMin))
+        assertEquals("35791394 小时 7 分钟", formatExactPlaytimeMinutes(Int.MAX_VALUE, fmtMin, fmtHr, fmtHrMin))
 
         // 不足 60 分钟省略重复括号，>= 60 分钟附带总分钟数
         assertEquals("0 分钟", formatPlaytimeMinutesWithTotal(0, fmtMin, fmtHr, fmtHrMin, fmtTotal))
