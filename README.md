@@ -88,6 +88,7 @@
 | Minori               | 根目录存在 `scr.paz` 与至少 2 个伴生核心 `.paz`（`bg/sys/bgm/voice/se/mov/st.paz`，忽略大小写），且全部通过 PAZ（v1+ 36 字节 / v0 4 字节）XOR 与 8 字节对齐头部校验 | 外置 APK 引擎模块 |
 | N2System             | 优先匹配宿主清单，未安装时使用内置表。具备脚本和配套资源的表外目录标注为未验证，可尝试启动，不保证可玩 | 外置 APK 引擎模块 |
 | AI5WIN               | 根目录存在 `AI5WIN.INI` / `AI5ENG.INI` / `syuusaku.ini` / `aiwin.ini`（忽略大小写）且同目录有 `.arc` / `.awd` 封包、`START.MES` 或 AI5 系 EXE；按 `[CONFIG]` 的 `TITLE`（含 Shift_JIS）推断 `--game` 档案（`yuno` / `yuno-eng` / `shuusaku` 等） | 外置 APK 引擎模块 |
+| QLIE                 | 根目录或 `GameData/` 下存在通过 `FilePackVer1.0`–`FilePackVer3.1` 尾标校验的 `.pack` 封包（忽略大小写） | 外置 APK 引擎模块 |
 | PSP                  | `.pbp`、`.cso`、`.iso`、`.chd`                                         | 外置模拟器 |
 | Nintendo Switch      | `.nsp`、`.xci`、`.nca`、`.nro`                                         | 外置模拟器 |
 

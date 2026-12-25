@@ -54,4 +54,9 @@ class ExternalEngineManifestQueriesTest {
     fun yurisHostPackageIsDeclared() {
         assertTrue(YurisHostContract.PACKAGE in declaredQueryPackages())
     }
+
+    @Test
+    fun qlieHostPackageIsDeclared() {
+        assertTrue(QlieHostContract.PACKAGE in declaredQueryPackages())
+    }
 }

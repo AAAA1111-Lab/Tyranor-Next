@@ -44,6 +44,7 @@ class EngineTypeAbbrTest {
         assertEquals("ERP", EngineType.EASYRPG.abbr)
         assertEquals("AGE", EngineType.AGE.abbr)
         assertEquals("AI5", EngineType.AI5WIN.abbr)
+        assertEquals("QLIE", EngineType.QLIE.abbr)
         assertEquals("PC", EngineType.PC.abbr)
         assertEquals("UNK", EngineType.UNKNOWN.abbr)
     }

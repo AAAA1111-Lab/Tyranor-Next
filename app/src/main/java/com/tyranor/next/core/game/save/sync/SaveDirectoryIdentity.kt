@@ -35,6 +35,7 @@ internal fun requiresExternalSaveExitConfirmation(
     sdkInt: Int = Build.VERSION.SDK_INT,
 ): Boolean = engine == EngineType.YURIS ||
     engine == EngineType.EASYRPG ||
+    engine == EngineType.QLIE ||
     engine == EngineType.AGE ||
     engine == EngineType.MAJIRO ||
     engine == EngineType.SHIINARIO ||
@@ -69,6 +70,30 @@ internal fun storagePermissionCandidate(engine: EngineType, path: String?, mapUr
 
 internal fun requiresDurableLaunch(engine: EngineType, runtimeModulePackageName: String?): Boolean =
     runtimeModulePackageName != null || requiresPhysicalSaveHandoff(engine)
+
+/**
+ * Engines whose launches must resolve their save-directory admission key even while WebDAV is
+ * disabled: XSYS4 enforces legacy save import & directory locks, and external players with durable
+ * exit markers must scope each launch to its own save directory rather than recording a wildcard
+ * null activeKey that blocks unrelated games.
+ */
+internal fun requiresSaveDirectoryLaunchAdmission(
+    engine: EngineType,
+    webDavEnabled: Boolean,
+    sdkInt: Int = Build.VERSION.SDK_INT,
+): Boolean = engine == EngineType.XSYS4 ||
+    requiresExternalSaveExitConfirmation(engine, sdkInt) ||
+    webDavEnabled
+
+/**
+ * External launches whose durable exit marker MUST succeed on disk before dispatching the Intent.
+ * Third-party runtime modules with declared saves and QLIE redirected launches have no fallback
+ * session evidence when WebDAV is off, so a failed prepare write must abort launch before dispatch.
+ */
+internal fun requiresStrictExternalLaunchPrepare(
+    engine: EngineType,
+    runtimeModulePackageName: String?,
+): Boolean = runtimeModulePackageName != null || engine == EngineType.QLIE
 
 /** Launch admission and whole-library sync only manage engines with a usable save interface. */
 internal fun supportsManagedSave(engine: EngineType, sdkInt: Int = Build.VERSION.SDK_INT): Boolean =

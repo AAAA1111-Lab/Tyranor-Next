@@ -360,6 +360,16 @@ object PerGameSettingsStore {
         }
     }
 
+    fun toQlieOverride(blob: JSONObject?): QlieSettings =
+        QlieSettings.fromJson(blob?.optJSONObject(GameOverridePartitions.KEY_QLIE_SETTINGS))
+
+    fun setQlieOverride(context: Context, gameId: String, settings: QlieSettings) {
+        val values = settings.toJson()
+        update(context, gameId) {
+            put(GameOverridePartitions.KEY_QLIE_SETTINGS, values.takeIf { it.length() > 0 })
+        }
+    }
+
     fun toMajiroOverride(blob: JSONObject?): MajiroSettings =
         MajiroSettings.fromJson(blob?.optJSONObject(GameOverridePartitions.KEY_MAJIRO_SETTINGS))
 

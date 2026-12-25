@@ -13,4 +13,6 @@ data class ExternalEngineLaunchRequest(
     val resolvedSettings: ResolvedEngineSettings? = null,
     /** 主进程在拉起前判定的具体单向横屏常量（`0` 或 `8`）。 */
     val orientation: Int = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+    /** 受管理外置启动的退出回执令牌（128 位随机 UUID）；无持久化运行标记时为 null。 */
+    val exitToken: String? = null,
 )

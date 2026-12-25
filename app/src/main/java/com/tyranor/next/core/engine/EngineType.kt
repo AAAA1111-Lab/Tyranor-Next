@@ -39,6 +39,7 @@ enum class EngineType(val displayName: String, val abbr: String, val isManual: B
     MAJIRO("Majiro", "MJO"),
     N2SYSTEM("N2System", "N2"),
     AI5WIN("AI5WIN", "AI5"),
+    QLIE("QLIE", "QLIE"),
     PC("PC", "PC", isManual = true),
     ANDROID_APP("Android", "APP", isManual = true),
     PSP("PSP", "PSP"),

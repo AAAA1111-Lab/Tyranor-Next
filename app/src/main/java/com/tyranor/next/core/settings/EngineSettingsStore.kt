@@ -1699,6 +1699,16 @@ object EngineSettingsStore {
         prefs(context).edit().putString(KEY_MINORI_SETTINGS, settings.toJson().toString()).apply()
     }
 
+    private const val KEY_QLIE_SETTINGS = "qlie_settings"
+
+    fun loadQlie(context: Context): QlieSettings =
+        QlieSettings.fromStoredJson(prefs(context).getString(KEY_QLIE_SETTINGS, null))
+            .withFallback(QlieSettings.Defaults)
+
+    fun saveQlie(context: Context, settings: QlieSettings) {
+        prefs(context).edit().putString(KEY_QLIE_SETTINGS, settings.toJson().toString()).apply()
+    }
+
     private const val KEY_MAJIRO_SETTINGS = "majiro_settings"
 
     fun loadMajiro(context: Context): MajiroSettings =

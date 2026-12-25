@@ -42,6 +42,7 @@
 - [外置 APK 引擎模块长按卸载方案](外置APK引擎模块长按卸载方案.md)
 - [Majiro 宿主启动协议](Majiro宿主启动协议.md)
 - [Minori 宿主启动协议](Minori宿主启动协议.md)
+- [QLIE 宿主启动协议](QLIE宿主启动协议.md)
 - [外置 Ren'Py 模块配置接入引擎设置清单计划](外置RenPy模块配置接入引擎设置清单计划.md)
 - [外置 RPGM 模块配置接入引擎设置清单计划](外置RPGM模块配置接入引擎设置清单计划.md)
 - [外置 Ruffle 模块接入方案（SWF / Flash）](外置Ruffle模块接入方案.md)

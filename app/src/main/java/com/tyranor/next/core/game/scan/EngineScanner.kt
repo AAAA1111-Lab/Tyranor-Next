@@ -793,6 +793,10 @@ object EngineScanner {
         } catch (_: SecurityException) {
             null
         }
+
+        /** Bounded tail evidence for archive formats with EOF trailers (e.g. QLIE FilePack). */
+        fun readTail(node: SafNode, bytes: Int = QliePackProbe.TRAILER_LEN): QliePackProbe.TailSample? =
+            readContentUriTail(resolver, node.uri, bytes)
     }
 
     private data class SafNode(
@@ -1067,6 +1071,9 @@ object EngineScanner {
     internal const val AI5WIN_MODULE_ALIAS = "internal.ai5win"
     private const val MINORI_MODULE_ALIAS = "internal.minori"
 
+    /** 与 QlieExternalEngineModule.defaultAlias 同值。 */
+    private const val QLIE_MODULE_ALIAS = "internal.qlie"
+
     private fun detectRenpyVersionIfNeeded(
         detection: Detection,
         children: List<SafNode>,
@@ -1098,6 +1105,7 @@ object EngineScanner {
     ) {
         private val childrenCache = HashMap<String, Array<File>>()
         private val headCache = HashMap<Pair<String, Int>, ByteArray?>()
+        private val tailCache = HashMap<Pair<String, Int>, QliePackProbe.TailSample?>()
 
         var queryFailed: Boolean = false
             private set
@@ -1115,6 +1123,27 @@ object EngineScanner {
                 try {
                     file.inputStream().use { input ->
                         EthornellArchiveProbe.readHead(input, maxBytes)
+                    }
+                } catch (cancelled: java.util.concurrent.CancellationException) {
+                    throw cancelled
+                } catch (_: java.io.IOException) {
+                    null
+                } catch (_: SecurityException) {
+                    null
+                }
+            }
+
+        /** Bounded tail evidence for archive formats with EOF trailers (e.g. QLIE FilePack). */
+        fun readTail(file: File, bytes: Int = QliePackProbe.TRAILER_LEN): QliePackProbe.TailSample? =
+            tailCache.getOrPut(file.absolutePath to bytes) {
+                try {
+                    java.io.RandomAccessFile(file, "r").use { raf ->
+                        val length = raf.length()
+                        if (length < bytes.toLong()) return@use QliePackProbe.TailSample(null, length)
+                        raf.seek(length - bytes.toLong())
+                        val buf = ByteArray(bytes)
+                        raf.readFully(buf)
+                        QliePackProbe.TailSample(buf, length)
                     }
                 } catch (cancelled: java.util.concurrent.CancellationException) {
                     throw cancelled
@@ -1302,6 +1331,7 @@ object EngineScanner {
             childrenOf = { it.listFiles().asIterable() },
             headOf = { readHead(it, EthornellArchiveProbe.MAX_BYTES) },
             arcHeadOf = { readHead(it, MajiroArcProbe.HEADER_SIZE) },
+            tailOf = { file -> readContentUriTail(context.contentResolver, file.uri, QliePackProbe.TRAILER_LEN) },
             sizeOf = { it.length().takeIf { size -> size > 0 } },
             lengthUpTo = { file, limit ->
                 try {
@@ -1354,6 +1384,7 @@ object EngineScanner {
             isDirectory = { it.isDirectory },
             childrenOf = { session.children(it).asIterable() },
             headOf = { session.readHead(it) },
+            tailOf = { session.readTail(it) },
             arcHeadOf = { session.readHead(it, MajiroArcProbe.HEADER_SIZE) },
             sizeOf = { it.length() },
             seenArchiveKind = { file -> SeenArchiveProbe.detect(file.length(), file::inputStream) },
@@ -1387,6 +1418,7 @@ object EngineScanner {
             isDirectory = { it.isDirectory },
             childrenOf = session::children,
             headOf = session::readHead,
+            tailOf = session::readTail,
             arcHeadOf = { session.readHead(it, MajiroArcProbe.HEADER_SIZE) },
             sizeOf = { it.size },
             lengthUpTo = session::readableLength,
@@ -1425,6 +1457,7 @@ object EngineScanner {
         isDirectory: (T) -> Boolean,
         childrenOf: (T) -> Iterable<T>,
         headOf: (T) -> ByteArray? = { null },
+        tailOf: (T) -> QliePackProbe.TailSample? = { null },
         sizeOf: (T) -> Long? = { null },
         lengthUpTo: (T, Long) -> Long? = { _, _ -> null },
         seenArchiveKind: (T) -> EngineType? = { null },
@@ -1541,6 +1574,7 @@ object EngineScanner {
         var hasMajiroStart = false
         val majiroArchives = mutableListOf<T>()
         val minoriCorePazNodes = mutableMapOf<String, MutableList<T>>()
+        val qliePackNodes = mutableListOf<Pair<String, T>>()
         // Impacto 按精确大小写匹配条目名（上游 Android 路径区分大小写），故另存原名：根目录条目名，
         // 以及识别规则里出现的子目录（如 Windows／Steam 版的 `data/`、`USRDIR/`）里的文件，记为 `目录名/文件名`
         val impactoEntries = HashSet<String>()
@@ -1639,6 +1673,8 @@ object EngineScanner {
                         if (isXs35SupportName(childName)) hasXs35Support = true
                         // 与根目录分支同口径：精确名 System39.* 是 System 3.x 标记（System 4 判定的护栏）
                         if (childName in XS35_SUPPORT_EXACT_NAMES) hasSystem39Marker = true
+                        // QLIE（FilePack）：GameData/*.pack 为典型封包位置，仅收集候选项做尾标校验
+                        if (childName.endsWith(".pack")) qliePackNodes.add(childName to child)
                     }
                 }
                 if (rel.isEmpty() && lower == "dll") {
@@ -1675,6 +1711,9 @@ object EngineScanner {
                 if (lower == "sys4ini.bin" && sys4IniNode == null) sys4IniNode = entry
                 if (lower.endsWith(".alf")) {
                     hasAgeAlf = true
+                }
+                if (lower.endsWith(".pack")) {
+                    qliePackNodes.add(lower to entry)
                 }
             }
             when {
@@ -1986,8 +2025,11 @@ object EngineScanner {
         } else {
             null
         }
-        // Minori：与 AGE 同理，先算出结果作为网页类判定的护栏（汉化版常附带网页说明），最终返回仍排在所有既有引擎之后。
+        // Minori / QLIE：与 AGE 同理，先算出结果作为网页类判定的护栏（汉化版常附带网页说明），最终返回仍排在所有既有引擎之后。
         val isMinori = MinoriPazProbe.isValidMinoriDirectory(minoriCorePazNodes, headOf, sizeOf, lengthUpTo)
+        val isQlie by lazy(LazyThreadSafetyMode.NONE) {
+            QliePackProbe.isValidQlieDirectory(qliePackNodes, tailOf, sizeOf)
+        }
         val isN2System = N2SystemGameCatalog.matches(n2Files, n2Rules)
         // 只在需要消歧网页附件或专用引擎均未命中时读取 ARC，首个匹配即停止。
         val isMajiro by lazy(LazyThreadSafetyMode.NONE) {
@@ -2012,7 +2054,7 @@ object EngineScanner {
             hasRootIndex && !hasChildDirectory && swfCount == 1 && ruffleSwf != null &&
             !hasTyranoDir && !hasRpgMvCore && !hasRpgMzCore && !hasVnData && !hasAppAsar &&
             xp3Files.isEmpty() && !hasStartupTjs && !hasConfigTjs &&
-            !hasOnsScript && !hasOnsArchive && !isSystem4 && ageDetection == null && !isMinori && !isAi5Win &&
+            !hasOnsScript && !hasOnsArchive && !isSystem4 && ageDetection == null && !isMinori && !isAi5Win && !isQlie &&
             !hasConsoleRomChild && !isMajiro &&
             (!preferN2 || oldEngine == EngineType.RUFFLE)
         ) {
@@ -2026,7 +2068,7 @@ object EngineScanner {
             val launchTarget = shiinaRioCatalog.launchTargetFor(shiinaRioTargetNames) ?: LAUNCH_TARGET_GAME_DIR
             return Detection(EngineType.SHIINARIO, 95, launchTarget, SHIINARIO_MODULE_ALIAS)
         }
-        if (hasIndex && !hasSystemNnnEntry && ageDetection == null && !isMinori && !isAi5Win && !isMajiro &&
+        if (hasIndex && !hasSystemNnnEntry && ageDetection == null && !isMinori && !isAi5Win && !isQlie && !isMajiro &&
             (!preferN2 || oldEngine == EngineType.WEB_OTHER)
         ) {
             return Detection(EngineType.WEB_OTHER, 70, LAUNCH_TARGET_GAME_DIR)
@@ -2108,6 +2150,10 @@ object EngineScanner {
         if (isMinori) {
             return Detection(EngineType.MINORI, 95, LAUNCH_TARGET_GAME_DIR, MINORI_MODULE_ALIAS)
         }
+        // QLIE（FilePack 1.0/2.0/3.0/3.1）：通用档案尾标识别，检查根目录或 GameData/ 下的 .pack 尾标。
+        if (isQlie) {
+            return Detection(EngineType.QLIE, 95, LAUNCH_TARGET_GAME_DIR, QLIE_MODULE_ALIAS)
+        }
         if (isMajiro) {
             return Detection(EngineType.MAJIRO, 95, LAUNCH_TARGET_GAME_DIR, MAJIRO_MODULE_ALIAS)
         }
@@ -2130,6 +2176,40 @@ object EngineScanner {
             )
         }
         return UNKNOWN_DETECTION
+    }
+
+    /** 通过只读文件描述符获取真实长度并读取末尾 [bytes] 字节；不支持随机定位时返回 null。 */
+    private fun readContentUriTail(
+        resolver: android.content.ContentResolver,
+        uri: Uri,
+        bytes: Int,
+    ): QliePackProbe.TailSample? = try {
+        resolver.openFileDescriptor(uri, "r")?.use { pfd ->
+            java.io.FileInputStream(pfd.fileDescriptor).channel.use { channel ->
+                val size = channel.size()
+                if (size < bytes.toLong()) return@use QliePackProbe.TailSample(null, size)
+                channel.position(size - bytes.toLong())
+                val buf = java.nio.ByteBuffer.allocate(bytes)
+                while (buf.hasRemaining()) {
+                    if (channel.read(buf) <= 0) return@use null
+                }
+                QliePackProbe.TailSample(buf.array(), size)
+            }
+        }
+    } catch (interrupted: java.nio.channels.ClosedByInterruptException) {
+        throw kotlinx.coroutines.CancellationException("Cancelled while reading content URI tail", interrupted)
+    } catch (cancelled: java.util.concurrent.CancellationException) {
+        throw cancelled
+    } catch (_: java.io.IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    } catch (_: UnsupportedOperationException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: IllegalStateException) {
+        null
     }
 
     /** UK2 `.MES` 头判定（读到内容时使用）。 */

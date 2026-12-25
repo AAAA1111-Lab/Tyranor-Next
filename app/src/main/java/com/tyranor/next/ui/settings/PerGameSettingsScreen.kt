@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.tyranor.next.R
 import com.tyranor.next.core.engine.EngineType
@@ -71,12 +72,14 @@ import com.tyranor.next.core.settings.GodotSettings
 import com.tyranor.next.core.settings.GraphicsCapabilities
 import com.tyranor.next.core.settings.GraphicsFamily
 import com.tyranor.next.core.settings.GraphicsOverride
+import com.tyranor.next.core.settings.graphicsFamily
+import com.tyranor.next.core.settings.PerGameSettingsStore
+import com.tyranor.next.core.settings.QlieSettings
 import com.tyranor.next.core.settings.ImpactoOverride
 import com.tyranor.next.core.settings.MajiroSettings
 import com.tyranor.next.core.settings.N2SystemSettings
 import com.tyranor.next.core.settings.MinoriSettings
 import com.tyranor.next.core.settings.CmvsProfileIds
-import com.tyranor.next.core.settings.PerGameSettingsStore
 import com.tyranor.next.core.settings.RenPy86Override
 import com.tyranor.next.core.settings.RenPyOverride
 import com.tyranor.next.core.settings.RpgMakerOverride
@@ -85,7 +88,6 @@ import com.tyranor.next.core.settings.ShiinaRioSettings
 import com.tyranor.next.core.settings.WinlatorOverride
 import com.tyranor.next.core.settings.Xs4AdvancedSettings
 import com.tyranor.next.core.settings.YurisOverride
-import com.tyranor.next.core.settings.graphicsFamily
 import com.tyranor.next.theme.AppComponentCornerRadius
 import com.tyranor.next.theme.DialogItemSurface
 import com.tyranor.next.theme.LocalAppDialogContent
@@ -106,7 +108,6 @@ import com.tyranor.next.ui.common.NoIndication
 import com.tyranor.next.ui.common.NoRippleTextButton
 import com.tyranor.next.ui.common.OverlayDropdownPreference
 import com.tyranor.next.ui.common.SliderRow
-import com.tyranor.next.ui.common.SwitchPreference
 import com.tyranor.next.ui.common.SwitchPreference
 import com.tyranor.next.ui.common.TopBarIcon
 import com.tyranor.next.ui.common.motion.BlurCrossfade
@@ -407,6 +408,17 @@ private fun PerGameSettingsView(
             },
         )
     }
+    var qlie by remember(gid, game.engine) {
+        mutableStateOf(
+            if (game.engine == EngineType.QLIE) {
+                PerGameSettingsStore.toQlieOverride(overrideBlob)
+            } else {
+                QlieSettings()
+            },
+        )
+    }
+    var importingQlieFont by remember(gid) { mutableStateOf(false) }
+    var importingQlieSystemData by remember(gid) { mutableStateOf(false) }
     var majiro by remember(gid, game.engine) {
         mutableStateOf(
             if (game.engine == EngineType.MAJIRO) {
@@ -608,6 +620,50 @@ private fun PerGameSettingsView(
                     }
                 } finally {
                     importingYurisFont = false
+                }
+            }
+        }
+    }
+    val qlieFontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && !importingQlieFont) {
+            importingQlieFont = true
+            scope.launch {
+                try {
+                    val path = resolveQlieFontPath(ctx, uri)
+                    if (path != null) {
+                        qlie = qlie.copy(fontFile = path)
+                    } else {
+                        AppNotice.makeText(
+                            ctx,
+                            R.string.engine_settings_yuris_font_path_unavailable,
+                            android.widget.Toast.LENGTH_SHORT,
+                            AppNotice.Kind.Failure,
+                        ).show()
+                    }
+                } finally {
+                    importingQlieFont = false
+                }
+            }
+        }
+    }
+    val qlieSystemDataLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !importingQlieSystemData) {
+            importingQlieSystemData = true
+            scope.launch {
+                try {
+                    val path = resolveQlieSystemDataPath(ctx, uri)
+                    if (path != null) {
+                        qlie = qlie.copy(pcSystemDataFile = path)
+                    } else {
+                        AppNotice.makeText(
+                            ctx,
+                            R.string.engine_settings_qlie_system_data_invalid,
+                            android.widget.Toast.LENGTH_SHORT,
+                            AppNotice.Kind.Failure,
+                        ).show()
+                    }
+                } finally {
+                    importingQlieSystemData = false
                 }
             }
         }
@@ -877,6 +933,10 @@ private fun PerGameSettingsView(
         }
         if (game.engine == EngineType.MINORI) {
             PerGameSettingsStore.setMinoriOverride(ctx, gid, minori)
+            return
+        }
+        if (game.engine == EngineType.QLIE) {
+            PerGameSettingsStore.setQlieOverride(ctx, gid, qlie)
             return
         }
         if (game.engine == EngineType.MAJIRO) {
@@ -1224,6 +1284,7 @@ private fun PerGameSettingsView(
     var saveTick by remember { mutableIntStateOf(0) }
 
     fun commitPerGameSettings() {
+        if (importingQlieFont || importingQlieSystemData) return
         save()
         saveTick++
         // 存档路径展示与实际生效设置同源：保存后按新值重解一次（磁盘 + DB 读，走 IO）。
@@ -2112,6 +2173,31 @@ private fun PerGameSettingsView(
                             )
                         }
                     }
+                    EngineType.QLIE -> item {
+                        var global by remember { mutableStateOf(EngineSettingsStore.loadQlie(ctx)) }
+                        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                            global = EngineSettingsStore.loadQlie(ctx)
+                        }
+                        SectionCard(stringResource(R.string.engine_settings_qlie_title)) {
+                            QlieSettingsRows(
+                                settings = qlie,
+                                global = global,
+                                importingFont = importingQlieFont,
+                                importingSystemData = importingQlieSystemData,
+                                onPickFont = { if (!importingQlieFont) qlieFontLauncher.launch("*/*") },
+                                onPickSystemData = {
+                                    if (!importingQlieSystemData) qlieSystemDataLauncher.launch(arrayOf("*/*"))
+                                },
+                                onChange = { qlie = it },
+                            )
+                            Text(
+                                stringResource(R.string.external_qlie_settings_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
                     EngineType.MAJIRO -> item {
                         val global = remember { EngineSettingsStore.loadMajiro(ctx) }
                         SectionCard(stringResource(R.string.engine_settings_majiro_title)) {
@@ -2950,7 +3036,7 @@ private fun OverrideRestore(
  * 路径=自定义（App 私有导入副本或原始共享存储路径，由调用方定义）。
  */
 @Composable
-private fun OverrideFontPreference(
+internal fun OverrideFontPreference(
     label: String,
     globalValue: String,
     override: String?,

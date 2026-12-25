@@ -33,6 +33,8 @@
         <package android:name="com.tyranor.next.age" />
         <!-- Minori（ReMinori）外置宿主 APK（安装探测 + 显式组件启动；Android 11+ 不声明则看不到该包） -->
         <package android:name="com.tyranor.next.minori" />
+        <!-- QLIE（CrySirror QLIE 宿主）外置宿主 APK（安装探测 + 显式组件启动；Android 11+ 不声明则看不到该包） -->
+        <package android:name="com.tyranor.next.qlie" />
         <package android:name="com.tyranor.next.majiro" />
         <package android:name="com.tyranor.next.n2system" />
         <!-- AI5WIN 外置宿主 APK（安装探测 + 显式组件启动；Android 11+ 不声明则看不到该包） -->
@@ -109,6 +111,14 @@
             android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden" />
         <activity android:name=".ui.save.WebDavSettingsActivity" android:exported="false" android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|density|keyboardHidden" />
         <receiver android:name=".core.game.save.sync.SaveSyncExitReceiver" android:exported="false" />
+        <!-- 外置宿主引擎会话彻底停止后的退出回执：以本次启动随机下发的 EXIT_TOKEN + GAME_ID 精确配对校验 -->
+        <receiver
+            android:name=".core.game.save.sync.ExternalLaunchExitReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.tyranor.next.action.EXTERNAL_LAUNCH_EXITED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".ui.game.GameShortcutResultReceiver" android:exported="false" />
         <!-- 桌面快捷方式回跳蹦床：exported=true 为桌面 Launcher 跨进程显式启动所必需，勿改回 false（见 GameShortcutActivity KDoc） -->
         <activity

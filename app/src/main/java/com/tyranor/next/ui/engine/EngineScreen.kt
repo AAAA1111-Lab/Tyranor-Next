@@ -1064,6 +1064,7 @@ private fun engineIconRes(engine: EngineType): Int = when (engine) {
     EngineType.MAJIRO -> R.drawable.ic_engine_card_majiro
     EngineType.N2SYSTEM -> R.drawable.ic_engine_card_n2system
     EngineType.AI5WIN -> R.drawable.ic_engine_card_ai5win
+    EngineType.QLIE -> R.drawable.ic_engine_card_qlie
     EngineType.YURIS -> R.drawable.ic_engine_card_yuris
     EngineType.CATSYSTEM2 -> R.drawable.ic_engine_card_catsystem2
     EngineType.PC -> R.drawable.ic_engine_card_pc
@@ -1143,7 +1144,7 @@ private fun engineTabOf(engine: EngineType): EngineTab = when (engine) {
     EngineType.REALLIVE, EngineType.AVG32, EngineType.XSYS35, EngineType.XSYS4, EngineType.UK2, EngineType.FVP,
     EngineType.ETHORNELL, EngineType.CMVS, EngineType.SYSTEMNNN,
     EngineType.SOFTPAL,
-    EngineType.RENPY, EngineType.YURIS, EngineType.CATSYSTEM2, EngineType.IMPACTO, EngineType.SHIINARIO, EngineType.AGE, EngineType.MINORI, EngineType.MAJIRO, EngineType.N2SYSTEM, EngineType.AI5WIN -> EngineTab.GAL
+    EngineType.RENPY, EngineType.YURIS, EngineType.CATSYSTEM2, EngineType.IMPACTO, EngineType.SHIINARIO, EngineType.AGE, EngineType.MINORI, EngineType.MAJIRO, EngineType.N2SYSTEM, EngineType.AI5WIN, EngineType.QLIE -> EngineTab.GAL
     // PC 仅保留旧记录的分类，不再列入引擎页
     EngineType.PSP, EngineType.NINTENDO_SWITCH, EngineType.PC,
     EngineType.GODOT3, EngineType.GODOT4 -> EngineTab.CONSOLE

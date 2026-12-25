@@ -218,5 +218,38 @@ class SaveDirectoryIdentityTest {
         assertTrue(childEntered.isCompleted)
     }
 
+    @Test
+    fun concurrentRedirectDisableWhileWaitingOnLockReAdmitsAsUnmanagedWithUpdatedSnapshot() = runBlocking {
+        val root = temp.newFolder("qlie-toggle")
+        val saveKey = "$SAVE_DIRECTORY_KEY_PREFIX${File(root, "SaveData").canonicalPath}"
+        var liveRedirectEnabled = true
+        var sampledRedirect = true
+        val unmanagedObserved = CompletableDeferred<Boolean>()
+        lateinit var launchJob: kotlinx.coroutines.Deferred<String>
+        SaveSyncLocks.active(saveKey) {
+            launchJob = async(start = CoroutineStart.UNDISPATCHED) {
+                withSaveSyncLaunchAdmission(
+                    resolve = {
+                        val snapshot = liveRedirectEnabled
+                        sampledRedirect = snapshot
+                        if (snapshot) SaveSyncLaunchAdmission.Directory(saveKey)
+                        else SaveSyncLaunchAdmission.Unmanaged
+                    },
+                    managed = {
+                        fail("Stale true snapshot must not enter managed launch after toggle")
+                        "managed"
+                    },
+                    unmanaged = {
+                        unmanagedObserved.complete(sampledRedirect)
+                        "unmanaged"
+                    },
+                )
+            }
+            liveRedirectEnabled = false
+        }
+        assertEquals("unmanaged", withTimeout(5_000) { launchJob.await() })
+        assertFalse(unmanagedObserved.await())
+    }
+
     private fun game(uri: String) = ScanGame("Demo", uri, EngineType.ONS, "__game_dir__")
 }

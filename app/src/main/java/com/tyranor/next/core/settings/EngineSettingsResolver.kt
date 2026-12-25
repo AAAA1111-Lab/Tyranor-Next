@@ -423,6 +423,11 @@ object EngineSettingsResolver {
             } else {
                 MinoriSettings.Defaults
             },
+            qlie = if (game.engine == EngineType.QLIE) {
+                PerGameSettingsStore.toQlieOverride(override).withFallback(EngineSettingsStore.loadQlie(app))
+            } else {
+                QlieSettings.Defaults
+            },
             majiro = if (game.engine == EngineType.MAJIRO) {
                 PerGameSettingsStore.toMajiroOverride(override).withFallback(EngineSettingsStore.loadMajiro(app))
             } else {
@@ -607,6 +612,7 @@ data class ResolvedEngineSettings(
     val minori: MinoriSettings = MinoriSettings.Defaults,
     val majiro: MajiroSettings = MajiroSettings.Defaults,
     val n2system: N2SystemSettings = N2SystemSettings.Defaults,
+    val qlie: QlieSettings = QlieSettings.Defaults,
     val godot: GodotSettings = GodotSettings.Defaults,
 )
 

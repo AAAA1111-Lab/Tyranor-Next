@@ -1188,6 +1188,7 @@ internal fun GameActions(
         }
     }
     var hasPendingExternalExit by remember(game.uri) { mutableStateOf(false) }
+    val externalExitRevision by SaveSyncRuntime.externalExitRevision.collectAsStateWithLifecycle()
     val sheetLifecycleOwner = LocalLifecycleOwner.current
     val moduleStatus = if (!editingEngineSettings && ExternalEngineModuleRegistry.isExternalEngine(game.engine)) {
         rememberExternalModuleStatuses(game) {
@@ -1204,12 +1205,12 @@ internal fun GameActions(
             }
         }.values.singleOrNull()
     } else null
-    LaunchedEffect(game.uri, sheetLifecycleOwner) {
+    LaunchedEffect(game.uri, sheetLifecycleOwner, externalExitRevision) {
         sheetLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
                 awaitGameActionsFirstFrame()
                 hasPendingExternalExit = withContext(Dispatchers.IO) {
-                    SaveSyncRuntime.pendingExternalExitConfirmations(context).any { it.uri == game.uri }
+                    SaveSyncRuntime.hasPendingExternalExitEvidence(context, game)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1578,20 +1579,22 @@ internal fun GameActions(
         )
         val hasRuntimeSaves = game.engine == EngineType.RUNTIME_MODULE &&
             runtimeModule?.enabled == true && runtimeModule.saves != null
-        if (hasRuntimeSaves || shouldShowSaveManagement(game)) {
-            add(
+        val showSaveManagement = hasRuntimeSaves || shouldShowSaveManagement(game)
+        when (resolveSaveManagementActionMode(showSaveManagement, hasPendingExternalExit)) {
+            SaveManagementActionMode.NONE -> Unit
+            SaveManagementActionMode.SAVE_MANAGEMENT,
+            SaveManagementActionMode.SAVE_MANAGEMENT_PENDING_EXIT -> add(
                 GameActionItem(
                     key = "save_management",
                     title = drawerSaveManagementTitle,
+                    trailingText = if (hasPendingExternalExit) drawerExternalExitTitle else null,
                     icon = R.drawable.ic_sheet_saves,
                     kind = GameActionKind.Detail,
                     iconTint = drawerPrimaryColor,
                     onClick = { navigation.openDetail(GameDetailDestination.SaveManagement) },
                 ),
             )
-        }
-        if (hasPendingExternalExit) {
-            add(
+            SaveManagementActionMode.CONFIRM_EXTERNAL_EXIT_ONLY -> add(
                 GameActionItem(
                     key = "confirm_external_exit",
                     title = drawerExternalExitTitle,
@@ -3540,6 +3543,7 @@ internal fun EngineType.coverColor(): Color = when (this) {
     EngineType.MAJIRO -> Color(0xFF8260A6)
     EngineType.N2SYSTEM -> Color(0xFF247B87)
     EngineType.AI5WIN -> com.tyranor.next.theme.Ai5WinCoverColor
+    EngineType.QLIE -> com.tyranor.next.theme.QlieCoverColor
     EngineType.RUNTIME_MODULE -> Color(0xFF5C6BC0)
     EngineType.PSP -> Color(0xFF6D4C9F)
     EngineType.NINTENDO_SWITCH -> Color(0xFFD32F2F)
@@ -3562,3 +3566,25 @@ internal fun shouldShowSaveManagement(engine: EngineType, sdkInt: Int = Build.VE
 /** 记录级判定：engine 字段损坏的安卓条目（uri 仍为 androidapp://）同样不显示存档管理。 */
 internal fun shouldShowSaveManagement(game: ScanGame): Boolean =
     !AndroidAppGames.isAndroidApp(game) && shouldShowSaveManagement(game.engine)
+
+internal enum class SaveManagementActionMode {
+    NONE,
+    SAVE_MANAGEMENT,
+    SAVE_MANAGEMENT_PENDING_EXIT,
+    CONFIRM_EXTERNAL_EXIT_ONLY,
+}
+
+/**
+ * 合并「存档管理」与「确认已退出外部游戏」两个同目的地入口：
+ * 已有存档管理入口时仅展示单条「存档管理」（待确认时以尾注提示），不再并排出现两个入口；
+ * 仅在模块卸载/禁用等隐藏存档管理的场景下保留独立「确认已退出外部游戏」兜底入口。
+ */
+internal fun resolveSaveManagementActionMode(
+    showSaveManagement: Boolean,
+    hasPendingExternalExit: Boolean,
+): SaveManagementActionMode = when {
+    showSaveManagement && hasPendingExternalExit -> SaveManagementActionMode.SAVE_MANAGEMENT_PENDING_EXIT
+    showSaveManagement -> SaveManagementActionMode.SAVE_MANAGEMENT
+    hasPendingExternalExit -> SaveManagementActionMode.CONFIRM_EXTERNAL_EXIT_ONLY
+    else -> SaveManagementActionMode.NONE
+}
