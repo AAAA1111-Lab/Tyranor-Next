@@ -251,7 +251,7 @@ Column(fillMaxSize)                                // 页面根
 
 - 排版固定：形状 `AppItemShape`（游戏画框为直角，其余取「应用圆角调整」值，见 `theme/AppShapes.kt`）+ 背景取 `theme/Color.kt` 常量 `NavWhite`（页面场景默认）+ 内边距（横向 16dp / 纵向 12dp）+ 左侧图标 24dp + 右侧指示箭头 `BoldChevronRight`（统一加粗）。均由组件内部处理。
 
-- 背景色约定（与白底弹窗对偶，详见[主题色与材质规范](ui-theme.md)）：**页面上的条目**默认 `NavWhite`（页面背景 `PageGrey` → 灰底白卡）；**弹窗内的条目**必须传 `containerColor = DialogItemSurface`（默认风格 = `PageGrey` 白底弹窗灰卡；玻璃风格 = 亮玻璃面；游戏画框 = `FrameSurface` 纸白纸面），保证条目与弹窗背景反色、层次分明；玻璃风格下 `PageGrey` 透明、`NavWhite` 变为半透明玻璃面，`DialogItemSurface` 自动切换为亮玻璃面；游戏画框下 `PageGrey` 透明、`NavWhite` 为近白纸面、弹窗面板用页面背景同源场景底图。
+- 背景色约定（与白底弹窗对偶，详见[主题色与材质规范](ui-theme.md)）：**页面上的条目**默认 `NavWhite`（页面背景 `PageGrey` → 灰底白卡）；**`AppAlertDialog` 内的条目**省略 `containerColor`（组件按 `LocalAppDialogContent` 自动切 `DialogItemSurface`、书页内按 `LocalShelfBookLeaf` 自动切纸墨样式，书页受保护文件按[游戏书架规范](game-shelf.md)禁止手写 `DialogItemSurface`）；非 `AppAlertDialog` 托管的弹窗/侧边栏内条目显式传 `containerColor = DialogItemSurface`（默认风格 = `PageGrey` 白底弹窗灰卡；玻璃风格 = 亮玻璃面；游戏画框 = `FrameSurface` 纸白纸面），保证条目与背景反色、层次分明。
 
 - `drawSurface`：是否绘制条目自身的圆角背景与描边，默认 `true`。条目已位于
   `MiuixCard` 等卡片表面时传 `drawSurface = false`，使用卡内平面样式，避免卡片套卡片；
@@ -304,7 +304,7 @@ Column(fillMaxSize)                                // 页面根
 | 妙妙工具面板（WebDAV 存档同步） | `MainScreen.kt`（`AppSidePanel` 的 `content` 槽） | `ic_save_cloud` |
 | 妙妙工具面板（输入与手柄） | `MainScreen.kt`（`AppSidePanel` 的 `content` 槽） | `ic_input_gamepad` |
 | 妙妙工具面板（引擎模块管理） | `MainScreen.kt`（`AppSidePanel` 的 `content` 槽） | `ic_engine_manage` |
-| 游玩状态与时长同步（来源/状态选项/时长入口/填入本地时长/解绑/绑定搜索候选/重试） | `PlayStatusDialog.kt`、`PlaytimeSyncDialog.kt`（`PlaySourceRow` / `PlayStatusPickDialog` / `PlaytimeSyncDialog` / `SubjectBindDialog`） | `ic_play_status_source` / `ic_sheet_play_status` / `ic_sheet_delete` / `ic_cover_source` / `ic_game_scan` |
+| 游玩状态与时长同步（来源/状态选项/时长入口/填入本地时长/绑定搜索候选） | `PlayStatusDialog.kt`、`PlaytimeSyncDialog.kt`（`PlaySourceRow` / `PlayStatusPickDialog` / `PlaytimeSyncDialog` / `SubjectBindDialog`） | `ic_play_status_source` / `ic_sheet_play_status` / `ic_cover_source` |
 
 ***
 

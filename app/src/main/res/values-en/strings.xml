@@ -938,10 +938,10 @@
     <string name="game_playtime_row_unrecorded">Not recorded remotely</string>
     <string name="game_playtime_sync_nextmoe_title">Sync NextMoe playtime</string>
     <string name="game_playtime_sync_hikarinagi_title">Sync Hikarinagi completion time</string>
-    <string name="game_playtime_sync_remote_value">Remote: %1$s (%2$d min)</string>
+    <string name="game_playtime_sync_remote_value">Remote: %1$s</string>
     <string name="game_playtime_sync_remote_empty">Remote: not recorded</string>
-    <string name="game_playtime_sync_local_value">Local: %1$s (%2$d min)</string>
-    <string name="game_playtime_sync_nextmoe_hint">Reports this app\'s cumulative minutes (0–60000). NextMoe displays the highest value across apps without changing play status or rating</string>
+    <string name="game_playtime_sync_local_value">Local: %1$s</string>
+    <string name="game_playtime_sync_nextmoe_hint">Reports this app\'s cumulative minutes (%1$d–%2$d). NextMoe displays the highest value across apps without changing play status or rating</string>
     <string name="game_playtime_sync_hikarinagi_hint">Writes Hikarinagi\'s completion time in minutes (enter 0 to try clearing) without changing existing status or rating. Unmarked or Plan to play entries may be rejected by the server</string>
     <string name="game_playtime_fill_local">Fill local playtime</string>
     <string name="game_playtime_fill_local_summary">%1$s (%2$d min)</string>
@@ -958,6 +958,7 @@
     <string name="game_playtime_sync_done">Playtime synced</string>
     <string name="game_playtime_hikarinagi_sync_done">Completion time synced</string>
     <string name="game_playtime_hikarinagi_cleared">Completion time cleared</string>
+    <string name="game_playtime_hikarinagi_clear_unchanged">Server kept the existing completion time</string>
     <string name="game_playtime_nextmoe_cleared">Cleared this app\'s reported playtime</string>
     <string name="game_playtime_hours_exact">%1$d hr</string>
     <string name="game_playtime_hours_minutes_exact">%1$d hr %2$d min</string>

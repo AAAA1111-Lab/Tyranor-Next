@@ -792,6 +792,32 @@ class PlayStatusServiceHttpTest {
         val statusWithData = PlayStatusService.writeHikarinagiStatus(context, "gal-1", HikarinagiStatuses.COMPLETED)
         assertEquals(930, statusWithData?.timeToFinishMinutes)
 
+        // 服务端返回非对象 data（如 {"success":true,"data":true}）时不得误抛网络错
+        testHttpRoundTrip = { _, _, _, _ ->
+            HttpJsonResult(200, JSONObject().put("success", true).put("data", true))
+        }
+        assertNull(PlayStatusService.writeHikarinagiStatus(context, "gal-1", HikarinagiStatuses.GOING))
+        val nonObjectPlaytime = PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 180)
+        assertEquals(
+            PlayStatusService.HikarinagiStatus(exists = true, status = null, timeToFinishMinutes = 180),
+            nonObjectPlaytime,
+        )
+        assertNull(PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 0).timeToFinishMinutes)
+
+        // 服务端返回局部 data 对象（省略 time_to_finish_minutes）：writeHikarinagiStatus 返回 null 避免误清空已有耗时
+        testHttpRoundTrip = { _, _, _, _ ->
+            HttpJsonResult(
+                200,
+                JSONObject()
+                    .put("success", true)
+                    .put("data", JSONObject().put("status", HikarinagiStatuses.COMPLETED)),
+            )
+        }
+        assertNull(PlayStatusService.writeHikarinagiStatus(context, "gal-1", HikarinagiStatuses.COMPLETED))
+        val partialPlaytime = PlayStatusService.writeHikarinagiPlaytime(context, "gal-1", 180)
+        assertEquals(HikarinagiStatuses.COMPLETED, partialPlaytime.status)
+        assertNull(partialPlaytime.timeToFinishMinutes)
+
         // 200 success=false -> HIKARINAGI_NETWORK
         testHttpRoundTrip = { _, _, _, _ -> HttpJsonResult(200, JSONObject().put("success", false)) }
         assertEquals(

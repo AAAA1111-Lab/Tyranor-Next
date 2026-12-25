@@ -186,6 +186,34 @@ class PlayStatusDrawerSummaryTest {
         ).joinToString(" · ")
         assertEquals(expectedShortAndEmpty, shortAndEmpty.line)
 
+        // NextMoe 0 分钟同样不附加时长段（与 Hikarinagi 及上方注释同口径）
+        testHttpRoundTrip = { url, _, _, _ ->
+            if (url.contains("api.nextmoe.dev")) {
+                HttpJsonResult(
+                    200,
+                    JSONObject()
+                        .put("object", "work_record")
+                        .put("work_state", JSONObject().put("state", "doing"))
+                        .put("playtime", JSONObject().put("minutes", 0)),
+                )
+            } else {
+                HttpJsonResult(404, null)
+            }
+        }
+        val nextmoeZero = playStatusDrawerSummary(
+            context = context,
+            game = game,
+            bangumiAuthorized = false,
+            vndbAuthorized = false,
+            hikarinagiAuthorized = false,
+            nextmoeAuthorized = true,
+        )
+        assertTrue(nextmoeZero.cacheable)
+        assertEquals(
+            context.getString(R.string.cover_source_nextmoe) + " · " + context.getString(R.string.play_status_nextmoe_doing),
+            nextmoeZero.line,
+        )
+
         testHttpRoundTrip = { url, _, _, _ ->
             when {
                 url.contains("api.vndb.org/kana/ulist") ->
@@ -204,9 +232,10 @@ class PlayStatusDrawerSummaryTest {
             nextmoeAuthorized = false,
         )
         assertFalse(partialFail.cacheable)
-        assertNotNull(partialFail.line)
-        assertTrue(partialFail.line!!.contains(context.getString(R.string.game_play_status_not_listed)))
-        assertTrue(partialFail.line!!.contains(context.getString(R.string.play_error_hikarinagi_network)))
+        val partialLine = partialFail.line
+        assertNotNull(partialLine)
+        assertTrue(partialLine!!.contains(context.getString(R.string.game_play_status_not_listed)))
+        assertTrue(partialLine.contains(context.getString(R.string.play_error_hikarinagi_network)))
 
         val noneAuthorized = playStatusDrawerSummary(
             context = context,

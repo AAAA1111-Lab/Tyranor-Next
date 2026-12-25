@@ -645,13 +645,13 @@ class PlayStatusMappingTest {
 
     @Test
     fun nextmoeNotFoundDistinguishesUnmarkedFromMergedDeletedAndNonJson() {
-        // 404 JSON NOT_FOUND -> 未记录状态
-        assertTrue(isNextMoeNotFoundUnmarked(404, JSONObject().put("code", "NOT_FOUND"), "NOT_FOUND"))
-        assertFalse(isNextMoeNotFoundUnmarked(404, JSONObject(), null))
-        // 404 ENTITY_MERGED / ENTITY_DELETED 或非 JSON 404 -> 不得误判为未记录
-        assertFalse(isNextMoeNotFoundUnmarked(404, JSONObject().put("code", "ENTITY_MERGED"), "ENTITY_MERGED"))
-        assertFalse(isNextMoeNotFoundUnmarked(404, JSONObject().put("code", "ENTITY_DELETED"), "ENTITY_DELETED"))
-        assertFalse(isNextMoeNotFoundUnmarked(404, null, null))
+        // 404 JSON NOT_FOUND -> DELETE /v2/me/playtimes 幂等已清除识别
+        assertTrue(isNextMoeJsonNotFound(404, JSONObject().put("code", "NOT_FOUND"), "NOT_FOUND"))
+        assertFalse(isNextMoeJsonNotFound(404, JSONObject(), null))
+        // 404 ENTITY_MERGED / ENTITY_DELETED 或非 JSON 404 -> 不得误判为幂等已清除
+        assertFalse(isNextMoeJsonNotFound(404, JSONObject().put("code", "ENTITY_MERGED"), "ENTITY_MERGED"))
+        assertFalse(isNextMoeJsonNotFound(404, JSONObject().put("code", "ENTITY_DELETED"), "ENTITY_DELETED"))
+        assertFalse(isNextMoeJsonNotFound(404, null, null))
         assertEquals(PlayStatusError.NEXTMOE_SUBJECT_NOT_FOUND, nextMoeNonSuccessToError(404, "ENTITY_MERGED", hasJsonBody = true))
         assertEquals(PlayStatusError.NEXTMOE_SUBJECT_NOT_FOUND, nextMoeNonSuccessToError(404, "ENTITY_DELETED", hasJsonBody = true))
         assertEquals(PlayStatusError.NEXTMOE_SUBJECT_NOT_FOUND, nextMoeNonSuccessToError(404, "NOT_FOUND", hasJsonBody = true))
@@ -760,6 +760,28 @@ class PlayStatusMappingTest {
             parseNextMoeWorkRecord(bareState),
         )
 
+        // 合法 work_record 内 playtime 子块异常时降级为 null，不拖垮既有五态读写
+        val degradedPlaytime = JSONObject()
+            .put("object", "work_record")
+            .put("work_state", JSONObject().put("state", "doing").put("completion", "main"))
+            .put("playtime", JSONObject().put("minutes", "unexpected"))
+        assertEquals(
+            PlayStatusService.NextMoeStatus(
+                exists = true,
+                state = "doing",
+                completion = "main",
+                playtimeMinutes = null,
+            ),
+            parseNextMoeWorkRecord(degradedPlaytime),
+        )
+        val degradedNonObjectPlaytime = JSONObject()
+            .put("work_state", JSONObject().put("state", "done"))
+            .put("playtime", "bad")
+        assertEquals(
+            PlayStatusService.NextMoeStatus(exists = true, state = "done", completion = null, playtimeMinutes = null),
+            parseNextMoeWorkRecord(degradedNonObjectPlaytime),
+        )
+
         assertEquals(
             PlayStatusError.NEXTMOE_NETWORK,
             assertThrows(PlayStatusException::class.java) { parseNextMoeWorkRecord(null) }.error,
@@ -770,6 +792,7 @@ class PlayStatusMappingTest {
                 parseNextMoeWorkRecord(JSONObject().put("work_state", "bad"))
             }.error,
         )
+        // 无 work_record/work_state 包络时，畸形 playtime 仍按网络异常拒绝
         assertEquals(
             PlayStatusError.NEXTMOE_NETWORK,
             assertThrows(PlayStatusException::class.java) {
@@ -806,9 +829,41 @@ class PlayStatusMappingTest {
         assertEquals(1, localPlaytimeMillisToMinutes(60_000L))
         assertEquals(90, localPlaytimeMillisToMinutes(90L * 60_000L + 30_000L))
 
-        // 小数拒绝，精确整数 Double 放行
+        // 小数（含高精度 BigDecimal 微小小数）拒绝，精确整数 Double/Long/BigInteger/BigDecimal 放行
         assertNull(parseOptionalMinutesField(JSONObject().put("minutes", 12.6), "minutes", treatZeroAsNull = false))
         assertEquals(12, parseOptionalMinutesField(JSONObject().put("minutes", 12.0), "minutes", treatZeroAsNull = false))
+        assertEquals(120, parseOptionalMinutesField(JSONObject().put("minutes", 120L), "minutes", treatZeroAsNull = false))
+        assertNull(parseOptionalMinutesField(JSONObject().put("minutes", Long.MAX_VALUE), "minutes", treatZeroAsNull = false))
+        assertNull(
+            parseOptionalMinutesField(
+                JSONObject().put("minutes", java.math.BigDecimal("10.0000000000000000001")),
+                "minutes",
+                treatZeroAsNull = false,
+            ),
+        )
+        assertEquals(
+            10,
+            parseOptionalMinutesField(
+                JSONObject().put("minutes", java.math.BigDecimal("10.00")),
+                "minutes",
+                treatZeroAsNull = false,
+            ),
+        )
+        assertEquals(
+            42,
+            parseOptionalMinutesField(
+                JSONObject().put("minutes", java.math.BigInteger.valueOf(42L)),
+                "minutes",
+                treatZeroAsNull = false,
+            ),
+        )
+        assertNull(
+            parseOptionalMinutesField(
+                JSONObject().put("minutes", java.math.BigInteger.valueOf(Int.MAX_VALUE.toLong() + 1L)),
+                "minutes",
+                treatZeroAsNull = false,
+            ),
+        )
 
         assertEquals(720, JSONObject(buildNextMoePutPlaytimeBody(720)).getInt("minutes"))
         assertEquals(900, JSONObject(buildHikarinagiPutPlaytimeBody(900)).getInt("time_to_finish_minutes"))

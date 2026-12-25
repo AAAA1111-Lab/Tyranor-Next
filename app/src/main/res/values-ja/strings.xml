@@ -938,11 +938,11 @@
     <string name="game_playtime_row_unrecorded">リモート未記録</string>
     <string name="game_playtime_sync_nextmoe_title">未萌NextMoe のプレイ時間を同期</string>
     <string name="game_playtime_sync_hikarinagi_title">Hikarinagi のクリア時間を同期</string>
-    <string name="game_playtime_sync_remote_value">リモート現在値：%1$s（%2$d 分）</string>
+    <string name="game_playtime_sync_remote_value">リモート現在値：%1$s</string>
     <string name="game_playtime_sync_remote_empty">リモート現在値：未記録</string>
-    <string name="game_playtime_sync_local_value">ローカル記録：%1$s（%2$d 分）</string>
-    <string name="game_playtime_sync_nextmoe_hint">このアプリの累計プレイ時間（0–60000 分）を送信します。未萌NextMoe では各アプリの送信値のうち最大値が表示され、プレイ状況や評価は変更されません</string>
-    <string name="game_playtime_sync_hikarinagi_hint">Hikarinagi の「クリア時間」（分、0 を入力するとクリアを試みます）に書き込みます。既存のプレイ状況や評価には影響しません。未登録や「やりたい」状態ではサーバーに拒否される場合があります</string>
+    <string name="game_playtime_sync_local_value">ローカル記録：%1$s</string>
+    <string name="game_playtime_sync_nextmoe_hint">このアプリの累計プレイ時間（%1$d–%2$d 分）を送信します。未萌NextMoe では各アプリの送信値のうち最大値が表示され、プレイ状況や評価は変更されません</string>
+    <string name="game_playtime_sync_hikarinagi_hint">Hikarinagi の「クリア時間」（分、0 を入力すると消去を試みます）に書き込みます。既存のプレイ状況や評価には影響しません。未登録や「やりたい」状態ではサーバーに拒否される場合があります</string>
     <string name="game_playtime_fill_local">ローカルのプレイ時間を入力</string>
     <string name="game_playtime_fill_local_summary">%1$s（%2$d 分）</string>
     <string name="game_playtime_fill_local_clamped">%1$s（上限超過のため %2$d 分に切り詰め）</string>
@@ -958,6 +958,7 @@
     <string name="game_playtime_sync_done">プレイ時間を同期しました</string>
     <string name="game_playtime_hikarinagi_sync_done">クリア時間を同期しました</string>
     <string name="game_playtime_hikarinagi_cleared">クリア時間を消去しました</string>
+    <string name="game_playtime_hikarinagi_clear_unchanged">サーバーは既存のクリア時間を保持しました</string>
     <string name="game_playtime_nextmoe_cleared">このアプリのプレイ時間記録を削除しました</string>
     <string name="game_playtime_hours_exact">%1$d 時間</string>
     <string name="game_playtime_hours_minutes_exact">%1$d 時間 %2$d 分</string>

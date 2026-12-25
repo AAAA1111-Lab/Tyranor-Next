@@ -29,4 +29,38 @@ class PlaytimeHoursTest {
         assertEquals("1h", formatPlaytimeHours(3_420_000L))
         assertEquals("2562047788015.2h", formatPlaytimeHours(Long.MAX_VALUE))
     }
+
+    @Test
+    fun compactMinutesSwitchToHoursAtSixtyMinutes() {
+        val fmtMin: (Int) -> String = { "$it 分钟" }
+        assertEquals("0 分钟", formatCompactPlaytimeMinutes(-10, fmtMin))
+        assertEquals("0 分钟", formatCompactPlaytimeMinutes(0, fmtMin))
+        assertEquals("45 分钟", formatCompactPlaytimeMinutes(45, fmtMin))
+        assertEquals("59 分钟", formatCompactPlaytimeMinutes(59, fmtMin))
+        assertEquals("1h", formatCompactPlaytimeMinutes(60, fmtMin))
+        assertEquals("1.5h", formatCompactPlaytimeMinutes(90, fmtMin))
+        assertEquals("15h", formatCompactPlaytimeMinutes(900, fmtMin))
+    }
+
+    @Test
+    fun exactAndWithTotalMinutesAvoidDuplicateUnitsBelowSixty() {
+        val fmtMin: (Int) -> String = { "$it 分钟" }
+        val fmtHr: (Int) -> String = { "$it 小时" }
+        val fmtHrMin: (Int, Int) -> String = { h, m -> "$h 小时 $m 分钟" }
+        val fmtTotal: (String, Int) -> String = { exact, total -> "$exact（$total 分钟）" }
+
+        assertEquals("0 分钟", formatExactPlaytimeMinutes(-5, fmtMin, fmtHr, fmtHrMin))
+        assertEquals("45 分钟", formatExactPlaytimeMinutes(45, fmtMin, fmtHr, fmtHrMin))
+        assertEquals("1 小时", formatExactPlaytimeMinutes(60, fmtMin, fmtHr, fmtHrMin))
+        assertEquals("1 小时 30 分钟", formatExactPlaytimeMinutes(90, fmtMin, fmtHr, fmtHrMin))
+        assertEquals("15 小时", formatExactPlaytimeMinutes(900, fmtMin, fmtHr, fmtHrMin))
+
+        // 不足 60 分钟省略重复括号，>= 60 分钟附带总分钟数
+        assertEquals("0 分钟", formatPlaytimeMinutesWithTotal(0, fmtMin, fmtHr, fmtHrMin, fmtTotal))
+        assertEquals("45 分钟", formatPlaytimeMinutesWithTotal(45, fmtMin, fmtHr, fmtHrMin, fmtTotal))
+        assertEquals("59 分钟", formatPlaytimeMinutesWithTotal(59, fmtMin, fmtHr, fmtHrMin, fmtTotal))
+        assertEquals("1 小时（60 分钟）", formatPlaytimeMinutesWithTotal(60, fmtMin, fmtHr, fmtHrMin, fmtTotal))
+        assertEquals("1 小时 30 分钟（90 分钟）", formatPlaytimeMinutesWithTotal(90, fmtMin, fmtHr, fmtHrMin, fmtTotal))
+        assertEquals("1000 小时（60000 分钟）", formatPlaytimeMinutesWithTotal(60_000, fmtMin, fmtHr, fmtHrMin, fmtTotal))
+    }
 }

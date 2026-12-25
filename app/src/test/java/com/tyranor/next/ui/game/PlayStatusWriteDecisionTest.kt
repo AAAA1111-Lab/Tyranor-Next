@@ -438,6 +438,21 @@ class PlayStatusWriteDecisionTest {
         assertNull(parsePlaytimeMinutesInput("00123456", 0, 60_000))
         assertNull(parsePlaytimeMinutesInput("99999999999999999999", 0, 60_000))
 
+        // 输入截断不切裂 UTF-16 代理对
+        val emoji = "\uD83D\uDE00"
+        val atSurrogateBoundary = "1".repeat(31) + emoji
+        val clamped = clampPlaytimeInputChars(atSurrogateBoundary, 32)
+        assertEquals(31, clamped.length)
+        assertFalse(Character.isHighSurrogate(clamped.last()))
+        assertEquals("1".repeat(32), clampPlaytimeInputChars("1".repeat(40), 32))
+
+        // 读回未就绪时不预填本地值防闪变；读回就绪后优先远端、其次本地上限截断、双空返回空串
+        assertEquals("", preferredPlaytimeInputText(readReady = false, remoteMinutes = null, localPlaytimeMinutes = 90, maxMinutes = 60_000))
+        assertEquals("720", preferredPlaytimeInputText(readReady = true, remoteMinutes = 720, localPlaytimeMinutes = 90, maxMinutes = 60_000))
+        assertEquals("90", preferredPlaytimeInputText(readReady = true, remoteMinutes = null, localPlaytimeMinutes = 90, maxMinutes = 60_000))
+        assertEquals("60000", preferredPlaytimeInputText(readReady = true, remoteMinutes = null, localPlaytimeMinutes = 75_000, maxMinutes = 60_000))
+        assertEquals("", preferredPlaytimeInputText(readReady = true, remoteMinutes = null, localPlaytimeMinutes = null, maxMinutes = 60_000))
+
         assertTrue(supportsPlaytimeSync(AppSettingsStore.COVER_SOURCE_NEXTMOE))
         assertTrue(supportsPlaytimeSync(AppSettingsStore.COVER_SOURCE_HIKARINAGI))
         assertFalse(supportsPlaytimeSync(AppSettingsStore.COVER_SOURCE_BANGUMI))

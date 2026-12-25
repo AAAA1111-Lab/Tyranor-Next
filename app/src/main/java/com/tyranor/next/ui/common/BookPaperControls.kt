@@ -339,6 +339,11 @@ fun appRowHorizontalPadding(): Dp = if (LocalShelfBookLeaf.current) 4.dp else 16
 @Composable
 fun appDialogSurfaceColor(): Color = if (LocalShelfBookLeaf.current) CurrentBookPaperPalette.washSubtle else DialogItemSurface
 
+/** 弹窗/书页内次级辅助文字色：书外使用 [SecondaryTextColor]，书页内自动切为 [CurrentBookPaperPalette.inkSecondary]。 */
+@Composable
+fun appDialogSecondaryTextColor(): Color =
+    if (LocalShelfBookLeaf.current) CurrentBookPaperPalette.inkSecondary else SecondaryTextColor
+
 /**
  * 分组容器：
  * - 普通页面 / 窗口弹窗：`MiuixCard` + 玻璃发丝描边（弹窗内使用 [DialogItemSurface]）。

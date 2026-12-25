@@ -938,10 +938,10 @@
     <string name="game_playtime_row_unrecorded">远端未记录</string>
     <string name="game_playtime_sync_nextmoe_title">同步未萌NextMoe 游玩时长</string>
     <string name="game_playtime_sync_hikarinagi_title">同步 Hikarinagi 通关耗时</string>
-    <string name="game_playtime_sync_remote_value">远端当前：%1$s（%2$d 分钟）</string>
+    <string name="game_playtime_sync_remote_value">远端当前：%1$s</string>
     <string name="game_playtime_sync_remote_empty">远端当前：未记录</string>
-    <string name="game_playtime_sync_local_value">本地统计：%1$s（%2$d 分钟）</string>
-    <string name="game_playtime_sync_nextmoe_hint">按累计分钟上报本应用时长（0–60000 分钟）；未萌NextMoe 展示各应用上报中的最大值，不会改动游玩状态或评分</string>
+    <string name="game_playtime_sync_local_value">本地统计：%1$s</string>
+    <string name="game_playtime_sync_nextmoe_hint">按累计分钟上报本应用时长（%1$d–%2$d 分钟）；未萌NextMoe 展示各应用上报中的最大值，不会改动游玩状态或评分</string>
     <string name="game_playtime_sync_hikarinagi_hint">写入 Hikarinagi 的「通关耗时」（单位：分钟，输入 0 可尝试清除），不影响已有状态与评分；未标记或「想玩」状态下可能被服务端拒绝</string>
     <string name="game_playtime_fill_local">填入本地统计时长</string>
     <string name="game_playtime_fill_local_summary">%1$s（%2$d 分钟）</string>
@@ -958,6 +958,7 @@
     <string name="game_playtime_sync_done">已同步游玩时长</string>
     <string name="game_playtime_hikarinagi_sync_done">已同步通关耗时</string>
     <string name="game_playtime_hikarinagi_cleared">已清除通关耗时</string>
+    <string name="game_playtime_hikarinagi_clear_unchanged">服务端保留了原通关耗时</string>
     <string name="game_playtime_nextmoe_cleared">已清除本应用上报的时长</string>
     <string name="game_playtime_hours_exact">%1$d 小时</string>
     <string name="game_playtime_hours_minutes_exact">%1$d 小时 %2$d 分钟</string>

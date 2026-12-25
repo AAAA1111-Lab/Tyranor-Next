@@ -22,7 +22,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -35,9 +34,6 @@ import com.tyranor.next.core.i18n.AppLocaleController
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.core.status.HikarinagiPlaytimeLimits
 import com.tyranor.next.core.status.NextMoePlaytimeLimits
-import com.tyranor.next.theme.CurrentBookPaperPalette
-import com.tyranor.next.theme.LocalShelfBookLeaf
-import com.tyranor.next.theme.SecondaryTextColor
 import com.tyranor.next.ui.common.AppAlertDialog
 import com.tyranor.next.ui.common.AppNavItem
 import com.tyranor.next.ui.common.AppSearchField
@@ -45,9 +41,12 @@ import com.tyranor.next.ui.common.DialogActionButton
 import com.tyranor.next.ui.common.DialogActionRole
 import com.tyranor.next.ui.common.NoIndication
 import com.tyranor.next.ui.common.RefreshRuntimeModulePlaytime
+import com.tyranor.next.ui.common.appDialogSecondaryTextColor
 import com.tyranor.next.ui.common.formatPlaytimeMinutesExact
+import com.tyranor.next.ui.common.formatPlaytimeMinutesWithTotal
 import com.tyranor.next.ui.common.motion.BlurCrossfade
 import com.tyranor.next.ui.common.motion.ExpandVisibility
+import com.tyranor.next.ui.common.motion.breathing
 import com.tyranor.next.ui.common.motion.rememberLastNonNull
 import com.tyranor.next.ui.common.motion.shakeOnTrigger
 
@@ -66,11 +65,6 @@ private sealed interface PlaytimeInputFeedback {
     data class RangeHint(val text: String) : PlaytimeInputFeedback
 }
 
-/** 弹窗辅助色：在「翻开的书」纸墨页内自动跟随 `CurrentBookPaperPalette.inkSecondary`。 */
-@Composable
-internal fun playStatusSecondaryColor(): Color =
-    if (LocalShelfBookLeaf.current) CurrentBookPaperPalette.inkSecondary else SecondaryTextColor
-
 /** 当前支持远端游玩时长读写的来源（仅未萌 NextMoe 与 Hikarinagi 开放对应接口）。 */
 internal fun supportsPlaytimeSync(source: String): Boolean =
     source == AppSettingsStore.COVER_SOURCE_HIKARINAGI ||
@@ -83,6 +77,27 @@ internal fun reconcilePlayStatusPlaytimeSource(
     playtimeSource: String?,
 ): String? = playtimeSource?.takeIf {
     it == pickSource && supportsPlaytimeSync(it) && boundIdForSource(game, it) != null
+}
+
+/** 纯映射（JVM 可测）：按上限截断输入且不切裂 UTF-16 代理对。 */
+internal fun clampPlaytimeInputChars(raw: String, maxChars: Int = MAX_PLAYTIME_INPUT_CHARS): String {
+    if (raw.length <= maxChars) return raw
+    var end = maxChars
+    if (end > 0 && Character.isHighSurrogate(raw[end - 1])) {
+        end--
+    }
+    return raw.substring(0, end)
+}
+
+/** 纯映射（JVM 可测）：计算未手动编辑时的默认预填分钟文本（读回未就绪时返回空串防闪变）。 */
+internal fun preferredPlaytimeInputText(
+    readReady: Boolean,
+    remoteMinutes: Int?,
+    localPlaytimeMinutes: Int?,
+    maxMinutes: Int,
+): String {
+    if (!readReady) return ""
+    return (remoteMinutes ?: localPlaytimeMinutes?.coerceAtMost(maxMinutes))?.toString().orEmpty()
 }
 
 /** 纯映射（JVM 可测）：解析游玩时长整数分钟输入；仅接受 ASCII 数字，非法、小数、溢出或越界返回 null。 */
@@ -104,8 +119,7 @@ private fun formatRemoteSummaryText(context: Context, readState: PlaytimeRemoteR
             if (minutes != null) {
                 wrapped.getString(
                     R.string.game_playtime_sync_remote_value,
-                    formatPlaytimeMinutesExact(context, minutes),
-                    minutes,
+                    formatPlaytimeMinutesWithTotal(context, minutes),
                 )
             } else {
                 wrapped.getString(R.string.game_playtime_sync_remote_empty)
@@ -135,7 +149,6 @@ internal fun PlaytimeSyncDialog(
 ) {
     RefreshRuntimeModulePlaytime(game)
     val context = LocalContext.current
-    val secondaryColor = playStatusSecondaryColor()
     val isNextMoe = source == AppSettingsStore.COVER_SOURCE_NEXTMOE
     val minMinutes = if (isNextMoe) NextMoePlaytimeLimits.MIN_MINUTES else HikarinagiPlaytimeLimits.MIN_MINUTES
     val maxMinutes = if (isNextMoe) NextMoePlaytimeLimits.MAX_MINUTES else HikarinagiPlaytimeLimits.MAX_MINUTES
@@ -145,22 +158,23 @@ internal fun PlaytimeSyncDialog(
     val stateKey = "${game.uri}|$source|$boundId|$sessionEpoch"
 
     var inputText by rememberSaveable(stateKey) {
-        mutableStateOf((remoteMinutes ?: localPlaytimeMinutes?.coerceAtMost(maxMinutes))?.toString().orEmpty())
+        mutableStateOf(preferredPlaytimeInputText(readReady, remoteMinutes, localPlaytimeMinutes, maxMinutes))
     }
     var userEdited by rememberSaveable(stateKey) { mutableStateOf(false) }
     var inputError by remember(stateKey) { mutableStateOf<String?>(null) }
     var rejectCount by remember(stateKey) { mutableIntStateOf(0) }
     val latestWriting by rememberUpdatedState(writing)
     val latestReadReady by rememberUpdatedState(readReady)
-    val latestInputText by rememberUpdatedState(inputText)
 
-    // 用户尚未手动编辑前，远端回读或本地统计异步到达时刷新默认预填值
+    // 用户尚未手动编辑且远端读回已就绪时，同步最新远端/本地默认预填（加载期不闪变覆写）
     LaunchedEffect(stateKey, readReady, remoteMinutes, localPlaytimeMinutes) {
-        if (!userEdited) {
-            val preferred = (remoteMinutes ?: localPlaytimeMinutes?.coerceAtMost(maxMinutes))?.toString().orEmpty()
-            if (preferred.isNotEmpty() || inputText.isEmpty()) {
-                inputText = preferred
-            }
+        if (!userEdited && readReady) {
+            inputText = preferredPlaytimeInputText(
+                readReady = true,
+                remoteMinutes = remoteMinutes,
+                localPlaytimeMinutes = localPlaytimeMinutes,
+                maxMinutes = maxMinutes,
+            )
         }
     }
 
@@ -168,7 +182,7 @@ internal fun PlaytimeSyncDialog(
 
     fun submit() {
         if (latestWriting || !latestReadReady) return
-        val value = parsePlaytimeMinutesInput(latestInputText, minMinutes, maxMinutes)
+        val value = parsePlaytimeMinutesInput(inputText, minMinutes, maxMinutes)
         if (value == null) {
             inputError = AppLocaleController.wrap(context).getString(
                 R.string.game_playtime_input_invalid,
@@ -184,13 +198,14 @@ internal fun PlaytimeSyncDialog(
 
     val remoteLine = formatRemoteSummaryText(context, readState)
     val remoteLineIsError = readState is PlaytimeRemoteReadState.Failed
+    val remoteLoading = readState is PlaytimeRemoteReadState.Loading
     val shownLocalMinutes = rememberLastNonNull(localPlaytimeMinutes)
     val feedback: PlaytimeInputFeedback = when {
         !inputError.isNullOrBlank() -> PlaytimeInputFeedback.Error(inputError!!)
         parsedMinutes != null && !isNextMoe && parsedMinutes == 0 -> PlaytimeInputFeedback.Preview(
             stringResource(R.string.game_playtime_hikarinagi_zero_preview),
         )
-        parsedMinutes != null -> PlaytimeInputFeedback.Preview(
+        parsedMinutes != null && parsedMinutes >= 60 -> PlaytimeInputFeedback.Preview(
             stringResource(
                 R.string.game_playtime_input_preview,
                 formatPlaytimeMinutesExact(context, parsedMinutes),
@@ -216,27 +231,29 @@ internal fun PlaytimeSyncDialog(
             )
         },
         text = {
+            val secondaryColor = appDialogSecondaryTextColor()
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 BlurCrossfade(
-                    targetState = remoteLine to remoteLineIsError,
+                    targetState = Triple(remoteLine, remoteLineIsError, remoteLoading),
                     label = "playtimeRemoteStatus",
-                ) { (line, isError) ->
+                ) { (line, isError, isLoading) ->
                     Text(
                         line,
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (isError) MaterialTheme.colorScheme.error else secondaryColor,
+                        modifier = Modifier.breathing(active = isLoading),
                     )
                 }
                 ExpandVisibility(visible = localPlaytimeMinutes != null, label = "playtimeLocalInfo") {
                     shownLocalMinutes?.let { localMinutes ->
                         val clampedLocal = localMinutes.coerceAtMost(maxMinutes)
                         val localExact = formatPlaytimeMinutesExact(context, localMinutes)
+                        val localWithTotal = formatPlaytimeMinutesWithTotal(context, localMinutes)
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 stringResource(
                                     R.string.game_playtime_sync_local_value,
-                                    localExact,
-                                    localMinutes,
+                                    localWithTotal,
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = secondaryColor,
@@ -246,7 +263,7 @@ internal fun PlaytimeSyncDialog(
                                 summary = if (localMinutes > maxMinutes) {
                                     stringResource(R.string.game_playtime_fill_local_clamped, localExact, maxMinutes)
                                 } else {
-                                    stringResource(R.string.game_playtime_fill_local_summary, localExact, localMinutes)
+                                    localWithTotal
                                 },
                                 summaryMaxLines = Int.MAX_VALUE,
                                 onClick = if (writing || !readReady) null else ({
@@ -262,9 +279,11 @@ internal fun PlaytimeSyncDialog(
                     }
                 }
                 Text(
-                    stringResource(
-                        if (isNextMoe) R.string.game_playtime_sync_nextmoe_hint else R.string.game_playtime_sync_hikarinagi_hint,
-                    ),
+                    if (isNextMoe) {
+                        stringResource(R.string.game_playtime_sync_nextmoe_hint, minMinutes, maxMinutes)
+                    } else {
+                        stringResource(R.string.game_playtime_sync_hikarinagi_hint)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondaryColor,
                 )
@@ -273,7 +292,7 @@ internal fun PlaytimeSyncDialog(
                         query = inputText,
                         onQueryChange = { raw ->
                             userEdited = true
-                            inputText = raw.take(MAX_PLAYTIME_INPUT_CHARS)
+                            inputText = clampPlaytimeInputChars(raw)
                             inputError = null
                         },
                         onSearch = { submit() },
