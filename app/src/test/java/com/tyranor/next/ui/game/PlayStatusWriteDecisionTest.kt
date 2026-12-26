@@ -446,10 +446,14 @@ class PlayStatusWriteDecisionTest {
         assertFalse(Character.isHighSurrogate(clamped.last()))
         assertEquals("1".repeat(32), clampPlaytimeInputChars("1".repeat(40), 32))
 
-        // 读回未就绪时不预填本地值防闪变；读回就绪后优先远端、其次本地上限截断、双空返回空串
+        // 读回未就绪时不预填本地值防闪变；Hikarinagi 优先远端、其次本地上限截断；
+        // 未萌 NextMoe 跨应用聚合值仅展示不预填，仅采用本地统计或留空防误把其他应用最大值写成 Tyranor Next 上报
         assertEquals("", preferredPlaytimeInputText(readReady = false, remoteMinutes = null, localPlaytimeMinutes = 90, maxMinutes = 60_000))
-        assertEquals("720", preferredPlaytimeInputText(readReady = true, remoteMinutes = 720, localPlaytimeMinutes = 90, maxMinutes = 60_000))
+        assertEquals("720", preferredPlaytimeInputText(readReady = true, remoteMinutes = 720, localPlaytimeMinutes = 90, maxMinutes = 60_000, preferRemoteValue = true))
+        assertEquals("90", preferredPlaytimeInputText(readReady = true, remoteMinutes = 720, localPlaytimeMinutes = 90, maxMinutes = 60_000, preferRemoteValue = false))
+        assertEquals("", preferredPlaytimeInputText(readReady = true, remoteMinutes = 720, localPlaytimeMinutes = null, maxMinutes = 60_000, preferRemoteValue = false))
         assertEquals("90", preferredPlaytimeInputText(readReady = true, remoteMinutes = null, localPlaytimeMinutes = 90, maxMinutes = 60_000))
+        assertEquals("60000", preferredPlaytimeInputText(readReady = true, remoteMinutes = 720, localPlaytimeMinutes = 75_000, maxMinutes = 60_000, preferRemoteValue = false))
         assertEquals("60000", preferredPlaytimeInputText(readReady = true, remoteMinutes = null, localPlaytimeMinutes = 75_000, maxMinutes = 60_000))
         assertEquals("", preferredPlaytimeInputText(readReady = true, remoteMinutes = null, localPlaytimeMinutes = null, maxMinutes = 60_000))
 

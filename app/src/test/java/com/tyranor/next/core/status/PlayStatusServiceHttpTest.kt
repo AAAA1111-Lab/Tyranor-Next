@@ -1127,4 +1127,76 @@ class PlayStatusServiceHttpTest {
                 (events[2] == "delete_start" && events[3] == "delete_end" && events[4] == "get_start" && events[5] == "get_end"),
         )
     }
+
+    @Test
+    fun readNextMoeStatusFallsBackToWorkStatesOnMergeEndpointDegradationOnly() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(NextMoeAuthStore.saveTokens(context, "nm_valid", "nm_refresh", future))
+
+        // 1. work-records 返回 503 或 200 非 JSON 时，自动降级读取独立 work-states，保留五态与 completion，
+        // 并置 playtimeConfirmed = false 保持无时长证据下的上传禁用
+        for (degraded in listOf(HttpJsonResult(503, null), HttpJsonResult(200, null))) {
+            val urls = mutableListOf<String>()
+            testHttpRoundTrip = { url, method, _, _ ->
+                urls.add("$method $url")
+                when {
+                    url.contains("/v2/me/work-records/207379") -> degraded
+                    url.contains("/v2/me/work-states/207379") -> HttpJsonResult(
+                        200,
+                        JSONObject().put("state", "doing").put("completion", "main"),
+                    )
+                    else -> HttpJsonResult(404, null)
+                }
+            }
+            val status = PlayStatusService.readNextMoeStatus(context, "207379")
+            assertEquals(
+                PlayStatusService.NextMoeStatus(
+                    exists = true,
+                    state = "doing",
+                    completion = "main",
+                    playtimeMinutes = null,
+                    playtimeMalformed = false,
+                    playtimeConfirmed = false,
+                ),
+                status,
+            )
+            assertEquals(2, urls.size)
+            assertTrue(urls[0].contains("/v2/me/work-records/207379"))
+            assertTrue(urls[1].contains("/v2/me/work-states/207379"))
+        }
+
+        // 2. work-records 503 且降级 work-states 返回 404 NOT_FOUND：归一未标记五态且 playtimeConfirmed = false
+        testHttpRoundTrip = { url, _, _, _ ->
+            when {
+                url.contains("/v2/me/work-records/207379") -> HttpJsonResult(503, null)
+                url.contains("/v2/me/work-states/207379") -> HttpJsonResult(404, JSONObject().put("code", "NOT_FOUND"))
+                else -> HttpJsonResult(404, null)
+            }
+        }
+        val unmarkedFallback = PlayStatusService.readNextMoeStatus(context, "207379")
+        assertFalse(unmarkedFallback.exists)
+        assertNull(unmarkedFallback.state)
+        assertNull(unmarkedFallback.playtimeMinutes)
+        assertFalse(unmarkedFallback.playtimeConfirmed)
+
+        // 3. 离线传输错误（status = 0）或确定性业务错误（401/403/429/404 JSON NOT_FOUND）不得发多余降级请求
+        for ((resp, expectedErr) in listOf(
+            HttpJsonResult(0, null) to PlayStatusError.NEXTMOE_NETWORK,
+            HttpJsonResult(404, JSONObject().put("code", "NOT_FOUND")) to PlayStatusError.NEXTMOE_SUBJECT_NOT_FOUND,
+            HttpJsonResult(429, null) to PlayStatusError.NEXTMOE_RATE_LIMITED,
+        )) {
+            var calls = 0
+            testHttpRoundTrip = { _, _, _, _ ->
+                calls++
+                resp
+            }
+            assertEquals(
+                expectedErr,
+                assertThrows(PlayStatusException::class.java) {
+                    PlayStatusService.readNextMoeStatus(context, "207379")
+                }.error,
+            )
+            assertEquals(1, calls)
+        }
+    }
 }

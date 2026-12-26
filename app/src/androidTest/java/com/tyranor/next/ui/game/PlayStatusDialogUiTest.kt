@@ -36,6 +36,7 @@ import com.tyranor.next.core.net.HttpJsonResult
 import com.tyranor.next.core.net.testHttpRoundTrip
 import com.tyranor.next.core.settings.AppSettingsStore
 import com.tyranor.next.theme.TyranorNextTheme
+import com.tyranor.next.ui.common.formatPlaytimeMinutesWithTotal
 import com.tyranor.next.ui.cover.CredentialDialogOutcome
 import com.tyranor.next.ui.cover.CredentialTokenDialog
 import java.util.concurrent.ConcurrentHashMap
@@ -682,7 +683,7 @@ class PlayStatusDialogUiTest {
         testHttpRoundTrip = { url, method, _, _ ->
             when {
                 url.contains("api.nextmoe.dev/v2/me/work-records/207379") && method == "GET" -> {
-                    val mins = if (readCount.getAndIncrement() == 0) 720 else 900
+                    val mins = if (readCount.getAndIncrement() == 0) 720 else 960
                     HttpJsonResult(
                         200,
                         JSONObject()
@@ -709,9 +710,14 @@ class PlayStatusDialogUiTest {
             }
         }
 
+        val wrapped = AppLocaleController.wrap(context)
         val nextmoeTitle = context.getString(R.string.cover_source_nextmoe)
         val nextmoePlaytimeRow = context.getString(R.string.game_playtime_row_nextmoe_title)
         val submitLabel = context.getString(R.string.game_playtime_sync_submit)
+        val expectedRemoteLine = wrapped.getString(
+            R.string.game_playtime_sync_remote_value,
+            formatPlaytimeMinutesWithTotal(context, 960),
+        )
 
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(hasText("12h", substring = true)).fetchSemanticsNodes().isNotEmpty()
@@ -723,11 +729,12 @@ class PlayStatusDialogUiTest {
         composeRule.onNode(hasSetTextAction()).performTextReplacement("900")
         composeRule.onNodeWithText(submitLabel).performClick()
 
-        // 畸形 200 失败后必须失效抽屉缓存并触发确认回读，使弹窗同步到服务端真实值 900 分钟
+        // 畸形 200 失败后必须失效抽屉缓存并触发确认回读，使远端当前时长展示更新为服务端真实值 960 分钟（区别于输入 900）
         composeRule.waitUntil(5_000) {
-            composeRule.onAllNodes(hasText("900", substring = true)).fetchSemanticsNodes().isNotEmpty() &&
-                readCount.get() >= 2
+            composeRule.onAllNodes(hasText(expectedRemoteLine)).fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithText(expectedRemoteLine).assertIsDisplayed()
+        assertEquals(2, readCount.get())
         assertNull(PlayStatusSummaryCache.get(cacheKey))
     }
 
@@ -909,5 +916,111 @@ class PlayStatusDialogUiTest {
         }
         composeRule.onNodeWithText(playtimeRowTitle).assertIsNotEnabled()
         composeRule.onNode(hasText("6h", substring = true)).assertIsDisplayed()
+    }
+
+    @Test
+    fun nextMoePlaytimeDialogDoesNotAutoPrefillRemoteAggregateWithoutLocalStats() {
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_nextmoe_no_aggregate_prefill",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            nextmoeId = "207379",
+        )
+        val submitted = mutableListOf<Int>()
+
+        composeRule.setContent {
+            TyranorNextTheme {
+                PlaytimeSyncDialog(
+                    game = game,
+                    source = AppSettingsStore.COVER_SOURCE_NEXTMOE,
+                    boundId = "207379",
+                    sessionEpoch = 1L,
+                    readState = PlaytimeRemoteReadState.Ready(1800),
+                    localPlaytimeMinutes = null,
+                    writing = false,
+                    canDismiss = { true },
+                    onDismiss = {},
+                    onSubmit = { submitted.add(it) },
+                    onClearNextMoe = {},
+                    refreshRuntimePlaytime = false,
+                )
+            }
+        }
+
+        val wrapped = AppLocaleController.wrap(context)
+        val submitLabel = context.getString(R.string.game_playtime_sync_submit)
+        val invalidHint = wrapped.getString(R.string.game_playtime_input_invalid, 0, 60_000)
+        // 未编辑直接点击写入时，不应自动提交跨应用聚合值 1800，而是拦截为空输入校验失败
+        composeRule.onNodeWithText(submitLabel).performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(invalidHint)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(submitted.isEmpty())
+    }
+
+    @Test
+    fun nextMoeWorkRecordsFallbackRestoresFiveStateWhileKeepingPlaytimeLocked() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(NextMoeAuthStore.saveTokens(context, "nm_tok", "nm_ref", future))
+
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_nextmoe_fallback_work_states",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            nextmoeId = "207379",
+        )
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+
+        val writtenBody = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        testHttpRoundTrip = { url, method, body, _ ->
+            when {
+                url.contains("api.nextmoe.dev/v2/me/work-records/207379") && method == "GET" ->
+                    HttpJsonResult(503, null)
+                url.contains("api.nextmoe.dev/v2/me/work-states/207379") && method == "GET" ->
+                    HttpJsonResult(200, JSONObject().put("state", "doing").put("completion", "main"))
+                url.contains("api.nextmoe.dev/v2/me/work-states/207379") && method == "PUT" -> {
+                    writtenBody.set(body)
+                    HttpJsonResult(204, null)
+                }
+                else -> HttpJsonResult(404, null)
+            }
+        }
+
+        composeRule.setContent {
+            TyranorNextTheme {
+                PlayStatusDialog(
+                    game = game,
+                    onDismiss = {},
+                    onBindingUpdated = { _, _ -> },
+                )
+            }
+        }
+
+        val nextmoeTitle = context.getString(R.string.cover_source_nextmoe)
+        val nextmoePlaytimeRow = context.getString(R.string.game_playtime_row_nextmoe_title)
+        val nextmoeDone = context.getString(R.string.play_status_nextmoe_done)
+        val lockedSubtitle = context.getString(R.string.game_playtime_confirm_reread_failed)
+        val retryLabel = context.getString(R.string.common_retry)
+
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(nextmoeTitle)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(nextmoeTitle).performClick()
+        val statusList = composeRule.onNode(hasScrollToIndexAction())
+        statusList.performScrollToNode(hasText(nextmoePlaytimeRow))
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(lockedSubtitle)).fetchSemanticsNodes().isNotEmpty()
+        }
+        // 时长入口保持禁用且提供重试，同时五态修改仍可用并透传 completion
+        composeRule.onNodeWithText(nextmoePlaytimeRow).assertIsNotEnabled()
+        composeRule.onNodeWithText(retryLabel).assertIsDisplayed()
+        statusList.performScrollToNode(hasText(nextmoeDone))
+        composeRule.onNodeWithText(nextmoeDone).performClick()
+        composeRule.waitUntil(5_000) { writtenBody.get() != null }
+        val sent = JSONObject(writtenBody.get()!!)
+        assertEquals("done", sent.getString("state"))
+        assertEquals("main", sent.getString("completion"))
     }
 }

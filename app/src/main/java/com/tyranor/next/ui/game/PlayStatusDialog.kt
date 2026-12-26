@@ -490,7 +490,7 @@ internal fun PlayStatusDialog(
         game.uri,
         game.nextmoeId,
         nextmoeSessionEpoch,
-        isPlaytimeConfirmed = { !it.playtimeMalformed },
+        isPlaytimeConfirmed = { it.playtimeConfirmed },
     ) { id ->
         PlayStatusService.readNextMoeStatus(context, id)
     }
@@ -812,6 +812,11 @@ internal fun PlayStatusDialog(
                                 } else {
                                     false
                                 },
+                                playtimeConfirmed = if (nextmoeState.result?.isSuccess == true) {
+                                    livePrevious?.playtimeConfirmed == true
+                                } else {
+                                    false
+                                },
                             ),
                         )
                         if (carryReread) {
@@ -835,7 +840,7 @@ internal fun PlayStatusDialog(
             AppSettingsStore.COVER_SOURCE_NEXTMOE ->
                 nextmoeState.result?.isSuccess == true &&
                     !nextmoeState.awaitingPlaytimeConfirm &&
-                    nextmoeState.result?.getOrNull()?.playtimeMalformed != true
+                    nextmoeState.result?.getOrNull()?.playtimeConfirmed == true
             else -> false
         }
         if (!ready) {
@@ -1192,11 +1197,11 @@ internal fun PlayStatusDialog(
                     loaded?.playtimeMalformed == true ->
                         // 畸形聚合不解除上传门禁（PlaytimeSyncDialog 禁用写入），仅保留清除本应用上报入口
                         PlaytimeRemoteReadState.Ready(null)
-                    nextmoeState.awaitingPlaytimeConfirm ->
+                    nextmoeState.awaitingPlaytimeConfirm || loaded?.playtimeConfirmed != true ->
                         PlaytimeRemoteReadState.Failed(
                             AppLocaleController.wrap(context).getString(R.string.game_playtime_confirm_reread_failed),
                         )
-                    else -> PlaytimeRemoteReadState.Ready(loaded?.playtimeMinutes)
+                    else -> PlaytimeRemoteReadState.Ready(loaded.playtimeMinutes)
                 }
             }
             else -> PlaytimeRemoteReadState.Loading
@@ -1339,10 +1344,13 @@ private fun PlayStatusPickHost(
         hikarinagiResult?.getOrNull()?.let { !it.timeToFinishConfirmed } == true
     val nextmoePlaytimeMalformed = source == AppSettingsStore.COVER_SOURCE_NEXTMOE &&
         nextmoeResult?.getOrNull()?.playtimeMalformed == true
+    val nextmoePlaytimeUnconfirmed = source == AppSettingsStore.COVER_SOURCE_NEXTMOE &&
+        nextmoeResult?.getOrNull()?.let { !it.playtimeConfirmed && !it.playtimeMalformed } == true
     val playtimeUnconfirmedRetryable = !playtimePendingReread && (
         playtimeAwaitingConfirm ||
             hikarinagiPlaytimeUnconfirmed ||
-            nextmoePlaytimeMalformed
+            nextmoePlaytimeMalformed ||
+            nextmoePlaytimeUnconfirmed
         )
     val playtimeRetrying = playtimeReading && playtimeUnconfirmedRetryable
     val nextmoeClearOnlyAllowed = source == AppSettingsStore.COVER_SOURCE_NEXTMOE &&
@@ -1352,7 +1360,7 @@ private fun PlayStatusPickHost(
     val playtimeReadReady = playtimeReadResult?.isSuccess == true &&
         !playtimeRetrying &&
         (
-            (!playtimeAwaitingConfirm && !hikarinagiPlaytimeUnconfirmed) ||
+            (!playtimeAwaitingConfirm && !hikarinagiPlaytimeUnconfirmed && !nextmoePlaytimeUnconfirmed) ||
                 nextmoeClearOnlyAllowed
             )
     val playtimeTitle = when (source) {
@@ -1381,7 +1389,8 @@ private fun PlayStatusPickHost(
             playtimeAwaitingConfirm -> stringResource(R.string.game_playtime_confirm_reread_failed)
             // 普通读失败时顶部 statusHint 已展示完整错误文案，时长行不再重复渲染相同长报错
             playtimeReadResult.isFailure -> null
-            hikarinagiPlaytimeUnconfirmed -> stringResource(R.string.game_playtime_confirm_reread_failed)
+            hikarinagiPlaytimeUnconfirmed || nextmoePlaytimeUnconfirmed ->
+                stringResource(R.string.game_playtime_confirm_reread_failed)
             remoteMinutes != null && localPlaytimeMinutes != null -> stringResource(
                 R.string.game_playtime_row_remote_and_local,
                 formatPlaytimeMinutesCompact(context, remoteMinutes),

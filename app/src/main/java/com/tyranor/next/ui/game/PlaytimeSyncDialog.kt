@@ -89,15 +89,23 @@ internal fun clampPlaytimeInputChars(raw: String, maxChars: Int = MAX_PLAYTIME_I
     return raw.substring(0, end)
 }
 
-/** 纯映射（JVM 可测）：计算未手动编辑时的默认预填分钟文本（读回未就绪时返回空串防闪变）。 */
+/**
+ * 纯映射（JVM 可测）：计算未手动编辑时的默认预填分钟文本（读回未就绪时返回空串防闪变）。
+ * - [preferRemoteValue] = true（Hikarinagi 单值字段）：优先预填远端值，缺失时回落本地统计；
+ * - [preferRemoteValue] = false（未萌 NextMoe 跨应用聚合最大值）：远端聚合值仅用于展示，绝不自动预填
+ *   以免用户未编辑直接提交时把其它应用的聚合最大值复制成 Tyranor Next 自身上报，仅预填本地统计时长。
+ */
 internal fun preferredPlaytimeInputText(
     readReady: Boolean,
     remoteMinutes: Int?,
     localPlaytimeMinutes: Int?,
     maxMinutes: Int,
+    preferRemoteValue: Boolean = true,
 ): String {
     if (!readReady) return ""
-    return (remoteMinutes ?: localPlaytimeMinutes?.coerceAtMost(maxMinutes))?.toString().orEmpty()
+    val localClamped = localPlaytimeMinutes?.coerceAtMost(maxMinutes)
+    val preferred = if (preferRemoteValue) remoteMinutes ?: localClamped else localClamped
+    return preferred?.toString().orEmpty()
 }
 
 /** 纯映射（JVM 可测）：解析游玩时长整数分钟输入；仅接受 ASCII 数字，非法、小数、溢出或越界返回 null。 */
@@ -167,7 +175,15 @@ internal fun PlaytimeSyncDialog(
     val stateKey = "${game.uri}|$source|$boundId|$sessionEpoch"
 
     var inputText by rememberSaveable(stateKey) {
-        mutableStateOf(preferredPlaytimeInputText(canSubmit, remoteMinutes, localPlaytimeMinutes, maxMinutes))
+        mutableStateOf(
+            preferredPlaytimeInputText(
+                readReady = canSubmit,
+                remoteMinutes = remoteMinutes,
+                localPlaytimeMinutes = localPlaytimeMinutes,
+                maxMinutes = maxMinutes,
+                preferRemoteValue = !isNextMoe,
+            ),
+        )
     }
     var userEdited by rememberSaveable(stateKey) { mutableStateOf(false) }
     var showValidationError by rememberSaveable(stateKey) { mutableStateOf(false) }
@@ -175,14 +191,15 @@ internal fun PlaytimeSyncDialog(
     val latestWriting by rememberUpdatedState(writing)
     val latestCanSubmit by rememberUpdatedState(canSubmit)
 
-    // 用户尚未手动编辑且远端读回已确认可写时，同步最新远端/本地默认预填（加载或畸形期不闪变覆写）
-    LaunchedEffect(stateKey, canSubmit, remoteMinutes, localPlaytimeMinutes) {
+    // 用户尚未手动编辑且远端读回已确认可写时，同步默认预填（未萌不自动采用跨应用聚合最大值，仅用本地统计）
+    LaunchedEffect(stateKey, canSubmit, remoteMinutes, localPlaytimeMinutes, isNextMoe) {
         if (!userEdited && canSubmit) {
             inputText = preferredPlaytimeInputText(
                 readReady = true,
                 remoteMinutes = remoteMinutes,
                 localPlaytimeMinutes = localPlaytimeMinutes,
                 maxMinutes = maxMinutes,
+                preferRemoteValue = !isNextMoe,
             )
         }
     }

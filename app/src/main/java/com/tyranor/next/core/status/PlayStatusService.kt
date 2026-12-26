@@ -600,6 +600,8 @@ object PlayStatusService {
         val playtimeMinutes: Int? = null,
         /** true 表示 work_record 中存在非 null 的 playtime 子块但形态异常被降级忽略。 */
         val playtimeMalformed: Boolean = false,
+        /** false 表示尚未从 work-records 获得可确认时长（含时长子块畸形或降级走独立 work-states 读取）。 */
+        val playtimeConfirmed: Boolean = !playtimeMalformed,
     )
 
     data class BangumiStatus(
@@ -712,24 +714,79 @@ object PlayStatusService {
      * 无需额外 scope），一次请求同时返回游玩状态（`work_state`）与聚合游玩时长（`playtime`）。
      * 无记录时服务端返回 200 且对应块为 null；404 / 410 表示作品不存在、已合并或已删除，
      * 按 [PlayStatusError.NEXTMOE_SUBJECT_NOT_FOUND] 分档。
+     * 若合并接口返回服务端/响应形态故障（非离线 `status = 0`，且非 401/403/429/404 条目不存在），
+     * 自动降级读取独立五态接口 `GET /v2/me/work-states/{work_id}` 以恢复五态读写与 `completion` 透传，
+     * 同时标记 `playtimeConfirmed = false` 保持无时长证据下的上传禁用。
      */
     fun readNextMoeStatus(context: Context, workId: String): NextMoeStatus {
         return AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "READ", ::diagnosticFailureCode) {
             val id = workId.trim()
             require(id.isNotEmpty()) { "invalid nextmoe work id" }
             withTargetSerialLock(AppSettingsStore.COVER_SOURCE_NEXTMOE, id) {
-                val (json, token) = nextMoeRequestWithToken(
-                    context,
-                    "$NEXTMOE_WORK_RECORD_BASE${id.urlEncodePathSegment()}",
-                    method = "GET",
-                    treatNotFoundAsNull = false,
-                    recordAuthError = true,
-                )
-                val payload = json
-                    ?: throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "work record read non-json body")
-                finishNextMoeStatusRead(context, token, payload)
+                var primaryHttpStatus = -1
+                try {
+                    val (json, token) = nextMoeRequestWithToken(
+                        context,
+                        "$NEXTMOE_WORK_RECORD_BASE${id.urlEncodePathSegment()}",
+                        method = "GET",
+                        treatNotFoundAsNull = false,
+                        recordAuthError = true,
+                        onHttpStatus = { primaryHttpStatus = it },
+                    )
+                    val payload = json
+                        ?: throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "work record read non-json body")
+                    finishNextMoeStatusRead(context, token, payload)
+                } catch (e: PlayStatusException) {
+                    if (e.error != PlayStatusError.NEXTMOE_NETWORK || primaryHttpStatus <= 0) throw e
+                    readNextMoeWorkStateFallback(context, id, e)
+                }
             }
         }
+    }
+
+    private fun readNextMoeWorkStateFallback(
+        context: Context,
+        id: String,
+        primaryFailure: PlayStatusException,
+    ): NextMoeStatus {
+        val (json, token) = try {
+            nextMoeRequestWithToken(
+                context,
+                "$NEXTMOE_WORK_STATE_BASE${id.urlEncodePathSegment()}",
+                method = "GET",
+                treatNotFoundAsNull = true,
+                recordAuthError = true,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (fallbackFailure: PlayStatusException) {
+            throw if (fallbackFailure.error != PlayStatusError.NEXTMOE_NETWORK) fallbackFailure else primaryFailure
+        }
+        val parsed = if (json == null) {
+            NextMoeStatus(
+                exists = false,
+                state = null,
+                completion = null,
+                playtimeMinutes = null,
+                playtimeMalformed = false,
+                playtimeConfirmed = false,
+            )
+        } else {
+            parseNextMoeWorkState(json).copy(
+                playtimeMinutes = null,
+                playtimeMalformed = false,
+                playtimeConfirmed = false,
+            )
+        }
+        AppDiagnostics.record(
+            operation = AppDiagnosticOperation.PLAY_STATUS,
+            stage = "READ",
+            reason = "WORK_RECORDS_FALLBACK_WORK_STATES",
+            warning = true,
+        )
+        NextMoeAuthStore.clearLastErrorIfAccessTokenMatches(context, token)
+        NextMoeAuthStore.clearPermissionErrorIfAccessTokenMatches(context, token)
+        return parsed
     }
 
     internal fun finishNextMoeStatusRead(
@@ -1546,6 +1603,7 @@ object PlayStatusService {
         requireJsonBody: Boolean = true,
         allowNoContent204: Boolean = false,
         expectedSessionEpoch: Long? = null,
+        onHttpStatus: (Int) -> Unit = {},
     ): Pair<JSONObject?, String> {
         val activeToken = resolveOAuthRequestToken(
             expectedSessionEpoch = expectedSessionEpoch,
@@ -1572,6 +1630,7 @@ object PlayStatusService {
             body = body,
             headers = mapOf("Authorization" to "Bearer $activeToken"),
         )
+        onHttpStatus(result.status)
         logInfo("nextmoe $method ${url.substringAfter("/v2")} -> http ${result.status}")
         if (result.status == 401) {
             logWarn("nextmoe token rejected: http 401")
