@@ -477,8 +477,8 @@ class PlayStatusDialogUiTest {
 
         val wrapped = AppLocaleController.wrap(context)
         val malformedHint = wrapped.getString(R.string.game_playtime_remote_malformed_hint)
-        val submitLabel = wrapped.getString(R.string.game_playtime_sync_submit)
-        val clearLabel = wrapped.getString(R.string.game_playtime_nextmoe_clear)
+        val submitLabel = context.getString(R.string.game_playtime_sync_submit)
+        val clearLabel = context.getString(R.string.game_playtime_nextmoe_clear)
         // 未就绪时不展示异常提示
         composeRule.onNodeWithText(malformedHint).assertDoesNotExist()
 
@@ -619,9 +619,9 @@ class PlayStatusDialogUiTest {
             }
 
             val wrapped = AppLocaleController.wrap(context)
-            val hknGoing = wrapped.getString(R.string.play_status_hikarinagi_going)
-            val playtimeRowTitle = wrapped.getString(R.string.game_playtime_row_hikarinagi_title)
-            val unrecordedText = wrapped.getString(R.string.game_playtime_row_unrecorded)
+            val hknGoing = context.getString(R.string.play_status_hikarinagi_going)
+            val playtimeRowTitle = context.getString(R.string.game_playtime_row_hikarinagi_title)
+            val unrecordedText = context.getString(R.string.game_playtime_row_unrecorded)
             val errorText = wrapped.getString(R.string.play_error_hikarinagi_network)
 
             composeRule.waitUntil(5_000) {
@@ -633,7 +633,7 @@ class PlayStatusDialogUiTest {
             // 等待补读 GET 进入在途状态；此时重开选择弹窗，时长入口必须被锁定且不得伪装为「未记录」
             composeRule.waitUntil(5_000) { confirmGetStarted.count == 0L }
             composeRule.waitUntil(5_000) {
-                composeRule.onAllNodes(hasText(wrapped.getString(R.string.game_play_status_pick_title, "Hikarinagi")))
+                composeRule.onAllNodes(hasText(context.getString(R.string.game_play_status_pick_title, "Hikarinagi")))
                     .fetchSemanticsNodes().isEmpty()
             }
             composeRule.onNodeWithText("Hikarinagi").performClick()
@@ -709,10 +709,9 @@ class PlayStatusDialogUiTest {
             }
         }
 
-        val wrapped = AppLocaleController.wrap(context)
-        val nextmoeTitle = wrapped.getString(R.string.cover_source_nextmoe)
-        val nextmoePlaytimeRow = wrapped.getString(R.string.game_playtime_row_nextmoe_title)
-        val submitLabel = wrapped.getString(R.string.game_playtime_sync_submit)
+        val nextmoeTitle = context.getString(R.string.cover_source_nextmoe)
+        val nextmoePlaytimeRow = context.getString(R.string.game_playtime_row_nextmoe_title)
+        val submitLabel = context.getString(R.string.game_playtime_sync_submit)
 
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(hasText("12h", substring = true)).fetchSemanticsNodes().isNotEmpty()
@@ -747,6 +746,7 @@ class PlayStatusDialogUiTest {
         GameLibraryFacade.seedGamesForTest(listOf(game))
 
         val readCount = AtomicInteger(0)
+        val deleteCount = AtomicInteger(0)
         testHttpRoundTrip = { url, method, _, _ ->
             when {
                 url.contains("api.nextmoe.dev/v2/me/work-records/207379") && method == "GET" -> {
@@ -771,8 +771,10 @@ class PlayStatusDialogUiTest {
                         )
                     }
                 }
-                url.contains("api.nextmoe.dev/v2/me/playtimes/207379") && method == "DELETE" ->
+                url.contains("api.nextmoe.dev/v2/me/playtimes/207379") && method == "DELETE" -> {
+                    deleteCount.incrementAndGet()
                     HttpJsonResult(204, null)
+                }
                 else -> HttpJsonResult(404, null)
             }
         }
@@ -788,11 +790,12 @@ class PlayStatusDialogUiTest {
         }
 
         val wrapped = AppLocaleController.wrap(context)
-        val nextmoeTitle = wrapped.getString(R.string.cover_source_nextmoe)
-        val nextmoePlaytimeRow = wrapped.getString(R.string.game_playtime_row_nextmoe_title)
-        val submitLabel = wrapped.getString(R.string.game_playtime_sync_submit)
-        val clearLabel = wrapped.getString(R.string.game_playtime_nextmoe_clear)
-        val malformedHint = wrapped.getString(R.string.game_playtime_remote_malformed_hint)
+        val nextmoeTitle = context.getString(R.string.cover_source_nextmoe)
+        val nextmoePlaytimeRow = context.getString(R.string.game_playtime_row_nextmoe_title)
+        val submitLabel = context.getString(R.string.game_playtime_sync_submit)
+        val clearLabel = context.getString(R.string.game_playtime_nextmoe_clear)
+        val outerMalformedHint = context.getString(R.string.game_playtime_remote_malformed_hint)
+        val dialogMalformedHint = wrapped.getString(R.string.game_playtime_remote_malformed_hint)
         val remoteEmptyText = wrapped.getString(R.string.game_playtime_sync_remote_empty)
 
         composeRule.waitUntil(5_000) {
@@ -806,20 +809,22 @@ class PlayStatusDialogUiTest {
             composeRule.onAllNodes(hasText(clearLabel)).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText(clearLabel).performClick()
-
-        // 回读为畸形聚合后：外层展示格式异常提示与重试入口，进入时长弹窗仍保留清除入口但禁止上传覆盖
         composeRule.waitUntil(5_000) {
-            composeRule.onAllNodes(hasText(malformedHint)).fetchSemanticsNodes().isNotEmpty()
+            deleteCount.get() == 1 &&
+                composeRule.onAllNodes(hasText(outerMalformedHint)).fetchSemanticsNodes().isNotEmpty()
         }
+
+        // 回读为畸形聚合后：外层展示格式异常提示与重试入口，进入时长弹窗仍保留清除入口但禁止上传覆盖，且再次清除实际发起 DELETE
         composeRule.onNodeWithText(nextmoePlaytimeRow).performClick()
         composeRule.waitUntil(5_000) {
-            composeRule.onAllNodes(hasText(clearLabel)).fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodes(hasText(clearLabel)).fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodes(hasText(dialogMalformedHint)).fetchSemanticsNodes().isNotEmpty()
         }
-        assertTrue(
-            composeRule.onAllNodes(hasText(malformedHint)).fetchSemanticsNodes().size >= 2,
-        )
         composeRule.onNodeWithText(submitLabel).assertIsNotEnabled()
         composeRule.onNodeWithText(remoteEmptyText).assertDoesNotExist()
+        composeRule.onNodeWithText(clearLabel).performClick()
+        composeRule.waitUntil(5_000) { deleteCount.get() == 2 }
+        assertEquals(2, deleteCount.get())
     }
 
     @Test
@@ -883,10 +888,9 @@ class PlayStatusDialogUiTest {
             }
         }
 
-        val wrapped = AppLocaleController.wrap(context)
-        val playtimeRowTitle = wrapped.getString(R.string.game_playtime_row_hikarinagi_title)
-        val submitLabel = wrapped.getString(R.string.game_playtime_sync_submit)
-        val lockedSubtitle = wrapped.getString(R.string.game_playtime_confirm_reread_failed)
+        val playtimeRowTitle = context.getString(R.string.game_playtime_row_hikarinagi_title)
+        val submitLabel = context.getString(R.string.game_playtime_sync_submit)
+        val lockedSubtitle = context.getString(R.string.game_playtime_confirm_reread_failed)
 
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(hasText("6h", substring = true)).fetchSemanticsNodes().isNotEmpty()
