@@ -521,4 +521,53 @@ class PlayStatusWriteDecisionTest {
             ),
         )
     }
+
+    @Test
+    fun hikarinagiStatusWriteFallbackDistinguishesConfirmedEmptyFromNeverRead() {
+        // 初次 GET 尚未完成或失败（livePrevious == null）：绝不能把缺失的先前结果构造成 timeToFinishConfirmed = true
+        val neverRead = resolveHikarinagiStatusWriteFallback(livePrevious = null, preservedMinutes = null)
+        assertNull(neverRead.timeToFinishMinutes)
+        assertFalse(neverRead.timeToFinishConfirmed)
+
+        // 先前存在读结果但并发重试失败（livePrevious == null）：保留展示分钟但确认位必须为 false
+        val rereadFailed = resolveHikarinagiStatusWriteFallback(livePrevious = null, preservedMinutes = 360)
+        assertEquals(360, rereadFailed.timeToFinishMinutes)
+        assertFalse(rereadFailed.timeToFinishConfirmed)
+
+        // 已确认空值（livePrevious != null 且 timeToFinishConfirmed == true, minutes == null）：保留已确认空值
+        val confirmedEmpty = resolveHikarinagiStatusWriteFallback(
+            livePrevious = PlayStatusService.HikarinagiStatus(
+                exists = true,
+                status = HikarinagiStatuses.PLAN,
+                timeToFinishMinutes = null,
+                timeToFinishConfirmed = true,
+            ),
+            preservedMinutes = null,
+        )
+        assertNull(confirmedEmpty.timeToFinishMinutes)
+        assertTrue(confirmedEmpty.timeToFinishConfirmed)
+
+        // 先前 GET 返回畸形时长（timeToFinishConfirmed == false）：保留未确认门禁
+        val malformed = resolveHikarinagiStatusWriteFallback(
+            livePrevious = PlayStatusService.HikarinagiStatus(
+                exists = true,
+                status = HikarinagiStatuses.GOING,
+                timeToFinishMinutes = null,
+                timeToFinishConfirmed = false,
+            ),
+            preservedMinutes = null,
+        )
+        assertNull(malformed.timeToFinishMinutes)
+        assertFalse(malformed.timeToFinishConfirmed)
+
+        // 歧义写/删错误仅涵盖网络/响应解析失败与未知异常，明确拒绝类错误不触发多余回读
+        assertTrue(isAmbiguousPlaytimeMutationError(PlayStatusError.NEXTMOE_NETWORK))
+        assertTrue(isAmbiguousPlaytimeMutationError(PlayStatusError.HIKARINAGI_NETWORK))
+        assertTrue(isAmbiguousPlaytimeMutationError(PlayStatusError.UNKNOWN))
+        assertFalse(isAmbiguousPlaytimeMutationError(PlayStatusError.NEXTMOE_VALIDATION_FAILED))
+        assertFalse(isAmbiguousPlaytimeMutationError(PlayStatusError.NEXTMOE_RATE_LIMITED))
+        assertFalse(isAmbiguousPlaytimeMutationError(PlayStatusError.HIKARINAGI_VALIDATION_FAILED))
+        assertFalse(isAmbiguousPlaytimeMutationError(PlayStatusError.HIKARINAGI_TOKEN_PERMISSION))
+        assertFalse(isAmbiguousPlaytimeMutationError(PlayStatusError.AUTH_SESSION_CHANGED))
+    }
 }

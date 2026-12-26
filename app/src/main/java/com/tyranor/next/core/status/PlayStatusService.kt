@@ -34,6 +34,7 @@ import com.tyranor.next.core.net.vndbThrottle
 import com.tyranor.next.core.settings.AppSettingsStore
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.util.concurrent.locks.ReentrantLock
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -547,6 +548,39 @@ object PlayStatusService {
     /** Bangumi 无公开硬限流，但状态读写比搜索低频得多：独立串行节流保持温和。 */
     private val bangumiThrottle = RequestThrottle(1100L)
 
+    /**
+     * 按 `(source, subjectId)` 串行化单作品的远端读/写/删请求（公平 FIFO 锁 + 引用计数自动回收）：
+     * 即使弹窗因 Activity 重建被销毁、旧阻塞 HTTP 写入仍在 `Dispatchers.IO` 执行，新弹窗发起的
+     * 初次 GET 或后续 DELETE/PUT 也必须等待在途请求完成后才发出，避免旧 PUT 晚于新 DELETE 到达
+     * 服务端覆盖刚清除的时长，并保证重建后的初次读回看到写后的最终远端状态。
+     */
+    private class RefCountedTargetLock {
+        val lock = ReentrantLock(true)
+        var activeCount = 0
+    }
+
+    private val targetLocksGuard = Any()
+    private val targetLocks = mutableMapOf<String, RefCountedTargetLock>()
+
+    private inline fun <T> withTargetSerialLock(source: String, subjectId: String, block: () -> T): T {
+        val key = "$source:$subjectId"
+        val entry = synchronized(targetLocksGuard) {
+            targetLocks.getOrPut(key) { RefCountedTargetLock() }.also { it.activeCount++ }
+        }
+        entry.lock.lock()
+        try {
+            return block()
+        } finally {
+            entry.lock.unlock()
+            synchronized(targetLocksGuard) {
+                entry.activeCount--
+                if (entry.activeCount == 0 && targetLocks[key] === entry) {
+                    targetLocks.remove(key)
+                }
+            }
+        }
+    }
+
     data class HikarinagiStatus(
         /** false 表示远端尚未记录该条目（GET 返回 200 且 data 为 null）。 */
         val exists: Boolean,
@@ -646,13 +680,15 @@ object PlayStatusService {
         return AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "READ", ::diagnosticFailureCode) {
             val id = galgameId.trim()
             require(id.isNotEmpty()) { "invalid hikarinagi galgame id" }
-            val (json, token) = hikarinagiRequestWithToken(
-                context,
-                "$HIKARINAGI_RATE_GALGAME_BASE${id.urlEncodePathSegment()}",
-                method = "GET",
-                recordAuthError = true,
-            )
-            finishHikarinagiStatusRead(context, token, json)
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_HIKARINAGI, id) {
+                val (json, token) = hikarinagiRequestWithToken(
+                    context,
+                    "$HIKARINAGI_RATE_GALGAME_BASE${id.urlEncodePathSegment()}",
+                    method = "GET",
+                    recordAuthError = true,
+                )
+                finishHikarinagiStatusRead(context, token, json)
+            }
         }
     }
 
@@ -681,16 +717,18 @@ object PlayStatusService {
         return AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "READ", ::diagnosticFailureCode) {
             val id = workId.trim()
             require(id.isNotEmpty()) { "invalid nextmoe work id" }
-            val (json, token) = nextMoeRequestWithToken(
-                context,
-                "$NEXTMOE_WORK_RECORD_BASE${id.urlEncodePathSegment()}",
-                method = "GET",
-                treatNotFoundAsNull = false,
-                recordAuthError = true,
-            )
-            val payload = json
-                ?: throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "work record read non-json body")
-            finishNextMoeStatusRead(context, token, payload)
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_NEXTMOE, id) {
+                val (json, token) = nextMoeRequestWithToken(
+                    context,
+                    "$NEXTMOE_WORK_RECORD_BASE${id.urlEncodePathSegment()}",
+                    method = "GET",
+                    treatNotFoundAsNull = false,
+                    recordAuthError = true,
+                )
+                val payload = json
+                    ?: throw PlayStatusException(PlayStatusError.NEXTMOE_NETWORK, "work record read non-json body")
+                finishNextMoeStatusRead(context, token, payload)
+            }
         }
     }
 
@@ -742,41 +780,43 @@ object PlayStatusService {
         return AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "READ", ::diagnosticFailureCode) {
             val id = subjectId.trim()
             require(id.isNotEmpty()) { "invalid bangumi subject id" }
-            val userId = BangumiAuthStore.getUserId(context)
-            val storedUsername = BangumiAuthStore.getUsername(context)
-            // M2 整改（读回前置身份门）：身份是否解析以库内 username 形态判定（真实用户名 = 已
-            // 解析；数字 uid 占位/空白 = 未解析，通常因授权完成时 /v0/me 身份回查一次性失败）。
-            // 未解析且有可解析身份（username 或 uid）时先补一次身份回查（尽力而为，失败可重试）；
-            // 回查成功 → 落库真实用户名（或确认「未设用户名账号」的 uid 唯一合法形态），按正常
-            // 语义读回。身份完全无从解析（无 username 且无 uid）时不发网络请求，交由下方
-            // 未授权档前置拒绝（既有口径不变）。已解析身份不再回查，needsReauth 等授权态分档
-            // 不受本门影响（按既有令牌分档报错）。
-            var identityResolved = isBangumiIdentityResolved(storedUsername, userId)
-            if (!identityResolved && (storedUsername.isNotBlank() || userId > 0L)) {
-                identityResolved = BangumiAuthService.ensureIdentityLoadedForResult(context)
-            }
-            val username = resolveBangumiReadUsername(
-                BangumiAuthStore.getUsername(context),
-                userId,
-            ) ?: throw PlayStatusException(PlayStatusError.BANGUMI_AUTH_MISSING)
-            if (!identityResolved) {
-                // 身份仍未解析：不得以 uid 占位发起读回——对设有用户名的账号会按本仓自引的官方
-                // spec 恒 404，并被下方归一逻辑误报「未收藏」+ 双清（假自愈）。按明确的「身份
-                // 未解析」档挂起本次读回（不触碰授权态、下次读回可重试），消除假自愈。
-                throw PlayStatusException(
-                    PlayStatusError.BANGUMI_IDENTITY_UNRESOLVED,
-                    "bangumi identity unresolved (uid placeholder)",
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_BANGUMI, id) {
+                val userId = BangumiAuthStore.getUserId(context)
+                val storedUsername = BangumiAuthStore.getUsername(context)
+                // M2 整改（读回前置身份门）：身份是否解析以库内 username 形态判定（真实用户名 = 已
+                // 解析；数字 uid 占位/空白 = 未解析，通常因授权完成时 /v0/me 身份回查一次性失败）。
+                // 未解析且有可解析身份（username 或 uid）时先补一次身份回查（尽力而为，失败可重试）；
+                // 回查成功 → 落库真实用户名（或确认「未设用户名账号」的 uid 唯一合法形态），按正常
+                // 语义读回。身份完全无从解析（无 username 且无 uid）时不发网络请求，交由下方
+                // 未授权档前置拒绝（既有口径不变）。已解析身份不再回查，needsReauth 等授权态分档
+                // 不受本门影响（按既有令牌分档报错）。
+                var identityResolved = isBangumiIdentityResolved(storedUsername, userId)
+                if (!identityResolved && (storedUsername.isNotBlank() || userId > 0L)) {
+                    identityResolved = BangumiAuthService.ensureIdentityLoadedForResult(context)
+                }
+                val username = resolveBangumiReadUsername(
+                    BangumiAuthStore.getUsername(context),
+                    userId,
+                ) ?: throw PlayStatusException(PlayStatusError.BANGUMI_AUTH_MISSING)
+                if (!identityResolved) {
+                    // 身份仍未解析：不得以 uid 占位发起读回——对设有用户名的账号会按本仓自引的官方
+                    // spec 恒 404，并被下方归一逻辑误报「未收藏」+ 双清（假自愈）。按明确的「身份
+                    // 未解析」档挂起本次读回（不触碰授权态、下次读回可重试），消除假自愈。
+                    throw PlayStatusException(
+                        PlayStatusError.BANGUMI_IDENTITY_UNRESOLVED,
+                        "bangumi identity unresolved (uid placeholder)",
+                    )
+                }
+                val (json, token) = bangumiRequestWithToken(
+                    context,
+                    "$BANGUMI_USER_COLLECTION_READ_BASE${username.urlEncodePathSegment()}/collections/${id.urlEncodePathSegment()}",
+                    method = "GET",
+                    treatJsonNotFoundAsNull = true,
+                    requireJsonBody = true,
+                    recordPermissionError = true,
                 )
+                finishBangumiStatusRead(context, token, json)
             }
-            val (json, token) = bangumiRequestWithToken(
-                context,
-                "$BANGUMI_USER_COLLECTION_READ_BASE${username.urlEncodePathSegment()}/collections/${id.urlEncodePathSegment()}",
-                method = "GET",
-                treatJsonNotFoundAsNull = true,
-                requireJsonBody = true,
-                recordPermissionError = true,
-            )
-            finishBangumiStatusRead(context, token, json)
         }
     }
 
@@ -800,42 +840,44 @@ object PlayStatusService {
         return AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "READ", ::diagnosticFailureCode) {
             val id = vnId.trim()
             require(id.isNotEmpty()) { "invalid vndb vn id" }
-            val auth = vndbAuth(context) ?: throw PlayStatusException(PlayStatusError.VNDB_AUTH_MISSING)
-            vndbPreRequestBlockedError(auth.lastError)?.let { throw PlayStatusException(it) }
-            val body = JSONObject()
-                .put("user", auth.userId)
-                .put("filters", JSONArray().put("id").put("=").put(id))
-                .put("fields", "id,labels.id")
-                .put("results", 1)
-            vndbThrottle.await()
-            val result = httpJsonResult(
-                "$VNDB_ENDPOINT/ulist",
-                method = "POST",
-                body = body.toString(),
-                headers = vndbHeaders(auth.token),
-            )
-            logInfo("vndb POST /ulist ($id) -> http ${result.status}")
-            if (result.status == 401 || result.status == 403) {
-                logWarn("vndb ulist read rejected: http ${result.status}")
-                // 记录失败原因但保留 token（403 = 权限不足、401 = 失效，均可重新粘贴修复，
-                // 不自动清除授权——实测反馈：权限错误不应表现为「解绑」）
-                VndbAuthStore.markLastErrorIfTokenMatches(
-                    context,
-                    auth.token,
-                    if (result.status == 403) VndbAuthError.PERMISSION.name else VndbAuthError.TOKEN_INVALID.name,
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_VNDB, id) {
+                val auth = vndbAuth(context) ?: throw PlayStatusException(PlayStatusError.VNDB_AUTH_MISSING)
+                vndbPreRequestBlockedError(auth.lastError)?.let { throw PlayStatusException(it) }
+                val body = JSONObject()
+                    .put("user", auth.userId)
+                    .put("filters", JSONArray().put("id").put("=").put(id))
+                    .put("fields", "id,labels.id")
+                    .put("results", 1)
+                vndbThrottle.await()
+                val result = httpJsonResult(
+                    "$VNDB_ENDPOINT/ulist",
+                    method = "POST",
+                    body = body.toString(),
+                    headers = vndbHeaders(auth.token),
                 )
-                throw PlayStatusException(
-                    if (result.status == 403) PlayStatusError.VNDB_TOKEN_PERMISSION else PlayStatusError.VNDB_TOKEN_INVALID,
-                )
-            }
-            if (result.status !in 200..299) {
-                logWarn("vndb ulist read failed: http ${result.status}")
-                throw PlayStatusException(PlayStatusError.VNDB_NETWORK, "ulist read status=${result.status}")
-            }
-            // 2xx 非 JSON 体按网络档抛出，不误报「未在列表」；解析收敛到纯函数（JVM 可测）
-            parseVndbUlistStatus(result.json, id).also {
-                // 读取成功：清除历史失败标记，设置页恢复「已授权」显示
-                VndbAuthStore.markLastErrorIfTokenMatches(context, auth.token, "")
+                logInfo("vndb POST /ulist ($id) -> http ${result.status}")
+                if (result.status == 401 || result.status == 403) {
+                    logWarn("vndb ulist read rejected: http ${result.status}")
+                    // 记录失败原因但保留 token（403 = 权限不足、401 = 失效，均可重新粘贴修复，
+                    // 不自动清除授权——实测反馈：权限错误不应表现为「解绑」）
+                    VndbAuthStore.markLastErrorIfTokenMatches(
+                        context,
+                        auth.token,
+                        if (result.status == 403) VndbAuthError.PERMISSION.name else VndbAuthError.TOKEN_INVALID.name,
+                    )
+                    throw PlayStatusException(
+                        if (result.status == 403) PlayStatusError.VNDB_TOKEN_PERMISSION else PlayStatusError.VNDB_TOKEN_INVALID,
+                    )
+                }
+                if (result.status !in 200..299) {
+                    logWarn("vndb ulist read failed: http ${result.status}")
+                    throw PlayStatusException(PlayStatusError.VNDB_NETWORK, "ulist read status=${result.status}")
+                }
+                // 2xx 非 JSON 体按网络档抛出，不误报「未在列表」；解析收敛到纯函数（JVM 可测）
+                parseVndbUlistStatus(result.json, id).also {
+                    // 读取成功：清除历史失败标记，设置页恢复「已授权」显示
+                    VndbAuthStore.markLastErrorIfTokenMatches(context, auth.token, "")
+                }
             }
         }
     }
@@ -882,21 +924,23 @@ object PlayStatusService {
             require(isHikarinagiStatus(status)) { "invalid hikarinagi status: $status" }
             val id = galgameId.trim()
             require(id.isNotEmpty()) { "invalid hikarinagi galgame id" }
-            val json = hikarinagiRequest(
-                context,
-                "$HIKARINAGI_RATE_GALGAME_BASE${id.urlEncodePathSegment()}",
-                method = "PUT",
-                body = JSONObject().put("status", status).toString(),
-                recordAuthError = false,
-                expectedSessionEpoch = expectedSessionEpoch,
-            )
-            if (!json.optBoolean("success", false)) {
-                throw PlayStatusException(
-                    hikarinagiFailedResponseError(200, json),
-                    "rate write invalid response",
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_HIKARINAGI, id) {
+                val json = hikarinagiRequest(
+                    context,
+                    "$HIKARINAGI_RATE_GALGAME_BASE${id.urlEncodePathSegment()}",
+                    method = "PUT",
+                    body = JSONObject().put("status", status).toString(),
+                    recordAuthError = false,
+                    expectedSessionEpoch = expectedSessionEpoch,
                 )
+                if (!json.optBoolean("success", false)) {
+                    throw PlayStatusException(
+                        hikarinagiFailedResponseError(200, json),
+                        "rate write invalid response",
+                    )
+                }
+                parseHikarinagiConfirmedWriteData(json)
             }
-            parseHikarinagiConfirmedWriteData(json)
         }
     }
 
@@ -920,32 +964,34 @@ object PlayStatusService {
             }
             val id = galgameId.trim()
             require(id.isNotEmpty()) { "invalid hikarinagi galgame id" }
-            val json = hikarinagiRequest(
-                context,
-                "$HIKARINAGI_RATE_GALGAME_BASE${id.urlEncodePathSegment()}",
-                method = "PUT",
-                body = buildHikarinagiPutPlaytimeBody(minutes),
-                recordAuthError = false,
-                expectedSessionEpoch = expectedSessionEpoch,
-            )
-            if (!json.optBoolean("success", false)) {
-                throw PlayStatusException(
-                    hikarinagiFailedResponseError(200, json),
-                    "rate playtime write invalid response",
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_HIKARINAGI, id) {
+                val json = hikarinagiRequest(
+                    context,
+                    "$HIKARINAGI_RATE_GALGAME_BASE${id.urlEncodePathSegment()}",
+                    method = "PUT",
+                    body = buildHikarinagiPutPlaytimeBody(minutes),
+                    recordAuthError = false,
+                    expectedSessionEpoch = expectedSessionEpoch,
                 )
-            }
-            parseHikarinagiConfirmedWriteData(json) ?: if (json.optJSONObject("data") != null) {
-                parseHikarinagiRateStatus(json).copy(
-                    timeToFinishMinutes = null,
-                    timeToFinishConfirmed = false,
-                )
-            } else {
-                HikarinagiStatus(
-                    exists = true,
-                    status = null,
-                    timeToFinishMinutes = null,
-                    timeToFinishConfirmed = false,
-                )
+                if (!json.optBoolean("success", false)) {
+                    throw PlayStatusException(
+                        hikarinagiFailedResponseError(200, json),
+                        "rate playtime write invalid response",
+                    )
+                }
+                parseHikarinagiConfirmedWriteData(json) ?: if (json.optJSONObject("data") != null) {
+                    parseHikarinagiRateStatus(json).copy(
+                        timeToFinishMinutes = null,
+                        timeToFinishConfirmed = false,
+                    )
+                } else {
+                    HikarinagiStatus(
+                        exists = true,
+                        status = null,
+                        timeToFinishMinutes = null,
+                        timeToFinishConfirmed = false,
+                    )
+                }
             }
         }
     }
@@ -966,16 +1012,18 @@ object PlayStatusService {
             require(isNextMoeWorkState(state)) { "invalid nextmoe work state: $state" }
             val id = workId.trim()
             require(id.isNotEmpty()) { "invalid nextmoe work id" }
-            nextMoeRequestWithToken(
-                context,
-                "$NEXTMOE_WORK_STATE_BASE${id.urlEncodePathSegment()}",
-                method = "PUT",
-                body = buildNextMoePutWorkStateBody(state, preservedCompletion),
-                treatNotFoundAsNull = false,
-                recordAuthError = false,
-                requireJsonBody = false,
-                expectedSessionEpoch = expectedSessionEpoch,
-            )
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_NEXTMOE, id) {
+                nextMoeRequestWithToken(
+                    context,
+                    "$NEXTMOE_WORK_STATE_BASE${id.urlEncodePathSegment()}",
+                    method = "PUT",
+                    body = buildNextMoePutWorkStateBody(state, preservedCompletion),
+                    treatNotFoundAsNull = false,
+                    recordAuthError = false,
+                    requireJsonBody = false,
+                    expectedSessionEpoch = expectedSessionEpoch,
+                )
+            }
         }
     }
 
@@ -996,18 +1044,20 @@ object PlayStatusService {
             }
             val id = workId.trim()
             require(id.isNotEmpty()) { "invalid nextmoe work id" }
-            val (json, _) = nextMoeRequestWithToken(
-                context,
-                "$NEXTMOE_PLAYTIME_BASE${id.urlEncodePathSegment()}",
-                method = "PUT",
-                body = buildNextMoePutPlaytimeBody(minutes),
-                treatNotFoundAsNull = false,
-                recordAuthError = false,
-                requireJsonBody = true,
-                allowNoContent204 = true,
-                expectedSessionEpoch = expectedSessionEpoch,
-            )
-            if (json == null) minutes else parseNextMoePlaytimeMinutes(json)
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_NEXTMOE, id) {
+                val (json, _) = nextMoeRequestWithToken(
+                    context,
+                    "$NEXTMOE_PLAYTIME_BASE${id.urlEncodePathSegment()}",
+                    method = "PUT",
+                    body = buildNextMoePutPlaytimeBody(minutes),
+                    treatNotFoundAsNull = false,
+                    recordAuthError = false,
+                    requireJsonBody = true,
+                    allowNoContent204 = true,
+                    expectedSessionEpoch = expectedSessionEpoch,
+                )
+                if (json == null) minutes else parseNextMoePlaytimeMinutes(json)
+            }
         }
     }
 
@@ -1025,16 +1075,18 @@ object PlayStatusService {
         AppDiagnostics.observeFailure(AppDiagnosticOperation.PLAY_STATUS, "DELETE_PLAYTIME", ::diagnosticFailureCode) {
             val id = workId.trim()
             require(id.isNotEmpty()) { "invalid nextmoe work id" }
-            nextMoeRequestWithToken(
-                context,
-                "$NEXTMOE_PLAYTIME_BASE${id.urlEncodePathSegment()}",
-                method = "DELETE",
-                treatNotFoundAsNull = true,
-                recordAuthError = false,
-                requireJsonBody = true,
-                allowNoContent204 = true,
-                expectedSessionEpoch = expectedSessionEpoch,
-            )
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_NEXTMOE, id) {
+                nextMoeRequestWithToken(
+                    context,
+                    "$NEXTMOE_PLAYTIME_BASE${id.urlEncodePathSegment()}",
+                    method = "DELETE",
+                    treatNotFoundAsNull = true,
+                    recordAuthError = false,
+                    requireJsonBody = true,
+                    allowNoContent204 = true,
+                    expectedSessionEpoch = expectedSessionEpoch,
+                )
+            }
         }
     }
 
@@ -1056,13 +1108,15 @@ object PlayStatusService {
             // 空绑定 id 前置防御（与 Hikarinagi 写路径同口径）：UI 已按绑定态放行，此处兜底
             val id = subjectId.trim()
             require(id.isNotEmpty()) { "invalid bangumi subject id" }
-            bangumiRequest(
-                context,
-                "$BANGUMI_COLLECTION_BASE${id.urlEncodePathSegment()}",
-                method = "POST",
-                body = JSONObject().put("type", type).toString(),
-                expectedSessionEpoch = expectedSessionEpoch,
-            )
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_BANGUMI, id) {
+                bangumiRequest(
+                    context,
+                    "$BANGUMI_COLLECTION_BASE${id.urlEncodePathSegment()}",
+                    method = "POST",
+                    body = JSONObject().put("type", type).toString(),
+                    expectedSessionEpoch = expectedSessionEpoch,
+                )
+            }
         }
     }
 
@@ -1083,42 +1137,44 @@ object PlayStatusService {
             // 空绑定 id 前置防御（与 Hikarinagi 写路径同口径）：UI 已按绑定态放行，此处兜底
             val id = vnId.trim()
             require(id.isNotEmpty()) { "invalid vndb vn id" }
-            if (expectedSessionEpoch != null && VndbAuthStore.sessionEpoch.value != expectedSessionEpoch) {
-                throw PlayStatusException(PlayStatusError.AUTH_SESSION_CHANGED)
-            }
-            val auth = vndbAuth(context) ?: throw PlayStatusException(PlayStatusError.VNDB_AUTH_MISSING)
-            vndbPreRequestBlockedError(auth.lastError)?.let { throw PlayStatusException(it) }
-            val body = JSONObject()
-                .put("labels_set", JSONArray().put(label))
-                .put(
-                    "labels_unset",
-                    JSONArray().apply { vndbLabelsToUnset(label).forEach { put(it) } },
+            withTargetSerialLock(AppSettingsStore.COVER_SOURCE_VNDB, id) {
+                if (expectedSessionEpoch != null && VndbAuthStore.sessionEpoch.value != expectedSessionEpoch) {
+                    throw PlayStatusException(PlayStatusError.AUTH_SESSION_CHANGED)
+                }
+                val auth = vndbAuth(context) ?: throw PlayStatusException(PlayStatusError.VNDB_AUTH_MISSING)
+                vndbPreRequestBlockedError(auth.lastError)?.let { throw PlayStatusException(it) }
+                val body = JSONObject()
+                    .put("labels_set", JSONArray().put(label))
+                    .put(
+                        "labels_unset",
+                        JSONArray().apply { vndbLabelsToUnset(label).forEach { put(it) } },
+                    )
+                vndbThrottle.await()
+                // 发送前在同一 storeLock 内复核会话代次与读取 token，防止节流等待期间换号/登出导致串写新账号
+                val activeToken = if (expectedSessionEpoch != null) {
+                    VndbAuthStore.readTokenIfSessionMatches(context, expectedSessionEpoch)
+                        ?: throw PlayStatusException(PlayStatusError.AUTH_SESSION_CHANGED)
+                } else {
+                    auth.token
+                }
+                val result = httpJsonResult(
+                    "$VNDB_ENDPOINT/ulist/${id.urlEncodePathSegment()}",
+                    method = "PATCH",
+                    body = body.toString(),
+                    headers = vndbHeaders(activeToken),
                 )
-            vndbThrottle.await()
-            // 发送前在同一 storeLock 内复核会话代次与读取 token，防止节流等待期间换号/登出导致串写新账号
-            val activeToken = if (expectedSessionEpoch != null) {
-                VndbAuthStore.readTokenIfSessionMatches(context, expectedSessionEpoch)
-                    ?: throw PlayStatusException(PlayStatusError.AUTH_SESSION_CHANGED)
-            } else {
-                auth.token
-            }
-            val result = httpJsonResult(
-                "$VNDB_ENDPOINT/ulist/${id.urlEncodePathSegment()}",
-                method = "PATCH",
-                body = body.toString(),
-                headers = vndbHeaders(activeToken),
-            )
-            logInfo("vndb PATCH /ulist/$id -> http ${result.status}")
-            if (result.status == 401 || result.status == 403) {
-                logWarn("vndb ulist write rejected: http ${result.status} (vn=$id label=$label)")
-                // 写入失败不改变授权态，仅抛出错误由 UI 反馈
-                throw PlayStatusException(
-                    if (result.status == 403) PlayStatusError.VNDB_TOKEN_PERMISSION else PlayStatusError.VNDB_TOKEN_INVALID,
-                )
-            }
-            if (result.status !in 200..299) {
-                logWarn("vndb ulist write failed: http ${result.status} (vn=$id label=$label)")
-                throw PlayStatusException(PlayStatusError.VNDB_NETWORK, "ulist patch status=${result.status}")
+                logInfo("vndb PATCH /ulist/$id -> http ${result.status}")
+                if (result.status == 401 || result.status == 403) {
+                    logWarn("vndb ulist write rejected: http ${result.status} (vn=$id label=$label)")
+                    // 写入失败不改变授权态，仅抛出错误由 UI 反馈
+                    throw PlayStatusException(
+                        if (result.status == 403) PlayStatusError.VNDB_TOKEN_PERMISSION else PlayStatusError.VNDB_TOKEN_INVALID,
+                    )
+                }
+                if (result.status !in 200..299) {
+                    logWarn("vndb ulist write failed: http ${result.status} (vn=$id label=$label)")
+                    throw PlayStatusException(PlayStatusError.VNDB_NETWORK, "ulist patch status=${result.status}")
+                }
             }
         }
     }

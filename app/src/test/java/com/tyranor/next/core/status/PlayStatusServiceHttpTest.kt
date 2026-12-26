@@ -15,7 +15,11 @@ import com.tyranor.next.core.net.HttpJsonResult
 import com.tyranor.next.core.net.testHttpRoundTrip
 import com.tyranor.next.testing.AuthAndCoverTestStubsRule
 import com.tyranor.next.testing.InMemoryPreferencesContext
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -1010,5 +1014,117 @@ class PlayStatusServiceHttpTest {
             PlayStatusService.deleteNextMoePlaytime(context, "207379")
         }
         assertSame(cancelled, nmDeleteFailure)
+    }
+
+    @Test
+    fun sameTargetRemoteOperationsSerializeAcrossThreadsWhileDifferentTargetsStayConcurrent() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(NextMoeAuthStore.saveTokens(context, "nm_valid", "nm_refresh", future))
+        assertTrue(HikarinagiAuthStore.saveTokens(context, "hkn_valid", "hkn_refresh", future))
+
+        val events = Collections.synchronizedList(mutableListOf<String>())
+        val putEntered = CountDownLatch(1)
+        val allowPutFinish = CountDownLatch(1)
+        val otherWorkEntered = CountDownLatch(1)
+        val sameTargetActive = AtomicInteger(0)
+        val overlapDetected = AtomicInteger(0)
+
+        testHttpRoundTrip = { url, method, _, _ ->
+            when {
+                url.endsWith("/v2/me/playtimes/207379") && method == "PUT" -> {
+                    if (sameTargetActive.incrementAndGet() > 1) overlapDetected.incrementAndGet()
+                    events.add("put_start")
+                    putEntered.countDown()
+                    assertTrue(allowPutFinish.await(5, TimeUnit.SECONDS))
+                    events.add("put_end")
+                    sameTargetActive.decrementAndGet()
+                    HttpJsonResult(200, JSONObject().put("object", "playtime").put("minutes", 600))
+                }
+                url.endsWith("/v2/me/work-records/207379") && method == "GET" -> {
+                    if (sameTargetActive.incrementAndGet() > 1) overlapDetected.incrementAndGet()
+                    events.add("get_start")
+                    events.add("get_end")
+                    sameTargetActive.decrementAndGet()
+                    HttpJsonResult(
+                        200,
+                        JSONObject()
+                            .put("object", "work_record")
+                            .put("work_state", JSONObject().put("state", "doing"))
+                            .put("playtime", JSONObject().put("minutes", 600)),
+                    )
+                }
+                url.endsWith("/v2/me/playtimes/207379") && method == "DELETE" -> {
+                    if (sameTargetActive.incrementAndGet() > 1) overlapDetected.incrementAndGet()
+                    events.add("delete_start")
+                    events.add("delete_end")
+                    sameTargetActive.decrementAndGet()
+                    HttpJsonResult(204, null)
+                }
+                url.endsWith("/v2/me/work-records/999999") && method == "GET" -> {
+                    otherWorkEntered.countDown()
+                    HttpJsonResult(
+                        200,
+                        JSONObject()
+                            .put("object", "work_record")
+                            .put("work_state", JSONObject().put("state", "wish"))
+                            .put("playtime", JSONObject.NULL),
+                    )
+                }
+                else -> HttpJsonResult(404, null)
+            }
+        }
+
+        val failure = AtomicReference<Throwable?>(null)
+        val putThread = Thread {
+            runCatching { PlayStatusService.writeNextMoePlaytime(context, "207379", 600) }
+                .onFailure { failure.compareAndSet(null, it) }
+        }
+        putThread.start()
+        assertTrue(putEntered.await(5, TimeUnit.SECONDS))
+
+        // 不同作品 ID 的读取不得被同一来源的其它作品阻塞
+        val otherThread = Thread {
+            runCatching { PlayStatusService.readNextMoeStatus(context, "999999") }
+                .onFailure { failure.compareAndSet(null, it) }
+        }
+        otherThread.start()
+        assertTrue(otherWorkEntered.await(5, TimeUnit.SECONDS))
+        otherThread.join(5_000)
+
+        // 同一作品的 GET 与 DELETE 必须严格排在在途 PUT 完成之后，杜绝并发重排
+        val getThread = Thread {
+            runCatching { PlayStatusService.readNextMoeStatus(context, "207379") }
+                .onFailure { failure.compareAndSet(null, it) }
+        }
+        val deleteThread = Thread {
+            runCatching { PlayStatusService.deleteNextMoePlaytime(context, "207379") }
+                .onFailure { failure.compareAndSet(null, it) }
+        }
+        getThread.start()
+        deleteThread.start()
+        // 等待两个等待线程进入锁队列，确认在 PUT 放行前均未发出 HTTP 请求
+        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while ((getThread.state != Thread.State.WAITING || deleteThread.state != Thread.State.WAITING) &&
+            System.nanoTime() < waitDeadline
+        ) {
+            Thread.sleep(10)
+        }
+        assertEquals(listOf("put_start"), events.toList())
+
+        allowPutFinish.countDown()
+        putThread.join(5_000)
+        getThread.join(5_000)
+        deleteThread.join(5_000)
+
+        assertNull(failure.get())
+        assertEquals(0, overlapDetected.get())
+        assertEquals("put_start", events[0])
+        assertEquals("put_end", events[1])
+        assertEquals(6, events.size)
+        // 验证每个操作均完整闭环（start 紧接同操作 end），不存在交错执行
+        assertTrue(
+            (events[2] == "get_start" && events[3] == "get_end" && events[4] == "delete_start" && events[5] == "delete_end") ||
+                (events[2] == "delete_start" && events[3] == "delete_end" && events[4] == "get_start" && events[5] == "get_end"),
+        )
     }
 }

@@ -469,7 +469,6 @@ internal fun PlayStatusDialog(
         game.uri,
         game.nextmoeId,
         nextmoeSessionEpoch,
-        isPlaytimeConfirmed = { !it.playtimeMalformed },
     ) { id ->
         PlayStatusService.readNextMoeStatus(context, id)
     }
@@ -559,6 +558,8 @@ internal fun PlayStatusDialog(
         performIo: (boundId: String, sessionEpoch: Long) -> R,
         onApplied: (decision: PlayStatusWriteDecision, result: R) -> Unit,
         onSuperseded: () -> Unit,
+        invalidateCacheOnAmbiguousFailure: Boolean = false,
+        onFailure: (decision: PlayStatusWriteDecision, error: PlayStatusError) -> Unit = { _, _ -> },
     ) {
         if (writingSource != null) return
         val currentGame = latestGame
@@ -588,7 +589,12 @@ internal fun PlayStatusDialog(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (t: Throwable) {
-                        Result.failure(PlayStatusException(t.playStatusError()))
+                        val error = t.playStatusError()
+                        // 时长写/删若在响应畸形或网络超时处失败，远端可能已提交：立即失效抽屉摘要缓存防残留旧值
+                        if (invalidateCacheOnAmbiguousFailure && isAmbiguousPlaytimeMutationError(error)) {
+                            PlayStatusSummaryCache.invalidate(targetUri)
+                        }
+                        Result.failure(PlayStatusException(error))
                     }
                 }
             } finally {
@@ -611,6 +617,15 @@ internal fun PlayStatusDialog(
                 }
             } else {
                 val error = (outcome.exceptionOrNull() as? PlayStatusException)?.error ?: PlayStatusError.UNKNOWN
+                val decision = evaluatePlayStatusWriteDecision(
+                    source = source,
+                    targetUri = targetUri,
+                    boundId = boundId,
+                    sourceSessionEpoch = sourceSessionEpoch,
+                    sourceCredentialEpoch = sourceCredentialEpoch,
+                    latestGame = latestGame,
+                )
+                onFailure(decision, error)
                 val toastDuration = when (error) {
                     PlayStatusError.HIKARINAGI_RATE_LIMITED,
                     PlayStatusError.HIKARINAGI_VALIDATION_FAILED,
@@ -659,11 +674,6 @@ internal fun PlayStatusDialog(
             hikarinagiState.result?.getOrNull()?.timeToFinishMinutes
         } else {
             null
-        }
-        val preservedHikarinagiConfirmed = if (source == AppSettingsStore.COVER_SOURCE_HIKARINAGI) {
-            hikarinagiState.result?.getOrNull()?.timeToFinishConfirmed ?: true
-        } else {
-            true
         }
         launchSourceMutation<PlayStatusService.HikarinagiStatus?>(
             source = source,
@@ -716,16 +726,10 @@ internal fun PlayStatusDialog(
                     }
                     AppSettingsStore.COVER_SOURCE_HIKARINAGI -> {
                         val livePrevious = hikarinagiState.result?.getOrNull()
-                        val fallbackMinutes = if (hikarinagiState.result?.isSuccess == true) {
-                            livePrevious?.timeToFinishMinutes
-                        } else {
-                            preservedHikarinagiMinutes
-                        }
-                        val fallbackConfirmed = if (hikarinagiState.result?.isSuccess == true) {
-                            livePrevious?.timeToFinishConfirmed ?: false
-                        } else {
-                            preservedHikarinagiConfirmed
-                        }
+                        val fallback = resolveHikarinagiStatusWriteFallback(
+                            livePrevious = livePrevious,
+                            preservedMinutes = preservedHikarinagiMinutes,
+                        )
                         val carryReread = hikarinagiState.pendingConfirmReread
                         val carryBlockPlaytime = hikarinagiState.awaitingPlaytimeConfirm
                         ++hikarinagiState.opEpoch
@@ -751,14 +755,15 @@ internal fun PlayStatusDialog(
                                 PlayStatusService.HikarinagiStatus(
                                     exists = true,
                                     status = code,
-                                    timeToFinishMinutes = fallbackMinutes,
-                                    timeToFinishConfirmed = fallbackConfirmed,
+                                    timeToFinishMinutes = fallback.timeToFinishMinutes,
+                                    timeToFinishConfirmed = fallback.timeToFinishConfirmed,
                                 ),
                             )
-                            if (livePrevious == null || !fallbackConfirmed || carryReread || decision.triggerHikarinagiReread) {
-                                // 初始读回未完成、既有耗时未确认、在途确认回读被本写入作废或发生令牌轮换：承接补发确认回读
+                            if (livePrevious == null || !fallback.timeToFinishConfirmed || carryReread || decision.triggerHikarinagiReread) {
+                                // 初始读回未完成/失败、既有耗时未确认、在途确认回读被本写入作废或发生令牌轮换：
+                                // 补发确认回读，且在未获时长证据前锁住时长入口，不把未知时长当作已确认空值
                                 hikarinagiState.scheduleConfirmReread(
-                                    blockPlaytimeUntilConfirmed = carryBlockPlaytime || !fallbackConfirmed,
+                                    blockPlaytimeUntilConfirmed = carryBlockPlaytime || !fallback.timeToFinishConfirmed,
                                 )
                             }
                         }
@@ -934,6 +939,21 @@ internal fun PlayStatusDialog(
                 ).show()
             },
             onSuperseded = { closePlaytimeDialog() },
+            invalidateCacheOnAmbiguousFailure = true,
+            onFailure = { decision, error ->
+                if (decision.applyOptimisticResult && isAmbiguousPlaytimeMutationError(error)) {
+                    when (source) {
+                        AppSettingsStore.COVER_SOURCE_HIKARINAGI -> {
+                            ++hikarinagiState.opEpoch
+                            hikarinagiState.scheduleConfirmReread(blockPlaytimeUntilConfirmed = true)
+                        }
+                        AppSettingsStore.COVER_SOURCE_NEXTMOE -> {
+                            ++nextmoeState.opEpoch
+                            nextmoeState.scheduleConfirmReread(blockPlaytimeUntilConfirmed = true)
+                        }
+                    }
+                }
+            },
         )
     }
 
@@ -965,6 +985,13 @@ internal fun PlayStatusDialog(
                 ).show()
             },
             onSuperseded = { closePlaytimeDialog() },
+            invalidateCacheOnAmbiguousFailure = true,
+            onFailure = { decision, error ->
+                if (decision.applyOptimisticResult && isAmbiguousPlaytimeMutationError(error)) {
+                    ++nextmoeState.opEpoch
+                    nextmoeState.scheduleConfirmReread(blockPlaytimeUntilConfirmed = true)
+                }
+            },
         )
     }
 
@@ -1103,8 +1130,9 @@ internal fun PlayStatusDialog(
                 when {
                     result == null -> PlaytimeRemoteReadState.Loading
                     result.isFailure -> PlaytimeRemoteReadState.Failed(hikarinagiStatusLine(context, game.hikarinagiId, result))
-                    hikarinagiState.awaitingPlaytimeConfirm -> PlaytimeRemoteReadState.Loading
-                    result.getOrNull()?.timeToFinishConfirmed != true ->
+                    hikarinagiState.awaitingPlaytimeConfirm && hikarinagiState.pendingConfirmReread ->
+                        PlaytimeRemoteReadState.Loading
+                    hikarinagiState.awaitingPlaytimeConfirm || result.getOrNull()?.timeToFinishConfirmed != true ->
                         PlaytimeRemoteReadState.Failed(
                             AppLocaleController.wrap(context).getString(R.string.game_playtime_confirm_reread_failed),
                         )
@@ -1116,7 +1144,12 @@ internal fun PlayStatusDialog(
                 when {
                     result == null -> PlaytimeRemoteReadState.Loading
                     result.isFailure -> PlaytimeRemoteReadState.Failed(nextmoeStatusLine(context, game.nextmoeId, result))
-                    nextmoeState.awaitingPlaytimeConfirm -> PlaytimeRemoteReadState.Loading
+                    nextmoeState.awaitingPlaytimeConfirm && nextmoeState.pendingConfirmReread ->
+                        PlaytimeRemoteReadState.Loading
+                    nextmoeState.awaitingPlaytimeConfirm ->
+                        PlaytimeRemoteReadState.Failed(
+                            AppLocaleController.wrap(context).getString(R.string.game_playtime_confirm_reread_failed),
+                        )
                     else -> PlaytimeRemoteReadState.Ready(result.getOrNull()?.playtimeMinutes)
                 }
             }
@@ -1260,9 +1293,11 @@ private fun PlayStatusPickHost(
         hikarinagiResult?.getOrNull()?.let { !it.timeToFinishConfirmed } == true
     val nextmoePlaytimeMalformed = source == AppSettingsStore.COVER_SOURCE_NEXTMOE &&
         nextmoeResult?.getOrNull()?.playtimeMalformed == true
-    val playtimeUnconfirmedRetryable = (playtimeAwaitingConfirm && !playtimePendingReread) ||
-        hikarinagiPlaytimeUnconfirmed ||
-        nextmoePlaytimeMalformed
+    val playtimeUnconfirmedRetryable = !playtimePendingReread && (
+        playtimeAwaitingConfirm ||
+            hikarinagiPlaytimeUnconfirmed ||
+            nextmoePlaytimeMalformed
+        )
     val playtimeRetrying = playtimeReading && playtimeUnconfirmedRetryable
     val playtimeReadReady = playtimeReadResult?.isSuccess == true &&
         !playtimeAwaitingConfirm &&
@@ -1855,6 +1890,44 @@ internal fun SubjectBindDialog(
             ),
         ),
     )
+}
+
+internal data class HikarinagiStatusWriteFallback(
+    val timeToFinishMinutes: Int?,
+    val timeToFinishConfirmed: Boolean,
+)
+
+/**
+ * 计算 Hikarinagi 五态写入响应未携带可确认时长时的回退状态：
+ * 仅当当前已有已确认的远端回读结果（含「已确认空值」）时沿用其确认态；
+ * 若初次 GET 未完成、读取失败或先前时长本身未确认，必须保持 `timeToFinishConfirmed = false`，
+ * 避免把未知远端耗时误当作已确认空值放行后续覆盖写入。
+ */
+internal fun resolveHikarinagiStatusWriteFallback(
+    livePrevious: PlayStatusService.HikarinagiStatus?,
+    preservedMinutes: Int?,
+): HikarinagiStatusWriteFallback = if (livePrevious != null) {
+    HikarinagiStatusWriteFallback(
+        timeToFinishMinutes = livePrevious.timeToFinishMinutes,
+        timeToFinishConfirmed = livePrevious.timeToFinishConfirmed,
+    )
+} else {
+    HikarinagiStatusWriteFallback(
+        timeToFinishMinutes = preservedMinutes,
+        timeToFinishConfirmed = false,
+    )
+}
+
+/**
+ * 判定时长写/删失败是否属于「服务端可能已提交但响应丢失/畸形」的歧义故障：
+ * 此类故障须立即失效抽屉摘要缓存并触发确认回读，避免保留陈旧的 `Ready` 值或缓存摘要。
+ */
+internal fun isAmbiguousPlaytimeMutationError(error: PlayStatusError): Boolean = when (error) {
+    PlayStatusError.NEXTMOE_NETWORK,
+    PlayStatusError.HIKARINAGI_NETWORK,
+    PlayStatusError.UNKNOWN,
+    -> true
+    else -> false
 }
 
 /**

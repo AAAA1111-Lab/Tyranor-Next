@@ -554,4 +554,263 @@ class PlayStatusDialogUiTest {
         }
         composeRule.onNodeWithText(lockedSubtitle).assertIsDisplayed()
     }
+
+    @Test
+    fun hikarinagiStatusWriteBeforeInitialGetKeepsPlaytimeLockedUntilConfirmRereadSucceeds() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(HikarinagiAuthStore.saveTokens(context, "hkn_tok", "hkn_ref", future))
+
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_hikarinagi_unconfirmed_status_write",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            hikarinagiId = "hkn-88",
+        )
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+
+        val getCount = AtomicInteger(0)
+        val confirmGetStarted = CountDownLatch(1)
+        val allowConfirmGet = CountDownLatch(1)
+        testHttpRoundTrip = { url, method, _, _ ->
+            when {
+                url.contains("api.hikarinagi.org/v3/user/me/rates/galgames/hkn-88") && method == "GET" -> {
+                    if (getCount.getAndIncrement() == 0) {
+                        // 初次 GET 失败：尚未获得任何时长证据
+                        HttpJsonResult(500, null)
+                    } else {
+                        confirmGetStarted.countDown()
+                        allowConfirmGet.await(15, TimeUnit.SECONDS)
+                        HttpJsonResult(
+                            200,
+                            JSONObject()
+                                .put("success", true)
+                                .put(
+                                    "data",
+                                    JSONObject()
+                                        .put("status", "GOING")
+                                        .put("time_to_finish_minutes", 540),
+                                ),
+                        )
+                    }
+                }
+                url.contains("api.hikarinagi.org/v3/user/me/rates/galgames/hkn-88") && method == "PUT" ->
+                    // 五态写成功，但响应 data 非对象，不提供时长确认证据
+                    HttpJsonResult(200, JSONObject().put("success", true).put("data", true))
+                else -> HttpJsonResult(404, null)
+            }
+        }
+
+        try {
+            composeRule.setContent {
+                TyranorNextTheme {
+                    PlayStatusDialog(
+                        game = game,
+                        onDismiss = {},
+                        onBindingUpdated = { _, _ -> },
+                    )
+                }
+            }
+
+            val wrapped = AppLocaleController.wrap(context)
+            val hknGoing = wrapped.getString(R.string.play_status_hikarinagi_going)
+            val playtimeRowTitle = wrapped.getString(R.string.game_playtime_row_hikarinagi_title)
+            val unrecordedText = wrapped.getString(R.string.game_playtime_row_unrecorded)
+            val errorText = wrapped.getString(R.string.play_error_hikarinagi_network)
+
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodes(hasText(errorText, substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Hikarinagi").performClick()
+            composeRule.onNodeWithText(hknGoing).performClick()
+
+            // 等待补读 GET 进入在途状态；此时重开选择弹窗，时长入口必须被锁定且不得伪装为「未记录」
+            composeRule.waitUntil(5_000) { confirmGetStarted.count == 0L }
+            composeRule.waitUntil(5_000) {
+                composeRule.onAllNodes(hasText(wrapped.getString(R.string.game_play_status_pick_title, "Hikarinagi")))
+                    .fetchSemanticsNodes().isEmpty()
+            }
+            composeRule.onNodeWithText("Hikarinagi").performClick()
+            val statusList = composeRule.onNode(hasScrollToIndexAction())
+            statusList.performScrollToNode(hasText(playtimeRowTitle))
+            composeRule.onNodeWithText(playtimeRowTitle).assertIsNotEnabled()
+            composeRule.onNodeWithText(unrecordedText).assertDoesNotExist()
+        } finally {
+            allowConfirmGet.countDown()
+        }
+
+        // 放行补读后，时长行更新为真实远端 9h 并解锁
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("9h", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun nextMoeAmbiguousWriteFailureInvalidatesCacheAndRereadsLatestServerPlaytime() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(NextMoeAuthStore.saveTokens(context, "nm_tok", "nm_ref", future))
+
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_nextmoe_ambiguous_write",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            nextmoeId = "207379",
+        )
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+        val cacheKey = PlayStatusSummaryCache.key(
+            uri = game.uri,
+            bangumiId = null,
+            vndbId = null,
+            hikarinagiId = null,
+            bangumiReady = false,
+            vndbReady = false,
+            hikarinagiReady = false,
+            localeTag = "zh",
+            nextmoeId = "207379",
+            nextmoeReady = true,
+        )
+        PlayStatusSummaryCache.put(cacheKey, "stale_cached_12h")
+
+        val readCount = AtomicInteger(0)
+        testHttpRoundTrip = { url, method, _, _ ->
+            when {
+                url.contains("api.nextmoe.dev/v2/me/work-records/207379") && method == "GET" -> {
+                    val mins = if (readCount.getAndIncrement() == 0) 720 else 900
+                    HttpJsonResult(
+                        200,
+                        JSONObject()
+                            .put("object", "work_record")
+                            .put("work_id", "207379")
+                            .put("work_state", JSONObject().put("state", "doing"))
+                            .put("playtime", JSONObject().put("object", "playtime").put("minutes", mins)),
+                    )
+                }
+                url.contains("api.nextmoe.dev/v2/me/playtimes/207379") && method == "PUT" ->
+                    // 服务端已接受写入但返回缺少 minutes 的畸形 200 JSON
+                    HttpJsonResult(200, JSONObject())
+                else -> HttpJsonResult(404, null)
+            }
+        }
+
+        composeRule.setContent {
+            TyranorNextTheme {
+                PlayStatusDialog(
+                    game = game,
+                    onDismiss = {},
+                    onBindingUpdated = { _, _ -> },
+                )
+            }
+        }
+
+        val wrapped = AppLocaleController.wrap(context)
+        val nextmoeTitle = wrapped.getString(R.string.cover_source_nextmoe)
+        val nextmoePlaytimeRow = wrapped.getString(R.string.game_playtime_row_nextmoe_title)
+        val submitLabel = wrapped.getString(R.string.game_playtime_sync_submit)
+
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("12h", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(nextmoeTitle).performClick()
+        val statusList = composeRule.onNode(hasScrollToIndexAction())
+        statusList.performScrollToNode(hasText(nextmoePlaytimeRow))
+        composeRule.onNodeWithText(nextmoePlaytimeRow).performClick()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("900")
+        composeRule.onNodeWithText(submitLabel).performClick()
+
+        // 畸形 200 失败后必须失效抽屉缓存并触发确认回读，使弹窗同步到服务端真实值 900 分钟
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("900", substring = true)).fetchSemanticsNodes().isNotEmpty() &&
+                readCount.get() >= 2
+        }
+        assertNull(PlayStatusSummaryCache.get(cacheKey))
+    }
+
+    @Test
+    fun nextMoeDeleteFollowedByMalformedAggregateStillAllowsReenteringClearFlow() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(NextMoeAuthStore.saveTokens(context, "nm_tok", "nm_ref", future))
+
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_nextmoe_malformed_after_delete",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            nextmoeId = "207379",
+        )
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+
+        val readCount = AtomicInteger(0)
+        testHttpRoundTrip = { url, method, _, _ ->
+            when {
+                url.contains("api.nextmoe.dev/v2/me/work-records/207379") && method == "GET" -> {
+                    if (readCount.getAndIncrement() == 0) {
+                        HttpJsonResult(
+                            200,
+                            JSONObject()
+                                .put("object", "work_record")
+                                .put("work_id", "207379")
+                                .put("work_state", JSONObject().put("state", "doing"))
+                                .put("playtime", JSONObject().put("object", "playtime").put("minutes", 720)),
+                        )
+                    } else {
+                        // 删除本应用上报后的回读：五态有效，但跨应用聚合时长子块畸形
+                        HttpJsonResult(
+                            200,
+                            JSONObject()
+                                .put("object", "work_record")
+                                .put("work_id", "207379")
+                                .put("work_state", JSONObject().put("state", "doing"))
+                                .put("playtime", JSONObject().put("minutes", "bad")),
+                        )
+                    }
+                }
+                url.contains("api.nextmoe.dev/v2/me/playtimes/207379") && method == "DELETE" ->
+                    HttpJsonResult(204, null)
+                else -> HttpJsonResult(404, null)
+            }
+        }
+
+        composeRule.setContent {
+            TyranorNextTheme {
+                PlayStatusDialog(
+                    game = game,
+                    onDismiss = {},
+                    onBindingUpdated = { _, _ -> },
+                )
+            }
+        }
+
+        val wrapped = AppLocaleController.wrap(context)
+        val nextmoeTitle = wrapped.getString(R.string.cover_source_nextmoe)
+        val nextmoePlaytimeRow = wrapped.getString(R.string.game_playtime_row_nextmoe_title)
+        val clearLabel = wrapped.getString(R.string.game_playtime_nextmoe_clear)
+        val malformedHint = wrapped.getString(R.string.game_playtime_remote_malformed_hint)
+        val remoteEmptyText = wrapped.getString(R.string.game_playtime_sync_remote_empty)
+
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("12h", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(nextmoeTitle).performClick()
+        val statusList = composeRule.onNode(hasScrollToIndexAction())
+        statusList.performScrollToNode(hasText(nextmoePlaytimeRow))
+        composeRule.onNodeWithText(nextmoePlaytimeRow).performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(clearLabel)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(clearLabel).performClick()
+
+        // 回读为畸形聚合后：外层展示格式异常提示与重试入口，但仍允许再次进入时长弹窗并保留清除入口
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(malformedHint)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(nextmoePlaytimeRow).performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(clearLabel)).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(
+            composeRule.onAllNodes(hasText(malformedHint)).fetchSemanticsNodes().size >= 2,
+        )
+        composeRule.onNodeWithText(remoteEmptyText).assertDoesNotExist()
+    }
 }

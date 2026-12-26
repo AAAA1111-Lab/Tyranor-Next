@@ -109,20 +109,24 @@ internal fun parsePlaytimeMinutesInput(raw: String, minMinutes: Int, maxMinutes:
     return parsed.toInt()
 }
 
-private fun formatRemoteSummaryText(context: Context, readState: PlaytimeRemoteReadState): String {
+private fun formatRemoteSummaryText(
+    context: Context,
+    readState: PlaytimeRemoteReadState,
+    remotePlaytimeMalformed: Boolean,
+): String {
     val wrapped = AppLocaleController.wrap(context)
     return when (readState) {
         PlaytimeRemoteReadState.Loading -> wrapped.getString(R.string.common_loading)
         is PlaytimeRemoteReadState.Failed -> readState.message
         is PlaytimeRemoteReadState.Ready -> {
             val minutes = readState.remoteMinutes
-            if (minutes != null) {
-                wrapped.getString(
+            when {
+                remotePlaytimeMalformed -> wrapped.getString(R.string.game_playtime_remote_malformed_hint)
+                minutes != null -> wrapped.getString(
                     R.string.game_playtime_sync_remote_value,
                     formatPlaytimeMinutesWithTotal(context, minutes),
                 )
-            } else {
-                wrapped.getString(R.string.game_playtime_sync_remote_empty)
+                else -> wrapped.getString(R.string.game_playtime_sync_remote_empty)
             }
         }
     }
@@ -205,7 +209,7 @@ internal fun PlaytimeSyncDialog(
     } else {
         null
     }
-    val remoteLine = formatRemoteSummaryText(context, readState)
+    val remoteLine = formatRemoteSummaryText(context, readState, remotePlaytimeMalformed)
     val remoteLineIsError = readState is PlaytimeRemoteReadState.Failed
     val remoteLoading = readState is PlaytimeRemoteReadState.Loading
     val shownLocalMinutes = rememberLastNonNull(localPlaytimeMinutes)
@@ -251,13 +255,6 @@ internal fun PlaytimeSyncDialog(
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (isError) MaterialTheme.colorScheme.error else secondaryColor,
                         modifier = Modifier.breathing(active = isLoading),
-                    )
-                }
-                ExpandVisibility(visible = readReady && remotePlaytimeMalformed, label = "playtimeRemoteMalformed") {
-                    Text(
-                        stringResource(R.string.game_playtime_remote_malformed_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = secondaryColor,
                     )
                 }
                 ExpandVisibility(visible = localPlaytimeMinutes != null, label = "playtimeLocalInfo") {
