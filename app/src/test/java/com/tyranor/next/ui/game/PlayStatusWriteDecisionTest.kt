@@ -623,4 +623,63 @@ class PlayStatusWriteDecisionTest {
         assertNull(firstMalformed.timeToFinishMinutes)
         assertFalse(firstMalformed.timeToFinishConfirmed)
     }
+
+    @Test
+    fun applyNextMoeOptimisticPlaytimePreservesDegradedAndMalformedConfirmationFlags() {
+        // 正常已确认态：沿用 playtimeConfirmed = true / playtimeMalformed = false，展示取 maxOf
+        val confirmed = PlayStatusService.NextMoeStatus(
+            exists = true,
+            state = NextMoeWorkStates.DOING,
+            completion = "one_route",
+            playtimeMinutes = 300,
+            playtimeMalformed = false,
+            playtimeConfirmed = true,
+        )
+        val normalHigher = applyNextMoeOptimisticPlaytime(confirmed, writtenMinutes = 420)
+        assertEquals(420, normalHigher.playtimeMinutes)
+        assertFalse(normalHigher.playtimeMalformed)
+        assertTrue(normalHigher.playtimeConfirmed)
+        assertEquals("one_route", normalHigher.completion)
+
+        val normalLower = applyNextMoeOptimisticPlaytime(confirmed, writtenMinutes = 120)
+        assertEquals(300, normalLower.playtimeMinutes)
+        assertTrue(normalLower.playtimeConfirmed)
+
+        // 并发确认回读已降级走 work-states（playtimeConfirmed = false, playtimeMalformed = false）：
+        // 乐观写入展示新分钟值，但必须保留 playtimeConfirmed = false，不得被默认值覆盖为 true
+        val degradedWorkState = PlayStatusService.NextMoeStatus(
+            exists = true,
+            state = NextMoeWorkStates.DOING,
+            completion = "main",
+            playtimeMinutes = null,
+            playtimeMalformed = false,
+            playtimeConfirmed = false,
+        )
+        val afterDegraded = applyNextMoeOptimisticPlaytime(degradedWorkState, writtenMinutes = 180)
+        assertEquals(180, afterDegraded.playtimeMinutes)
+        assertFalse(afterDegraded.playtimeMalformed)
+        assertFalse(afterDegraded.playtimeConfirmed)
+        assertEquals("main", afterDegraded.completion)
+
+        // 并发确认回读命中畸形 playtime 子块（playtimeMalformed = true, playtimeConfirmed = false）：
+        // 两个标记均须保留，避免新确认回读返回前错误放行上传门控
+        val malformed = PlayStatusService.NextMoeStatus(
+            exists = true,
+            state = NextMoeWorkStates.DOING,
+            completion = null,
+            playtimeMinutes = null,
+            playtimeMalformed = true,
+            playtimeConfirmed = false,
+        )
+        val afterMalformed = applyNextMoeOptimisticPlaytime(malformed, writtenMinutes = 240)
+        assertEquals(240, afterMalformed.playtimeMinutes)
+        assertTrue(afterMalformed.playtimeMalformed)
+        assertFalse(afterMalformed.playtimeConfirmed)
+
+        // 若并发确认回读彻底失败（liveReadFailed = true）而回退到初始快照，亦须保持 playtimeConfirmed = false
+        val afterLiveFailure = applyNextMoeOptimisticPlaytime(confirmed, writtenMinutes = 420, liveReadFailed = true)
+        assertEquals(420, afterLiveFailure.playtimeMinutes)
+        assertFalse(afterLiveFailure.playtimeMalformed)
+        assertFalse(afterLiveFailure.playtimeConfirmed)
+    }
 }

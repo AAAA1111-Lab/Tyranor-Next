@@ -799,6 +799,16 @@ internal fun PlayStatusDialog(
                         }
                         val carryReread = nextmoeState.pendingConfirmReread || decision.triggerNextMoeReread
                         val carryBlockPlaytime = nextmoeState.awaitingPlaytimeConfirm
+                        val nextPlaytimeMalformed = if (nextmoeState.result?.isSuccess == true) {
+                            livePrevious?.playtimeMalformed == true
+                        } else {
+                            false
+                        }
+                        val nextPlaytimeConfirmed = if (nextmoeState.result?.isSuccess == true) {
+                            livePrevious?.playtimeConfirmed == true
+                        } else {
+                            false
+                        }
                         ++nextmoeState.opEpoch
                         val nextCompletion = if (code == NextMoeWorkStates.WISH) null else preservedNextMoeCompletion
                         nextmoeState.result = Result.success(
@@ -807,20 +817,14 @@ internal fun PlayStatusDialog(
                                 state = code,
                                 completion = nextCompletion,
                                 playtimeMinutes = minutesToKeep,
-                                playtimeMalformed = if (nextmoeState.result?.isSuccess == true) {
-                                    livePrevious?.playtimeMalformed == true
-                                } else {
-                                    false
-                                },
-                                playtimeConfirmed = if (nextmoeState.result?.isSuccess == true) {
-                                    livePrevious?.playtimeConfirmed == true
-                                } else {
-                                    false
-                                },
+                                playtimeMalformed = nextPlaytimeMalformed,
+                                playtimeConfirmed = nextPlaytimeConfirmed,
                             ),
                         )
                         if (carryReread) {
-                            nextmoeState.scheduleConfirmReread(blockPlaytimeUntilConfirmed = carryBlockPlaytime)
+                            nextmoeState.scheduleConfirmReread(
+                                blockPlaytimeUntilConfirmed = carryBlockPlaytime || !nextPlaytimeConfirmed,
+                            )
                         }
                     }
                 }
@@ -936,25 +940,32 @@ internal fun PlayStatusDialog(
                         }
                     }
                     AppSettingsStore.COVER_SOURCE_NEXTMOE -> {
-                        val previous = nextmoeState.result?.getOrNull() ?: initialNextMoePrevious
+                        val liveResult = nextmoeState.result
+                        val liveReadFailed = liveResult?.isFailure == true
+                        val previous = liveResult?.getOrNull() ?: initialNextMoePrevious
                         val writtenMinutes = nextmoeWrittenMinutes ?: minutes
+                        val carryBlockPlaytime = nextmoeState.awaitingPlaytimeConfirm
                         ++nextmoeState.opEpoch
-                        if (previous != null) {
-                            val optimisticMinutes = previous.playtimeMinutes?.let { maxOf(it, writtenMinutes) } ?: writtenMinutes
-                            nextmoeState.result = Result.success(
-                                PlayStatusService.NextMoeStatus(
-                                    exists = previous.exists,
-                                    state = previous.state,
-                                    completion = previous.completion,
-                                    playtimeMinutes = optimisticMinutes,
-                                ),
+                        val optimistic = previous?.let {
+                            applyNextMoeOptimisticPlaytime(
+                                previous = it,
+                                writtenMinutes = writtenMinutes,
+                                liveReadFailed = liveReadFailed,
                             )
+                        }
+                        if (optimistic != null) {
+                            nextmoeState.result = Result.success(optimistic)
                         } else {
                             // 保留加载态，等待真实回读补齐 work_state/completion，绝不伪造 completion = null
                             nextmoeState.result = null
                         }
-                        // 未萌聚合值为各应用上报的最大值：写后触发一次确认回读对齐最终展示
-                        nextmoeState.scheduleConfirmReread()
+                        // 未萌聚合值为各应用上报的最大值：写后触发一次确认回读对齐最终展示；
+                        // 若写入前已降级/未确认或并发回读失败，则锁住门控直至新确认回读返回
+                        nextmoeState.scheduleConfirmReread(
+                            blockPlaytimeUntilConfirmed = carryBlockPlaytime ||
+                                liveReadFailed ||
+                                optimistic?.playtimeConfirmed == false,
+                        )
                     }
                 }
                 closePlaytimeDialog()
@@ -1995,6 +2006,24 @@ internal fun resolveHikarinagiStatusWriteFallback(
     HikarinagiStatusWriteFallback(
         timeToFinishMinutes = preservedMinutes,
         timeToFinishConfirmed = false,
+    )
+}
+
+/**
+ * 构造未萌游玩时长写入成功后的乐观状态：
+ * 跨应用聚合值按 `maxOf(previous, written)` 乐观展示，同时保留写入前已知的
+ * `playtimeMalformed` / `playtimeConfirmed` 标记；若在途确认回读已失败（[liveReadFailed]），
+ * 则显式置 `playtimeConfirmed = false`，避免在新的确认回读返回前错误放行上传门控。
+ */
+internal fun applyNextMoeOptimisticPlaytime(
+    previous: PlayStatusService.NextMoeStatus,
+    writtenMinutes: Int,
+    liveReadFailed: Boolean = false,
+): PlayStatusService.NextMoeStatus {
+    val optimisticMinutes = previous.playtimeMinutes?.let { maxOf(it, writtenMinutes) } ?: writtenMinutes
+    return previous.copy(
+        playtimeMinutes = optimisticMinutes,
+        playtimeConfirmed = previous.playtimeConfirmed && !liveReadFailed,
     )
 }
 
