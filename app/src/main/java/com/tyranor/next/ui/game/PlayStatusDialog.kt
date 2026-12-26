@@ -636,6 +636,11 @@ internal fun PlayStatusDialog(
         } else {
             null
         }
+        val preservedHikarinagiConfirmed = if (source == AppSettingsStore.COVER_SOURCE_HIKARINAGI) {
+            hikarinagiState.result?.getOrNull()?.timeToFinishConfirmed ?: true
+        } else {
+            true
+        }
         launchSourceMutation<PlayStatusService.HikarinagiStatus?>(
             source = source,
             onMissingBinding = { pickSource = null },
@@ -692,6 +697,11 @@ internal fun PlayStatusDialog(
                         } else {
                             preservedHikarinagiMinutes
                         }
+                        val fallbackConfirmed = if (hikarinagiState.result?.isSuccess == true) {
+                            livePrevious?.timeToFinishConfirmed ?: false
+                        } else {
+                            preservedHikarinagiConfirmed
+                        }
                         val carryReread = hikarinagiState.pendingConfirmReread
                         val carryBlockPlaytime = hikarinagiState.awaitingPlaytimeConfirm
                         ++hikarinagiState.opEpoch
@@ -701,13 +711,16 @@ internal fun PlayStatusDialog(
                                     exists = true,
                                     status = hikarinagiWritten.status ?: code,
                                     timeToFinishMinutes = hikarinagiWritten.timeToFinishMinutes,
+                                    timeToFinishConfirmed = hikarinagiWritten.timeToFinishConfirmed,
                                 ),
                             )
                             if (decision.triggerHikarinagiReread) {
                                 hikarinagiState.scheduleConfirmReread()
-                            } else {
+                            } else if (hikarinagiWritten.timeToFinishConfirmed) {
                                 hikarinagiState.pendingConfirmReread = false
                                 hikarinagiState.awaitingPlaytimeConfirm = false
+                            } else {
+                                hikarinagiState.scheduleConfirmReread(blockPlaytimeUntilConfirmed = true)
                             }
                         } else {
                             hikarinagiState.result = Result.success(
@@ -715,11 +728,14 @@ internal fun PlayStatusDialog(
                                     exists = true,
                                     status = code,
                                     timeToFinishMinutes = fallbackMinutes,
+                                    timeToFinishConfirmed = fallbackConfirmed,
                                 ),
                             )
-                            if (livePrevious == null || carryReread || decision.triggerHikarinagiReread) {
-                                // 初始读回未完成、在途确认回读被本写入作废或发生令牌轮换：承接补发确认回读
-                                hikarinagiState.scheduleConfirmReread(blockPlaytimeUntilConfirmed = carryBlockPlaytime)
+                            if (livePrevious == null || !fallbackConfirmed || carryReread || decision.triggerHikarinagiReread) {
+                                // 初始读回未完成、既有耗时未确认、在途确认回读被本写入作废或发生令牌轮换：承接补发确认回读
+                                hikarinagiState.scheduleConfirmReread(
+                                    blockPlaytimeUntilConfirmed = carryBlockPlaytime || !fallbackConfirmed,
+                                )
                             }
                         }
                     }
@@ -762,7 +778,9 @@ internal fun PlayStatusDialog(
     fun ensurePlaytimeReadReady(source: String): Boolean {
         val ready = when (source) {
             AppSettingsStore.COVER_SOURCE_HIKARINAGI ->
-                hikarinagiState.result?.isSuccess == true && !hikarinagiState.awaitingPlaytimeConfirm
+                hikarinagiState.result?.isSuccess == true &&
+                    !hikarinagiState.awaitingPlaytimeConfirm &&
+                    hikarinagiState.result?.getOrNull()?.timeToFinishConfirmed == true
             AppSettingsStore.COVER_SOURCE_NEXTMOE ->
                 nextmoeState.result?.isSuccess == true && !nextmoeState.awaitingPlaytimeConfirm
             else -> false
@@ -1062,6 +1080,10 @@ internal fun PlayStatusDialog(
                     result == null -> PlaytimeRemoteReadState.Loading
                     result.isFailure -> PlaytimeRemoteReadState.Failed(hikarinagiStatusLine(context, game.hikarinagiId, result))
                     hikarinagiState.awaitingPlaytimeConfirm -> PlaytimeRemoteReadState.Loading
+                    result.getOrNull()?.timeToFinishConfirmed != true ->
+                        PlaytimeRemoteReadState.Failed(
+                            AppLocaleController.wrap(context).getString(R.string.game_playtime_confirm_reread_failed),
+                        )
                     else -> PlaytimeRemoteReadState.Ready(result.getOrNull()?.timeToFinishMinutes)
                 }
             }
