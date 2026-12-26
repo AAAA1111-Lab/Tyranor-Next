@@ -1797,12 +1797,30 @@ object EngineLauncher {
         val normalizedSavePath = com.tyranor.next.core.engine.external.QlieExternalEngineModule
             .normalizeGameDirectory(rawSavePath)
         val saveFile = File(normalizedSavePath)
+        if (!saveFile.name.equals("SaveData", ignoreCase = true)) return false
         val parent = saveFile.parent ?: return false
         val normalizedParent = com.tyranor.next.core.engine.external.QlieExternalEngineModule
             .normalizeGameDirectory(parent)
         val canonicalGame = com.tyranor.next.core.engine.external.QlieExternalEngineModule
             .resolveCanonicalGameDirectory(gameDirectoryPath) ?: return false
-        return normalizedParent == canonicalGame && saveFile.name.equals("SaveData", ignoreCase = true)
+        if (normalizedParent != canonicalGame) return false
+        val isSymlink = try {
+            java.nio.file.Files.isSymbolicLink(saveFile.toPath())
+        } catch (_: java.nio.file.InvalidPathException) {
+            return false
+        } catch (_: SecurityException) {
+            return false
+        }
+        if (isSymlink) return false
+        val canonicalSavePath = try {
+            com.tyranor.next.core.engine.external.QlieExternalEngineModule
+                .normalizeGameDirectory(saveFile.canonicalFile.path)
+        } catch (_: java.io.IOException) {
+            return false
+        } catch (_: SecurityException) {
+            return false
+        }
+        return canonicalSavePath == normalizedSavePath
     }
 }
 
