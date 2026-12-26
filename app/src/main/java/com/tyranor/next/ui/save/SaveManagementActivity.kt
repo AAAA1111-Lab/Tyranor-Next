@@ -727,6 +727,7 @@ private fun SaveManagementContent(
         AppAlertDialog(
             onDismissRequest = { otherBlockingConfirmation = null },
             dismissEnabled = !taskRunning,
+            textScrollEnabled = true,
             title = { Text(stringResource(R.string.save_external_exit_title), style = MaterialTheme.typography.titleMedium) },
             text = {
                 Text(
@@ -750,6 +751,7 @@ private fun SaveManagementContent(
                 DialogActionButton(
                     text = stringResource(R.string.common_cancel),
                     role = DialogActionRole.Cancel,
+                    enabled = !taskRunning,
                     onClick = { otherBlockingConfirmation = null },
                 ),
             ),

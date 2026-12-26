@@ -1,7 +1,6 @@
 package com.tyranor.next.core.settings
 
 import com.tyranor.next.core.game.storage.GameOverridePartitions
-import com.tyranor.next.ui.settings.isNativeQlieSystemDataHeader
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -79,7 +78,13 @@ class QlieSettingsTest {
         assertEquals("", QlieSettings.normalizePath("/storage/emulated/0/a.ttf\u0000"))
         assertEquals("", QlieSettings.normalizePath("/storage/emulated/0/a\n.ttf"))
         assertEquals("", QlieSettings.normalizePath("/storage/emulated/0/a.ttf\n"))
-        assertEquals("", QlieSettings.normalizePath("/" + "a".repeat(QlieSettings.MAX_PATH_LENGTH)))
+        assertEquals("", QlieSettings.normalizePath("/data/data/com.tyranor.next/files/a.ttf"))
+        assertEquals("", QlieSettings.normalizePath("/storage/emulated/0/Android/data/pkg/a.ttf"))
+        assertEquals("", QlieSettings.normalizePath("/storage/emulated/0/Android/obb/pkg/a.ttf"))
+        assertEquals("", QlieSettings.normalizePath("/storage/emulated/0"))
+        assertEquals("", QlieSettings.normalizePath("/storage/emulated/10"))
+        assertEquals("", QlieSettings.normalizePath("/storage/1234-5678"))
+        assertEquals("", QlieSettings.normalizePath("/storage/emulated/0/" + "a".repeat(QlieSettings.MAX_PATH_LENGTH)))
     }
 
     @Test
@@ -91,14 +96,14 @@ class QlieSettingsTest {
         valid[3] = 0xfd.toByte()
         val sig = "IMOSYSDATA12".toByteArray(Charsets.US_ASCII)
         System.arraycopy(sig, 0, valid, 12, sig.size)
-        assertTrue(isNativeQlieSystemDataHeader(valid))
+        assertTrue(QlieSettings.isNativeSystemDataHeader(valid))
 
-        assertFalse(isNativeQlieSystemDataHeader(ByteArray(27)))
+        assertFalse(QlieSettings.isNativeSystemDataHeader(ByteArray(27)))
         val badTag = valid.copyOf().also { it[0] = 0x00 }
-        assertFalse(isNativeQlieSystemDataHeader(badTag))
+        assertFalse(QlieSettings.isNativeSystemDataHeader(badTag))
         val badSig = valid.copyOf().also { it[12] = 'X'.code.toByte() }
-        assertFalse(isNativeQlieSystemDataHeader(badSig))
+        assertFalse(QlieSettings.isNativeSystemDataHeader(badSig))
         val crysirror = "CrySirrorQLIEsd\u0000012345678901".toByteArray(Charsets.US_ASCII)
-        assertFalse(isNativeQlieSystemDataHeader(crysirror))
+        assertFalse(QlieSettings.isNativeSystemDataHeader(crysirror))
     }
 }

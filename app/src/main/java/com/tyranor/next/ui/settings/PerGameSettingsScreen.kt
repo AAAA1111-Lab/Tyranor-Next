@@ -640,6 +640,15 @@ private fun PerGameSettingsView(
                             AppNotice.Kind.Failure,
                         ).show()
                     }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    AppNotice.makeText(
+                        ctx,
+                        R.string.engine_settings_yuris_font_path_unavailable,
+                        android.widget.Toast.LENGTH_SHORT,
+                        AppNotice.Kind.Failure,
+                    ).show()
                 } finally {
                     importingQlieFont = false
                 }
@@ -662,6 +671,15 @@ private fun PerGameSettingsView(
                             AppNotice.Kind.Failure,
                         ).show()
                     }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    AppNotice.makeText(
+                        ctx,
+                        R.string.engine_settings_qlie_system_data_invalid,
+                        android.widget.Toast.LENGTH_SHORT,
+                        AppNotice.Kind.Failure,
+                    ).show()
                 } finally {
                     importingQlieSystemData = false
                 }
@@ -2184,9 +2202,19 @@ private fun PerGameSettingsView(
                                 global = global,
                                 importingFont = importingQlieFont,
                                 importingSystemData = importingQlieSystemData,
-                                onPickFont = { if (!importingQlieFont) qlieFontLauncher.launch("*/*") },
+                                onPickFont = {
+                                    if (!importingQlieFont) {
+                                        launchQliePickerSafely(ctx, R.string.engine_settings_yuris_font_path_unavailable) {
+                                            qlieFontLauncher.launch("*/*")
+                                        }
+                                    }
+                                },
                                 onPickSystemData = {
-                                    if (!importingQlieSystemData) qlieSystemDataLauncher.launch(arrayOf("*/*"))
+                                    if (!importingQlieSystemData) {
+                                        launchQliePickerSafely(ctx, R.string.engine_settings_qlie_system_data_invalid) {
+                                            qlieSystemDataLauncher.launch(arrayOf("*/*"))
+                                        }
+                                    }
                                 },
                                 onChange = { qlie = it },
                             )
@@ -3030,9 +3058,9 @@ private fun OverrideRestore(
 }
 
 /**
- * 覆盖版字体行（FVP / CMVS / YU-RIS）：三态——跟随全局（展示全局值）/
+ * 覆盖版字体行（FVP / CMVS / YU-RIS / QLIE）：三态——跟随全局（展示全局值）/
  * [followGameDefaultLabel] / 选择字体文件。覆盖值语义：null=跟随全局，
- * ""=[followGameDefaultLabel]（FVP 等为跟随游戏默认，YU-RIS 为未选择），
+ * ""=[followGameDefaultLabel]（FVP 等为跟随游戏默认，YU-RIS / QLIE 为未选择或默认字体），
  * 路径=自定义（App 私有导入副本或原始共享存储路径，由调用方定义）。
  */
 @Composable

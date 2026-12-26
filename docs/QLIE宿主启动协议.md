@@ -12,7 +12,7 @@
 | 唯一 exported 入口 | `com.tyranor.next.qlie.QlieLaunchActivity` |
 | 运行 Activity | `com.tyranor.next.qlie.QliePlayerActivity`（`exported=false`、`process=":game"`、`singleTask`） |
 | Action | `com.tyranor.next.qlie.action.RUN` |
-| `versionCode` | 主 App 最低要求 `1`（宿主首个接入版本 `0.1.0`） |
+| `versionCode` | 主 App 最低要求 `1`（宿主首个接入版本 `0.1.0`），并校验官方发布签名证书 SHA-256（拒绝同包名非官方 APK） |
 | Release | 标签 `v<版本>`，资产名固定 `Tyranor-Next-QLIE.apk` |
 
 宿主不声明 `MAIN` / `LAUNCHER`，不提供独立桌面图标与内置游戏库。主 App 使用显式组件启动，宿主自行申请读取游戏目录所需的共享存储权限（Android 11+ 为所有文件访问权限）。
@@ -37,7 +37,7 @@
 
 | 字段 | 类型 | 默认 | 宿主语义 |
 | --- | --- | --- | --- |
-| `externalSaveRedirect` | boolean | `true` | 为 `true` 时优先将存档写入 `<GAME_DIR>/SaveData/`（与 TYN 统一存档管理同步，并一次性无损迁移宿主私有旧档）；不可写或为 `false` 时写入宿主私有 `filesDir/games/<key>/` |
+| `externalSaveRedirect` | boolean | `true` | 为 `true` 时优先将存档写入 `<GAME_DIR>/SaveData/`（沿用已有大小写目录名，与宿主 `findChildCaseInsensitive` 及主 App 统一存档管理一致，并一次性无损迁移宿主私有旧档）；不可写或为 `false` 时写入宿主私有 `filesDir/games/<key>/`（不属于统一存档管理范围） |
 | `unlockGalleryLogs` | boolean | `false` | 临时解锁鉴赏：仅在内存中解锁 CG/场景鉴赏日志，不改写磁盘存档 |
 | `pcSystemDataFile` | string | `""` | 仅在 `unlockGalleryLogs` 为 `true` 时生效：经 SAF 选中的共享存储 PC 版 `SystemData.dat`（`IMOSYSDATA12`，≤ 32 MiB）路径；宿主校验并暂存只读副本后在内存中叠加，留空时仅做日志解锁（不自动读取 `pcsavedata/`） |
 | `audio` | boolean | `true` | 为 `false` 时以静音模式启动会话（`muted = true`） |

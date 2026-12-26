@@ -89,6 +89,11 @@ BOOK_SHARED_FUNCTIONS = {
     "ui/settings/SystemNnnSettingsScreen.kt": (
         "SystemNnnSaveLayoutSettings",
     ),
+    "ui/settings/QlieSettingsScreen.kt": (
+        "QlieSettingsRows",
+        "QlieSystemDataPreference",
+        "QlieSwitch",
+    ),
     "ui/runtime/RuntimeModuleSettingsScreen.kt": (
         "RuntimeModuleSettingsDialog",
         "RuntimeModuleSettingsView",

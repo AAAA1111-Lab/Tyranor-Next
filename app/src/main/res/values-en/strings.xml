@@ -1114,7 +1114,7 @@
     <string name="engine_settings_qlie_audio">Enable audio</string>
     <string name="engine_settings_qlie_font">Custom font</string>
     <string name="engine_settings_qlie_font_none">Default font</string>
-    <string name="external_qlie_settings_hint">When “Write saves to game directory SaveData/” is enabled, saves are stored in the game directory and integrate with unified save management; otherwise the QLIE host stores them privately. Enable “Show floating button” to toggle touch/mouse mode and virtual gamepad in-game.</string>
+    <string name="external_qlie_settings_hint">When “Write saves to game directory SaveData/” is enabled and the target directory is writable, saves are stored in the game directory and integrate with unified save management; when disabled or unwritable, the QLIE host falls back to its private directory, which is outside unified save management. Enable “Show floating button” to toggle touch/mouse mode and virtual gamepad in-game.</string>
     <string name="external_majiro_settings_hint">Auto uses an available Chinese patch. Volume overrides apply at startup. Follow in-game settings to keep the original volume. Saves are in the savedata folder inside the game directory.</string>
     <string name="external_host_language">Game language</string>
     <string name="external_host_language_auto">Auto (Chinese when patched)</string>

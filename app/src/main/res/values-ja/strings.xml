@@ -1114,7 +1114,7 @@
     <string name="engine_settings_qlie_audio">音声を有効にする</string>
     <string name="engine_settings_qlie_font">カスタムフォント</string>
     <string name="engine_settings_qlie_font_none">デフォルトフォント</string>
-    <string name="external_qlie_settings_hint">「ゲームフォルダの SaveData/ に保存」を有効にするとセーブデータが統合セーブ管理の対象になります。無効時は QLIE ホストのプライベート領域に保存されます。「フローティングボタンを表示」を有効にするとゲーム内でタッチ／マウスと仮想ゲームパッドを切り替えられます。</string>
+    <string name="external_qlie_settings_hint">「ゲームフォルダの SaveData/ に保存」が有効かつ保存先フォルダが書き込み可能な場合、セーブデータはゲームフォルダに保存され統合セーブ管理の対象になります。無効時または書き込み不可時は QLIE ホストのプライベート領域にフォールバックし、統合セーブ管理の対象外となります。「フローティングボタンを表示」を有効にするとゲーム内でタッチ／マウスと仮想ゲームパッドを切り替えられます。</string>
     <string name="external_majiro_settings_hint">自動では利用可能な中国語化を優先します。音量は起動時に反映され、ゲーム内設定に従う場合は上書きしません。セーブ先はゲームフォルダ内の savedata です。</string>
     <string name="external_host_language">ゲーム言語</string>
     <string name="external_host_language_auto">自動（中国語化があれば中国語）</string>

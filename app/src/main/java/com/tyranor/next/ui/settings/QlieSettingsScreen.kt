@@ -1,5 +1,6 @@
 package com.tyranor.next.ui.settings
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
 import android.widget.Toast
@@ -34,7 +35,6 @@ import com.tyranor.next.R
 import com.tyranor.next.core.engine.external.QlieExternalEngineModule
 import com.tyranor.next.core.settings.EngineSettingsStore
 import com.tyranor.next.core.settings.QlieSettings
-import com.tyranor.next.theme.DialogItemSurface
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.theme.TopBarContentColor
 import com.tyranor.next.ui.common.AppAlertDialog
@@ -45,19 +45,16 @@ import com.tyranor.next.ui.common.DialogActionButton
 import com.tyranor.next.ui.common.DialogActionRole
 import com.tyranor.next.ui.common.SwitchPreference
 import com.tyranor.next.ui.common.TopBarIcon
-import com.tyranor.next.ui.common.motion.PressSquishDefaults
 import com.tyranor.next.ui.common.motion.breathing
-import com.tyranor.next.ui.common.motion.pressSquish
 import com.tyranor.next.ui.common.motion.skipEntranceOnDrag
 import com.tyranor.next.ui.common.motion.staggeredEntrance
 import com.tyranor.next.ui.common.notice.AppNotice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.io.File
-import java.io.FileInputStream
 
 @Composable
 internal fun QlieSettingsScreen() {
@@ -83,6 +80,15 @@ internal fun QlieSettingsScreen() {
                             AppNotice.Kind.Failure,
                         ).show()
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    AppNotice.makeText(
+                        context,
+                        R.string.engine_settings_yuris_font_path_unavailable,
+                        Toast.LENGTH_SHORT,
+                        AppNotice.Kind.Failure,
+                    ).show()
                 } finally {
                     importingFont = false
                 }
@@ -106,6 +112,15 @@ internal fun QlieSettingsScreen() {
                             AppNotice.Kind.Failure,
                         ).show()
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    AppNotice.makeText(
+                        context,
+                        R.string.engine_settings_qlie_system_data_invalid,
+                        Toast.LENGTH_SHORT,
+                        AppNotice.Kind.Failure,
+                    ).show()
                 } finally {
                     importingSystemData = false
                 }
@@ -162,9 +177,19 @@ internal fun QlieSettingsScreen() {
                                 global = null,
                                 importingFont = importingFont,
                                 importingSystemData = importingSystemData,
-                                onPickFont = { if (!importingFont) fontPicker.launch("*/*") },
+                                onPickFont = {
+                                    if (!importingFont) {
+                                        launchQliePickerSafely(context, R.string.engine_settings_yuris_font_path_unavailable) {
+                                            fontPicker.launch("*/*")
+                                        }
+                                    }
+                                },
                                 onPickSystemData = {
-                                    if (!importingSystemData) systemDataPicker.launch(arrayOf("*/*"))
+                                    if (!importingSystemData) {
+                                        launchQliePickerSafely(context, R.string.engine_settings_qlie_system_data_invalid) {
+                                            systemDataPicker.launch(arrayOf("*/*"))
+                                        }
+                                    }
                                 },
                                 onChange = { settings = it },
                             )
@@ -310,7 +335,6 @@ private fun QlieSystemDataPreference(
                         AppNavItem(
                             title = stringResource(R.string.engine_settings_follow_global_with_value, globalLabel),
                             showLeadingIcon = false,
-                            containerColor = DialogItemSurface,
                             showArrow = false,
                             indication = null,
                         ) {
@@ -321,7 +345,6 @@ private fun QlieSystemDataPreference(
                     AppNavItem(
                         title = noneLabel,
                         showLeadingIcon = false,
-                        containerColor = DialogItemSurface,
                         showArrow = false,
                         indication = null,
                     ) {
@@ -331,7 +354,6 @@ private fun QlieSystemDataPreference(
                     AppNavItem(
                         title = pickLabel,
                         showLeadingIcon = false,
-                        containerColor = DialogItemSurface,
                         showArrow = false,
                         indication = null,
                     ) {
@@ -366,7 +388,6 @@ private fun QlieSwitch(
         OverrideSwitch(title, base, value, onSet = onChange)
     } else {
         SwitchPreference(
-            modifier = Modifier.pressSquish(scale = PressSquishDefaults.RowScale),
             title = title,
             checked = value ?: base,
             onCheckedChange = onChange,
@@ -374,79 +395,30 @@ private fun QlieSwitch(
     }
 }
 
-private const val MAX_QLIE_FILE_BYTES = 32L * 1024L * 1024L
-private const val QLIE_SYSTEM_DATA_HEADER_LEN = 28
-private val QLIE_SYSTEM_DATA_TAG = byteArrayOf(0x4e, 0x4d, 0x32, 0xfd.toByte())
-private val QLIE_SYSTEM_DATA_SIGNATURE = "IMOSYSDATA12".toByteArray(Charsets.US_ASCII)
+internal fun launchQliePickerSafely(
+    context: Context,
+    @StringRes failureRes: Int,
+    launch: () -> Unit,
+) {
+    try {
+        launch()
+    } catch (_: ActivityNotFoundException) {
+        AppNotice.makeText(context, failureRes, Toast.LENGTH_SHORT, AppNotice.Kind.Failure).show()
+    }
+}
 
 /**
- * 解析并校验 QLIE 自定义字体：须位于 `/storage/` 共享存储、大小 ≤ 32 MiB 且带 SFNT/TTC 魔数
- * （与宿主 `QlieFontStore` 保持同一门槛，避免选择无效文件后启动时被宿主静默回退）。
+ * 解析并校验 QLIE 自定义字体：委托 `QlieSettings.validateFontFile` 在 core 层完成共享存储路径、
+ * 大小与 SFNT/TTC 魔数校验，并返回规范化后的本地文件路径。
  */
 internal suspend fun resolveQlieFontPath(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-    val raw = resolveYurisFontPath(context, uri) ?: return@withContext null
-    val normalized = QlieSettings.normalizePath(raw)
-    if (normalized.isEmpty()) return@withContext null
-    val file = runCatching { File(normalized).canonicalFile }.getOrNull() ?: return@withContext null
-    if (!file.path.startsWith("/storage/") || !QlieExternalEngineModule.isValidGameDirectory(file.path) ||
-        !file.isFile || !file.canRead()
-    ) return@withContext null
-    val size = file.length()
-    if (size <= 0L || size > MAX_QLIE_FILE_BYTES) return@withContext null
-    val head = readFileHeader(file, 4) ?: return@withContext null
-    if (head.size < 4 || !isSupportedQlieFontHeader(head)) return@withContext null
-    normalized
+    QlieSettings.validateFontFile(resolveYurisFontPath(context, uri))
 }
 
 /**
- * 解析并校验通过 SAF 选中的 PC 版 `SystemData.dat`：须位于 `/storage/` 共享存储、
- * 大小 `28..32 MiB` 且带原生 `IMOSYSDATA12` 封包头（与宿主 `QlieOverlayStore` 对齐）。
+ * 解析并校验通过 SAF 选中的 PC 版 `SystemData.dat`：委托 `QlieSettings.validateSystemDataFile`
+ * 在 core 层完成共享存储路径、大小与 `IMOSYSDATA12` 封包头校验，并返回规范化路径。
  */
 internal suspend fun resolveQlieSystemDataPath(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-    val raw = resolveYurisFontPath(context, uri) ?: return@withContext null
-    val normalized = QlieSettings.normalizePath(raw)
-    if (normalized.isEmpty()) return@withContext null
-    val file = runCatching { File(normalized).canonicalFile }.getOrNull() ?: return@withContext null
-    if (!file.path.startsWith("/storage/") || !QlieExternalEngineModule.isValidGameDirectory(file.path) ||
-        !file.isFile || !file.canRead()
-    ) return@withContext null
-    val size = file.length()
-    if (size < QLIE_SYSTEM_DATA_HEADER_LEN.toLong() || size > MAX_QLIE_FILE_BYTES) return@withContext null
-    val head = readFileHeader(file, QLIE_SYSTEM_DATA_HEADER_LEN) ?: return@withContext null
-    if (!isNativeQlieSystemDataHeader(head)) return@withContext null
-    normalized
-}
-
-internal fun isNativeQlieSystemDataHeader(head: ByteArray, length: Int = head.size): Boolean {
-    if (length < QLIE_SYSTEM_DATA_HEADER_LEN || head.size < QLIE_SYSTEM_DATA_HEADER_LEN) return false
-    for (i in QLIE_SYSTEM_DATA_TAG.indices) {
-        if (head[i] != QLIE_SYSTEM_DATA_TAG[i]) return false
-    }
-    var sigEnd = 12
-    while (sigEnd < QLIE_SYSTEM_DATA_HEADER_LEN && head[sigEnd] != 0.toByte()) sigEnd++
-    if (sigEnd - 12 != QLIE_SYSTEM_DATA_SIGNATURE.size) return false
-    for (i in QLIE_SYSTEM_DATA_SIGNATURE.indices) {
-        if (head[12 + i] != QLIE_SYSTEM_DATA_SIGNATURE[i]) return false
-    }
-    return true
-}
-
-private fun readFileHeader(file: File, count: Int): ByteArray? = runCatching {
-    val head = ByteArray(count)
-    FileInputStream(file).use { stream ->
-        var offset = 0
-        while (offset < count) {
-            val n = stream.read(head, offset, count - offset)
-            if (n < 0) break
-            offset += n
-        }
-        if (offset < count) null else head
-    }
-}.getOrNull()
-
-private fun isSupportedQlieFontHeader(head: ByteArray): Boolean {
-    if (head.size < 4) return false
-    if (head[0].toInt() == 0 && head[1].toInt() == 1 && head[2].toInt() == 0 && head[3].toInt() == 0) return true
-    val tag = String(head, 0, 4, Charsets.ISO_8859_1)
-    return tag == "true" || tag == "OTTO" || tag == "ttcf"
+    QlieSettings.validateSystemDataFile(resolveYurisFontPath(context, uri))
 }

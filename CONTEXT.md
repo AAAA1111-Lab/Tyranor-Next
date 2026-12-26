@@ -50,7 +50,7 @@ Siglus 之外同属一套底层运行库体系的三个软件渲染视觉小说�
 _Avoid_: 软渲染引擎、game_fb 引擎、siglus 族、siglus 引擎
 
 **外置 APK 引擎模块（External Engine Module）**:
-以独立 Android 应用形式分发、由用户另行安装的引擎运行时，用于承载 Ren'Py、RPG Maker RGSS、Ruffle（SWF / Flash）、MAGES.、N2System、AI5WIN、AGE 与 Godot 3 / 4 等游戏，由固定包名与静态注册表管理，与动态发现的「第三方 APK 运行时模块」是两套体系。游戏由模块运行，主 App 管理扫描、安装状态、启动协议及 AGE、ShiinaRio、Majiro、YU-RIS、EasyRPG 和 Android 11 及以上 Ren’Py 的游戏目录存档；Ren’Py 8.5.0 与 8.5.3 为分别可选的同包名版本，设备上一次只能安装其中一版；Ren’Py 8.6 运行时也属于此类。
+以独立 Android 应用形式分发、由用户另行安装的引擎运行时，用于承载 Ren'Py、RPG Maker RGSS、Ruffle（SWF / Flash）、MAGES.、N2System、AI5WIN、AGE、QLIE 与 Godot 3 / 4 等游戏，由固定包名与静态注册表管理，与动态发现的「第三方 APK 运行时模块」是两套体系。游戏由模块运行，主 App 管理扫描、安装状态、启动协议及 AGE、ShiinaRio、Majiro、Minori、MAGES.、QLIE、YU-RIS、EasyRPG 和 Android 11 及以上 Ren’Py 的游戏目录存档；Ren’Py 8.5.0 与 8.5.3 为分别可选的同包名版本，设备上一次只能安装其中一版；Ren’Py 8.6 运行时也属于此类。
 _Avoid_: 插件、引擎 DLC、第三方 APK 运行时模块（另一体系）
 
 **Godot 游戏包（Godot PCK）**:
@@ -96,7 +96,7 @@ minori（Musica / PAZ）视觉小说引擎，扫描层按根目录 `scr.paz` + �
 _Avoid_: 把 ReMinori 直接当作终端显示名、在主 App 按作品名单限制启动
 
 **QLIE 引擎（EngineType.QLIE）**:
-QLIE 视觉小说引擎，扫描层按根目录或 `GameData/` 下 `.pack` 封包末尾 28 字节 `FilePackVer1.0`–`FilePackVer3.1` 尾标通用识别；由独立外置宿主 APK `com.tyranor.next.qlie`（`SIRENA-Core/Tyranor-Next-QLIE` 承载 CrySirror）运行，主 App 不维护作品清单，按[启动协议](docs/QLIE宿主启动协议.md)下发 6 项引擎设置（含悬浮球显隐与临时解锁鉴赏/SAF 指定 `SystemData.dat`），默认将存档写入 `<游戏目录>/SaveData/` 并接入统一存档管理。
+以 `.pack` 封包识别的视觉小说引擎，由基于 CrySirror 的独立外置宿主 APK `com.tyranor.next.qlie` 按[启动协议](docs/QLIE宿主启动协议.md)运行。主 App 不维护作品清单，开启存档重定向时由统一存档管理接管游戏目录存档。
 _Avoid_: 把 CrySirror 直接当作终端显示名、在主 App 按作品名单限制启动
 
 **第三方 APK 运行时模块（Third-party APK Runtime Module）**:
