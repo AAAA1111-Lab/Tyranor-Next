@@ -270,14 +270,14 @@ class QlieExternalEngineModuleTest {
 
     @Test
     fun saveLocationFollowsExternalSaveRedirectAndPreservesExistingCaseVariant() {
-        val root = temporaryFolder.newFolder("qlie_saves_default")
+        val root = temporaryFolder.newFolder("qlie_saves_default").canonicalFile
         val defaultLoc = GameSaveManager.qlieSaveLocation(root, externalSaveRedirect = true)
         assertTrue(defaultLoc.available)
         assertEquals(File(root, "SaveData"), defaultLoc.directory)
         assertEquals(R.string.save_location_engine_game_dir, defaultLoc.descriptionRes)
         assertFalse(defaultLoc.directory!!.exists())
 
-        val rootCase = temporaryFolder.newFolder("qlie_saves_case")
+        val rootCase = temporaryFolder.newFolder("qlie_saves_case").canonicalFile
         val lower = File(rootCase, "savedata").apply { mkdir() }
         val existingLoc = GameSaveManager.qlieSaveLocation(rootCase, externalSaveRedirect = true)
         assertTrue(existingLoc.available)
@@ -288,7 +288,7 @@ class QlieExternalEngineModuleTest {
         assertNull(disabledLoc.directory)
         assertEquals(R.string.save_location_engine_no_file_interface, disabledLoc.descriptionRes)
 
-        val rootCollision = temporaryFolder.newFolder("qlie_saves_file_collision")
+        val rootCollision = temporaryFolder.newFolder("qlie_saves_file_collision").canonicalFile
         File(rootCollision, "savedata").writeText("not-a-directory")
         val collisionLoc = GameSaveManager.qlieSaveLocation(rootCollision, externalSaveRedirect = true)
         assertFalse(collisionLoc.available)
@@ -383,6 +383,53 @@ class QlieExternalEngineModuleTest {
         assertNull(
             com.tyranor.next.core.game.launch.EngineLauncher
                 .validateQliePermissionHintPath("/storage/emulated/0/Games/../Secret"),
+        )
+    }
+
+    @Test
+    fun qlieSaveDirectoryMatchesGameRootRejectsDriftedOrInvalidTargets() {
+        val gameA = temporaryFolder.newFolder("qlie_game_a").canonicalFile
+        val gameB = temporaryFolder.newFolder("qlie_game_b").canonicalFile
+        val saveA = File(gameA, "SaveData")
+        val lowerSaveA = File(gameA, "savedata")
+        val nestedSaveA = File(saveA, "SaveData")
+        val otherChildA = File(gameA, "OtherDir")
+
+        assertTrue(
+            com.tyranor.next.core.game.launch.EngineLauncher.qlieSaveDirectoryMatchesGameRoot(
+                "save-directory:${saveA.path}",
+                gameA.path,
+            ),
+        )
+        assertTrue(
+            com.tyranor.next.core.game.launch.EngineLauncher.qlieSaveDirectoryMatchesGameRoot(
+                "save-directory:${lowerSaveA.path}",
+                gameA.path,
+            ),
+        )
+        assertFalse(
+            com.tyranor.next.core.game.launch.EngineLauncher.qlieSaveDirectoryMatchesGameRoot(
+                "save-directory:${saveA.path}",
+                gameB.path,
+            ),
+        )
+        assertFalse(
+            com.tyranor.next.core.game.launch.EngineLauncher.qlieSaveDirectoryMatchesGameRoot(
+                "save-directory:${nestedSaveA.path}",
+                gameA.path,
+            ),
+        )
+        assertFalse(
+            com.tyranor.next.core.game.launch.EngineLauncher.qlieSaveDirectoryMatchesGameRoot(
+                "save-directory:${otherChildA.path}",
+                gameA.path,
+            ),
+        )
+        assertFalse(
+            com.tyranor.next.core.game.launch.EngineLauncher.qlieSaveDirectoryMatchesGameRoot(
+                saveA.path,
+                gameA.path,
+            ),
         )
     }
 

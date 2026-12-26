@@ -210,10 +210,10 @@ class GameSaveImportUnwrapTest {
     @Test
     fun qlieOwnExportRoundTripPreservesNestedSaveDataAndProfilePathsAndMatchesContentHash() {
         // 1. Nested SaveData/slot.dat inside active save root: own export marks entries so re-import does not strip SaveData/.
-        val saveRoot = temporaryFolder.newFolder("qlie_nested_savedata_root")
+        val saveRoot = temporaryFolder.newFolder("qlie_nested_savedata_root").canonicalFile
         val nestedSaveData = saveRoot.resolve("SaveData").apply { mkdirs() }
         val nestedFile = nestedSaveData.resolve("slot.dat").apply { writeText("nested-qlie-save") }
-        val nestedZip = File(temporaryFolder.root, "qlie_nested_export.zip")
+        val nestedZip = File(temporaryFolder.root.canonicalFile, "qlie_nested_export.zip")
         ZipOutputStream(FileOutputStream(nestedZip)).use { zip ->
             assertEquals(
                 1,
@@ -231,7 +231,7 @@ class GameSaveImportUnwrapTest {
             SaveContentHash.files(saveRoot, listOf(nestedFile)),
             SaveContentHash.archive(nestedZip),
         )
-        val nestedStaging = temporaryFolder.newFolder("qlie_nested_staging")
+        val nestedStaging = temporaryFolder.newFolder("qlie_nested_staging").canonicalFile
         val nestedExtracted = nestedZip.inputStream().use { GameSaveManager.extractZipWithMetadata(it, nestedStaging) }
         assertEquals(1, nestedExtracted.fileCount)
         assertTrue(nestedExtracted.preserveRoot)
@@ -244,9 +244,9 @@ class GameSaveImportUnwrapTest {
         assertTrue(File(nestedUnwrapped, "SaveData/slot.dat").isFile)
 
         // 2. profile/slot.dat round-trip remains intact.
-        val profileRoot = temporaryFolder.newFolder("qlie_profile_root")
+        val profileRoot = temporaryFolder.newFolder("qlie_profile_root").canonicalFile
         profileRoot.resolve("profile").apply { mkdirs() }.resolve("slot.dat").writeText("profile-qlie-save")
-        val profileZip = File(temporaryFolder.root, "qlie_profile_export.zip")
+        val profileZip = File(temporaryFolder.root.canonicalFile, "qlie_profile_export.zip")
         ZipOutputStream(FileOutputStream(profileZip)).use { zip ->
             assertEquals(
                 1,
@@ -260,7 +260,7 @@ class GameSaveImportUnwrapTest {
                 ),
             )
         }
-        val profileStaging = temporaryFolder.newFolder("qlie_profile_staging")
+        val profileStaging = temporaryFolder.newFolder("qlie_profile_staging").canonicalFile
         val profileExtracted = profileZip.inputStream().use { GameSaveManager.extractZipWithMetadata(it, profileStaging) }
         assertTrue(profileExtracted.preserveRoot)
         val profileUnwrapped = GameSaveManager.unwrapOuterDirs(

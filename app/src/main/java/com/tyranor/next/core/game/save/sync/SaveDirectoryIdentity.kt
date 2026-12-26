@@ -62,9 +62,10 @@ internal fun requiresPhysicalSaveHandoff(engine: EngineType): Boolean = engine =
 internal fun missingRequiredSaveKey(engine: EngineType, key: String?): Boolean =
     requiresPhysicalSaveHandoff(engine) && key == null
 
-/** 外置宿主直接读写游戏目录、由宿主自行管理存档的引擎：启动前须解析为物理目录。 */
+/** 外置宿主直接读写游戏目录的引擎：启动与存档解析须使用物理目录校验，禁止信任第三方 DocumentProvider 路径映射。 */
 internal fun requiresPhysicalHostDirectory(engine: EngineType): Boolean =
-    requiresPhysicalSaveHandoff(engine) || engine == EngineType.N2SYSTEM || engine == EngineType.AI5WIN
+    requiresPhysicalSaveHandoff(engine) || engine == EngineType.N2SYSTEM ||
+        engine == EngineType.AI5WIN || engine == EngineType.QLIE
 
 internal fun storagePermissionCandidate(engine: EngineType, path: String?, mapUri: () -> String?): String? =
     path ?: if (requiresPhysicalHostDirectory(engine)) mapUri() else null

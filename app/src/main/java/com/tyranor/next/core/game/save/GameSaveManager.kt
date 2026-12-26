@@ -203,19 +203,26 @@ class GameSaveManager(private val context: Context) {
     }
 
     /** Library-wide lock discovery must not initialize every game's legacy saves. */
-    internal fun directoryForIdentity(game: ScanGame, qlieRedirectOverride: Boolean? = null): File? {
-        if (game.engine != EngineType.KIRIKIRI) return resolveSaveLocation(game, qlieRedirectOverride).directory
+    internal fun directoryForIdentity(
+        game: ScanGame,
+        qlieRedirectOverride: Boolean? = null,
+        qlieGameRootOverride: File? = null,
+    ): File? {
+        if (game.engine != EngineType.KIRIKIRI) {
+            return resolveSaveLocation(game, qlieRedirectOverride, qlieGameRootOverride).directory
+        }
         val root = resolveGameDirectory(game) ?: return null
         val settings = EngineSettingsResolver.resolve(appContext, game, root)
         return KrSaveDirectories.location(appContext, game, root, settings.krScopedSaveDir)
     }
 
     fun resolveSaveLocation(game: ScanGame): SaveLocation =
-        resolveSaveLocation(game, qlieRedirectOverride = null)
+        resolveSaveLocation(game, qlieRedirectOverride = null, qlieGameRootOverride = null)
 
     internal fun resolveSaveLocation(
         game: ScanGame,
         qlieRedirectOverride: Boolean?,
+        qlieGameRootOverride: File? = null,
     ): SaveLocation {
         if (game.engine == EngineType.RUNTIME_MODULE) {
             runtimeSaveAccess.get()?.takeIf { it.gameUri == game.uri }?.snapshot?.let { pinned ->
@@ -277,7 +284,7 @@ class GameSaveManager(private val context: Context) {
         if (game.engine == EngineType.QLIE) {
             val redirect = qlieRedirectOverride
                 ?: (EngineSettingsResolver.resolve(appContext, game, null).qlie.externalSaveRedirect != false)
-            val root = if (redirect) resolveGameDirectory(game)?.let(::File) else null
+            val root = if (redirect) (qlieGameRootOverride ?: resolveGameDirectory(game)?.let(::File)) else null
             return qlieSaveLocation(
                 root,
                 redirect,
@@ -1329,7 +1336,9 @@ class GameSaveManager(private val context: Context) {
 
     private fun resolveGameDirectory(game: ScanGame): String? {
         if (game.engine == EngineType.SYSTEMNNN) return SystemNnnGameDirectory.accessible(appContext, game.uri)?.absolutePath
-        if (requiresPhysicalSaveHandoff(game.engine)) return GamePathUtils.resolveMajiroDirectory(appContext, game.uri)
+        if (requiresPhysicalSaveHandoff(game.engine) || game.engine == EngineType.QLIE) {
+            return GamePathUtils.resolveMajiroDirectory(appContext, game.uri)
+        }
         return GamePathUtils.resolveLocalDirectory(appContext, game.uri, allowSafOnly = game.engine == EngineType.KIRIKIRI)
     }
 

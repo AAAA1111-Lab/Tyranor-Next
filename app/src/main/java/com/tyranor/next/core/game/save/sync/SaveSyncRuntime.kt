@@ -223,6 +223,7 @@ object SaveSyncRuntime {
         expectedActiveKey: String = activeKey(context, game),
         allowSystemNnnSaveRebind: Boolean = false,
         qlieRedirectOverride: Boolean? = null,
+        qlieGameRootOverride: File? = null,
     ): LaunchTicket? = SaveSyncLocks.session(SaveContentHash.text(game.uri)) {
         // 在目录门禁内、同步快照和宿主交接前恢复中断的交换，关闭 WebDAV 时也适用。
         val destination = when {
@@ -230,7 +231,7 @@ object SaveSyncRuntime {
             requiresPhysicalSaveHandoff(game.engine) -> File(expectedActiveKey.removePrefix(SAVE_DIRECTORY_KEY_PREFIX))
             // 目录里已有内容时，备份留给下次导入处理，那里会先补回宿主文件。
             restoresInterruptedImportOnLaunch(game.engine) -> GameSaveManager(context)
-                .directoryForIdentity(game, qlieRedirectOverride)
+                .directoryForIdentity(game, qlieRedirectOverride, qlieGameRootOverride)
                 ?.takeIf { !it.exists() || it.list()?.isEmpty() == true }
             else -> null
         }
@@ -239,14 +240,24 @@ object SaveSyncRuntime {
             try {
                 if (transaction.hasPendingBackup() && !transaction.committed()) {
                     if (isGameRunning(context, game)) throw SaveSyncException(SaveSyncError.GAME_RUNNING)
-                    requireSameSaveDirectory(expectedActiveKey, activeKey(context, game, qlieRedirectOverride))
+                    requireSameSaveDirectory(
+                        expectedActiveKey,
+                        activeKey(context, game, qlieRedirectOverride, qlieGameRootOverride),
+                    )
                     transaction.restoreMissingForLaunch()
                 }
             } catch (failure: GameSaveException) {
                 throw SaveSyncException(SaveSyncError.SAVE_UNAVAILABLE, cause = failure)
             }
         }
-        prepareLaunchLocked(context, game, expectedActiveKey, allowSystemNnnSaveRebind, qlieRedirectOverride)
+        prepareLaunchLocked(
+            context,
+            game,
+            expectedActiveKey,
+            allowSystemNnnSaveRebind,
+            qlieRedirectOverride,
+            qlieGameRootOverride,
+        )
     }
 
     private suspend fun prepareLaunchLocked(
@@ -255,12 +266,18 @@ object SaveSyncRuntime {
         expectedActiveKey: String,
         allowSystemNnnSaveRebind: Boolean,
         qlieRedirectOverride: Boolean? = null,
+        qlieGameRootOverride: File? = null,
     ): LaunchTicket? {
         var rebinding = false
         try {
             val enabledGeneration = WebDavSettingsStore.enabledGeneration(context) ?: return null
-            requireSameSaveDirectory(expectedActiveKey, activeKey(context, game, qlieRedirectOverride))
-            if (!GameSaveManager(context).resolveSaveLocation(game, qlieRedirectOverride).available) return null
+            requireSameSaveDirectory(
+                expectedActiveKey,
+                activeKey(context, game, qlieRedirectOverride, qlieGameRootOverride),
+            )
+            if (!GameSaveManager(context).resolveSaveLocation(game, qlieRedirectOverride, qlieGameRootOverride).available) {
+                return null
+            }
             if (isGameRunning(context, game)) return null
             val config = WebDavSettingsStore.load(context)
             val token = UUID.randomUUID().toString()
@@ -319,7 +336,10 @@ object SaveSyncRuntime {
             if (baselineMetadata.isBlank() && previousBaseline.isNotBlank()) {
                 baselineMetadata = cached?.takeIf { it.contentHash == previousBaseline }?.metadataHash.orEmpty()
             }
-            requireSameSaveDirectory(directoryKey, activeKey(context, game, qlieRedirectOverride))
+            requireSameSaveDirectory(
+                directoryKey,
+                activeKey(context, game, qlieRedirectOverride, qlieGameRootOverride),
+            )
             return WebDavSettingsStore.whileEnabled(context, enabledGeneration) {
                 store.save(key, JSONObject().put("uri", game.uri).put("baseline", baseline)
                     .put("activeKey", directoryKey)
@@ -1136,6 +1156,7 @@ object SaveSyncRuntime {
         context: Context,
         game: ScanGame,
         qlieRedirectEnabled: Boolean? = null,
+        qlieGameRootOverride: File? = null,
     ): SaveSyncLaunchAdmission {
         if (game.engine == EngineType.RUNTIME_MODULE) {
             val packageName = game.runtimeModulePackage ?: return SaveSyncLaunchAdmission.Unmanaged
@@ -1163,7 +1184,11 @@ object SaveSyncRuntime {
             if (!redirectEnabled) return SaveSyncLaunchAdmission.Unmanaged
             val canonicalPath = try {
                 GameSaveManager(context)
-                    .resolveSaveLocation(game, qlieRedirectOverride = redirectEnabled)
+                    .resolveSaveLocation(
+                        game,
+                        qlieRedirectOverride = redirectEnabled,
+                        qlieGameRootOverride = qlieGameRootOverride,
+                    )
                     .directory
                     ?.canonicalPath
             } catch (cancelled: CancellationException) {
@@ -1305,8 +1330,9 @@ object SaveSyncRuntime {
         context: Context,
         game: ScanGame,
         qlieRedirectOverride: Boolean? = null,
+        qlieGameRootOverride: File? = null,
     ): String = saveDirectoryIdentity(game) {
-        GameSaveManager(context).directoryForIdentity(it, qlieRedirectOverride)
+        GameSaveManager(context).directoryForIdentity(it, qlieRedirectOverride, qlieGameRootOverride)
     }
 
     private fun activeKey(context: Context, uri: String): String =

@@ -195,10 +195,11 @@ object EngineLauncher {
                 }
                 module
             } else null
-            // Re-sample QLIE settings on each admission attempt so a concurrent redirect toggle
-            // while waiting on the save lock re-admits cleanly, while save admission and host
-            // Intent payload always consume the exact same externalSaveRedirect snapshot.
+            // Re-sample QLIE settings and resolved physical game directory together on each
+            // admission attempt so save admission, lock/restore, marker persistence, and the
+            // dispatched host Intent always bind to the exact same settings and directory identity.
             var qlieSettingsSnapshot: com.tyranor.next.core.settings.QlieSettings? = null
+            var qlieDirectorySnapshot: String? = null
             // 同一路径上一份档案的存档没收走之前不启动，避免新游戏读到或改写它。
             if (!GameDossiers.settleSaves(context, entry)) {
                 return@withLaunchDiagnostics LaunchResult.Failure.SavePreparationFailed(SaveSyncError.SAVE_UNAVAILABLE)
@@ -211,11 +212,18 @@ object EngineLauncher {
                         } else {
                             null
                         }
+                        val resolvedQlieDir = if (entry.engine == EngineType.QLIE) {
+                            resolveGameDirectory(context, entry)
+                        } else {
+                            null
+                        }
                         qlieSettingsSnapshot = snapshot
+                        qlieDirectorySnapshot = resolvedQlieDir
                         SaveSyncRuntime.launchAdmission(
                             context,
                             entry,
                             snapshot?.let { it.externalSaveRedirect != false },
+                            qlieGameRootOverride = resolvedQlieDir?.let(::File),
                         )
                     },
                     managed = { admission ->
@@ -226,6 +234,7 @@ object EngineLauncher {
                             admission,
                             runtimeModule,
                             qlieSettingsSnapshot = qlieSettingsSnapshot,
+                            qlieDirectorySnapshot = qlieDirectorySnapshot,
                         )
                     },
                     unmanaged = {
@@ -235,6 +244,7 @@ object EngineLauncher {
                             patchChoice,
                             runtimeModule,
                             qlieSettingsSnapshot = qlieSettingsSnapshot,
+                            qlieDirectorySnapshot = qlieDirectorySnapshot,
                         )
                     },
                 )
@@ -275,6 +285,7 @@ object EngineLauncher {
         admission: SaveSyncLaunchAdmission.Directory?,
         runtimeModule: RuntimeModuleDescriptor? = null,
         qlieSettingsSnapshot: com.tyranor.next.core.settings.QlieSettings? = null,
+        qlieDirectorySnapshot: String? = null,
     ): LaunchResult? {
         val directoryKey = admission?.key
         // QLIE redirected launches must never register a wildcard (null directoryKey) marker that
@@ -320,6 +331,7 @@ object EngineLauncher {
                         qlieRedirectOverride = qlieSettingsSnapshot?.let { snapshot ->
                             snapshot.externalSaveRedirect != false
                         },
+                        qlieGameRootOverride = qlieDirectorySnapshot?.let(::File),
                     )
                 }
             } catch (failure: SaveSyncException) {
@@ -342,6 +354,7 @@ object EngineLauncher {
                 allowXs4LegacyImport,
                 externalExitToken = grace,
                 qlieSettingsSnapshot = qlieSettingsSnapshot,
+                qlieDirectorySnapshot = qlieDirectorySnapshot,
             ) {
                 dispatched = true
                 SaveSyncRuntime.optionalLaunchDispatched(context, game, grace, directoryKey)
@@ -423,6 +436,7 @@ object EngineLauncher {
         allowXs4LegacyImport: Boolean = false,
         externalExitToken: String? = null,
         qlieSettingsSnapshot: com.tyranor.next.core.settings.QlieSettings? = null,
+        qlieDirectorySnapshot: String? = null,
         onDispatched: () -> Unit = {},
     ): LaunchResult {
         if (game.engine == EngineType.ETHORNELL) {
@@ -437,6 +451,7 @@ object EngineLauncher {
                         allowXs4LegacyImport,
                         externalExitToken,
                         qlieSettingsSnapshot,
+                        qlieDirectorySnapshot,
                         onDispatched,
                     )
                 } catch (cancelled: CancellationException) {
@@ -457,6 +472,7 @@ object EngineLauncher {
             allowXs4LegacyImport,
             externalExitToken,
             qlieSettingsSnapshot,
+            qlieDirectorySnapshot,
             onDispatched,
         )
     }
@@ -470,6 +486,7 @@ object EngineLauncher {
         allowXs4LegacyImport: Boolean,
         externalExitToken: String?,
         qlieSettingsSnapshot: com.tyranor.next.core.settings.QlieSettings?,
+        qlieDirectorySnapshot: String?,
         onDispatched: () -> Unit,
     ): LaunchResult {
         launchingUris.add(game.uri)
@@ -483,6 +500,7 @@ object EngineLauncher {
                 allowXs4LegacyImport,
                 externalExitToken,
                 qlieSettingsSnapshot,
+                qlieDirectorySnapshot,
                 onDispatched,
             )
         } finally {
@@ -499,6 +517,7 @@ object EngineLauncher {
         allowXs4LegacyImport: Boolean,
         externalExitToken: String?,
         qlieSettingsSnapshot: com.tyranor.next.core.settings.QlieSettings?,
+        qlieDirectorySnapshot: String?,
         onDispatched: () -> Unit,
     ): LaunchResult {
         // 旧 PC 条目和未知引擎（含第三方运行时模块卸载/禁用后的降级条目）不再落入 Tyrano 宿主兜底；请用户重新扫描。
@@ -549,12 +568,12 @@ object EngineLauncher {
                 }
                 return LaunchResult.Failure.ExternalEmulatorFailed(result)
             }
-        // 外置模块先于内置目录解析确定路径：文件型入口（SWF）取所在目录，其余保持目录解析
+        // 外置模块先于内置目录解析确定路径：文件型入口（SWF）取所在目录，QLIE 复用准入期已固定的物理目录快照。
         val defaultModule = ExternalEngineModuleRegistry.moduleForEngine(game.engine)
-        val path = if (defaultModule?.launchEntryIsFile == true) {
-            resolveLaunchEntryDirectory(context, game)
-        } else {
-            resolveGameDirectory(context, game)
+        val path = when {
+            defaultModule?.launchEntryIsFile == true -> resolveLaunchEntryDirectory(context, game)
+            game.engine == EngineType.QLIE -> qlieDirectorySnapshot ?: resolveGameDirectory(context, game)
+            else -> resolveGameDirectory(context, game)
         }
         // 三级设置（应用级 + 单游戏覆盖）一次性解析，后续 Intent 组装只消费生效值（P0-3）；
         // QLIE 复用本次启动准入阶段已快照的设置，避免准入与 Intent 载荷观察到不同的重定向状态。
@@ -592,6 +611,12 @@ object EngineLauncher {
                 requestGameStorageAccess(context, game, permissionPath)?.let { return it }
                 if (path == null) return LaunchResult.Failure.GameDirUnresolved
                 if (missingRequiredSaveKey(game.engine, expectedSaveDirectoryKey)) {
+                    return LaunchResult.Failure.SavePreparationFailed(SaveSyncError.SAVE_UNAVAILABLE)
+                }
+                if (game.engine == EngineType.QLIE &&
+                    expectedSaveDirectoryKey != null &&
+                    !qlieSaveDirectoryMatchesGameRoot(expectedSaveDirectoryKey, path)
+                ) {
                     return LaunchResult.Failure.SavePreparationFailed(SaveSyncError.SAVE_UNAVAILABLE)
                 }
             }
@@ -1753,6 +1778,35 @@ object EngineLauncher {
         return normalized.takeIf {
             com.tyranor.next.core.engine.external.QlieExternalEngineModule.isValidGameDirectory(it)
         }
+    }
+
+    /**
+     * 校验 QLIE 受管理启动在准入期锁定的 SaveData 目录键，确实是待分发物理游戏目录的直接
+     * `SaveData`（大小写不敏感）子目录，避免目录身份与宿主交接路径漂移导致写入未受保护。
+     */
+    internal fun qlieSaveDirectoryMatchesGameRoot(
+        expectedSaveDirectoryKey: String,
+        gameDirectoryPath: String,
+    ): Boolean {
+        if (!expectedSaveDirectoryKey.startsWith(com.tyranor.next.core.game.save.sync.SAVE_DIRECTORY_KEY_PREFIX)) {
+            return false
+        }
+        val savePath = expectedSaveDirectoryKey
+            .removePrefix(com.tyranor.next.core.game.save.sync.SAVE_DIRECTORY_KEY_PREFIX)
+        if (savePath.isBlank() || gameDirectoryPath.isBlank()) return false
+        val canonicalGame = com.tyranor.next.core.engine.external.QlieExternalEngineModule
+            .resolveCanonicalGameDirectory(gameDirectoryPath) ?: return false
+        val canonicalSave = try {
+            File(savePath).canonicalFile
+        } catch (_: java.io.IOException) {
+            return false
+        } catch (_: SecurityException) {
+            return false
+        }
+        val parent = canonicalSave.parentFile?.path ?: return false
+        val normalizedParent = com.tyranor.next.core.engine.external.QlieExternalEngineModule
+            .normalizeGameDirectory(parent)
+        return normalizedParent == canonicalGame && canonicalSave.name.equals("SaveData", ignoreCase = true)
     }
 }
 
