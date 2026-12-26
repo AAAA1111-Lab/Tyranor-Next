@@ -300,6 +300,7 @@ private class PlayStatusSourceHandle<T>(
     private val refreshNonceState: MutableIntState,
     private val pendingConfirmRereadState: MutableState<Boolean>,
     private val awaitingPlaytimeConfirmState: MutableState<Boolean>,
+    private val readingState: MutableState<Boolean>,
 ) {
     var result: Result<T>?
         get() = resultState.value
@@ -318,12 +319,22 @@ private class PlayStatusSourceHandle<T>(
     var awaitingPlaytimeConfirm: Boolean
         get() = awaitingPlaytimeConfirmState.value
         set(value) { awaitingPlaytimeConfirmState.value = value }
+    /** 回读请求在途：保留已有成功结果（不闪烁且不阻断五态操作），同时驱动时长行加载态与重试防重入。 */
+    var reading: Boolean
+        get() = readingState.value
+        set(value) { readingState.value = value }
 
     fun scheduleConfirmReread(blockPlaytimeUntilConfirmed: Boolean = false) {
         pendingConfirmReread = true
         if (blockPlaytimeUntilConfirmed) {
             awaitingPlaytimeConfirm = true
         }
+        refreshNonce++
+    }
+
+    fun requestRetry() {
+        if (reading) return
+        reading = true
         refreshNonce++
     }
 }
@@ -346,12 +357,15 @@ private fun <T> rememberPlayStatusSourceRead(
     val refreshNonceState = remember(gameUri) { mutableIntStateOf(0) }
     val pendingConfirmRereadState = remember(gameUri, boundId, sessionEpoch) { mutableStateOf(false) }
     val awaitingPlaytimeConfirmState = remember(gameUri, boundId, sessionEpoch) { mutableStateOf(false) }
+    val readingState = remember(gameUri, boundId, sessionEpoch) { mutableStateOf(false) }
+    val readTokenState = remember(gameUri, boundId, sessionEpoch) { mutableIntStateOf(0) }
     val handle = remember(
         resultState,
         opEpochState,
         refreshNonceState,
         pendingConfirmRereadState,
         awaitingPlaytimeConfirmState,
+        readingState,
     ) {
         PlayStatusSourceHandle(
             resultState = resultState,
@@ -359,32 +373,42 @@ private fun <T> rememberPlayStatusSourceRead(
             refreshNonceState = refreshNonceState,
             pendingConfirmRereadState = pendingConfirmRereadState,
             awaitingPlaytimeConfirmState = awaitingPlaytimeConfirmState,
+            readingState = readingState,
         )
     }
     LaunchedEffect(gameUri, boundId, sessionEpoch, handle.refreshNonce) {
+        val readToken = ++readTokenState.intValue
         val opEpoch = ++handle.opEpoch
         val id = boundId?.takeIf { it.isNotBlank() } ?: run {
+            handle.reading = false
             handle.pendingConfirmReread = false
             handle.awaitingPlaytimeConfirm = false
             return@LaunchedEffect
         }
-        // 仅初次加载或从失败态恢复时清为加载中；写后确认回读保留当前状态防闪烁
-        if (handle.result == null || handle.result?.isFailure == true) {
-            handle.result = null
-        }
-        val loaded = withContext(Dispatchers.IO) {
-            statusResult { readStatus(id) }.also { result ->
-                if (result.isFailure) PlayStatusSummaryCache.invalidate(gameUri)
+        handle.reading = true
+        try {
+            // 仅初次加载或从失败态恢复时清为加载中；写后确认回读保留当前状态防闪烁
+            if (handle.result == null || handle.result?.isFailure == true) {
+                handle.result = null
             }
-        }
-        if (handle.opEpoch == opEpoch) {
-            handle.result = loaded
-            if (loaded.isSuccess) {
-                handle.pendingConfirmReread = false
-                // 仅当回读返回有效可确认的时长证据时才解除确认门控，避免畸形字段误解锁
-                if (isPlaytimeConfirmed(loaded.getOrThrow())) {
-                    handle.awaitingPlaytimeConfirm = false
+            val loaded = withContext(Dispatchers.IO) {
+                statusResult { readStatus(id) }.also { result ->
+                    if (result.isFailure) PlayStatusSummaryCache.invalidate(gameUri)
                 }
+            }
+            if (handle.opEpoch == opEpoch) {
+                handle.result = loaded
+                if (loaded.isSuccess) {
+                    handle.pendingConfirmReread = false
+                    // 仅当回读返回有效可确认的时长证据时才解除确认门控，避免畸形字段误解锁
+                    if (isPlaytimeConfirmed(loaded.getOrThrow())) {
+                        handle.awaitingPlaytimeConfirm = false
+                    }
+                }
+            }
+        } finally {
+            if (readTokenState.intValue == readToken) {
+                handle.reading = false
             }
         }
     }
@@ -1221,6 +1245,17 @@ private fun PlayStatusPickHost(
         AppSettingsStore.COVER_SOURCE_NEXTMOE -> nextmoeState.pendingConfirmReread
         else -> false
     }
+    val sourceReading = when (source) {
+        AppSettingsStore.COVER_SOURCE_VNDB -> vndbState.reading
+        AppSettingsStore.COVER_SOURCE_HIKARINAGI -> hikarinagiState.reading
+        AppSettingsStore.COVER_SOURCE_NEXTMOE -> nextmoeState.reading
+        else -> false
+    }
+    val playtimeReading = when (source) {
+        AppSettingsStore.COVER_SOURCE_HIKARINAGI -> hikarinagiState.reading
+        AppSettingsStore.COVER_SOURCE_NEXTMOE -> nextmoeState.reading
+        else -> false
+    }
     val hikarinagiPlaytimeUnconfirmed = source == AppSettingsStore.COVER_SOURCE_HIKARINAGI &&
         hikarinagiResult?.getOrNull()?.let { !it.timeToFinishConfirmed } == true
     val nextmoePlaytimeMalformed = source == AppSettingsStore.COVER_SOURCE_NEXTMOE &&
@@ -1228,9 +1263,11 @@ private fun PlayStatusPickHost(
     val playtimeUnconfirmedRetryable = (playtimeAwaitingConfirm && !playtimePendingReread) ||
         hikarinagiPlaytimeUnconfirmed ||
         nextmoePlaytimeMalformed
+    val playtimeRetrying = playtimeReading && playtimeUnconfirmedRetryable
     val playtimeReadReady = playtimeReadResult?.isSuccess == true &&
         !playtimeAwaitingConfirm &&
-        !hikarinagiPlaytimeUnconfirmed
+        !hikarinagiPlaytimeUnconfirmed &&
+        !playtimeRetrying
     val playtimeTitle = when (source) {
         AppSettingsStore.COVER_SOURCE_HIKARINAGI -> stringResource(R.string.game_playtime_row_hikarinagi_title)
         AppSettingsStore.COVER_SOURCE_NEXTMOE -> stringResource(R.string.game_playtime_row_nextmoe_title)
@@ -1244,6 +1281,8 @@ private fun PlayStatusPickHost(
     val playtimeSummary = if (playtimeTitle != null) {
         when {
             playtimeReadResult == null -> stringResource(R.string.common_loading)
+            // 畸形/未确认回读重试在途时在时长行显示加载态，保留成功结果以免阻断五态操作
+            playtimeRetrying -> stringResource(R.string.common_loading)
             // 确认回读失败或回读返回未确认/畸形时长时提示暂锁，引导用户点击重试后再修改
             playtimeAwaitingConfirm && (playtimeReadResult.isFailure || !playtimePendingReread) ->
                 stringResource(R.string.game_playtime_confirm_reread_failed)
@@ -1286,11 +1325,13 @@ private fun PlayStatusPickHost(
         else -> false
     }
     val onRetry: (() -> Unit)? = when {
+        sourceReading -> null
         source == AppSettingsStore.COVER_SOURCE_NEXTMOE && (statusHintIsError || playtimeUnconfirmedRetryable) ->
-            ({ nextmoeState.refreshNonce++ })
-        source == AppSettingsStore.COVER_SOURCE_VNDB && statusHintIsError -> ({ vndbState.refreshNonce++ })
+            ({ nextmoeState.requestRetry() })
+        source == AppSettingsStore.COVER_SOURCE_VNDB && statusHintIsError ->
+            ({ vndbState.requestRetry() })
         source == AppSettingsStore.COVER_SOURCE_HIKARINAGI && (statusHintIsError || playtimeUnconfirmedRetryable) ->
-            ({ hikarinagiState.refreshNonce++ })
+            ({ hikarinagiState.requestRetry() })
         else -> null
     }
     PlayStatusPickDialog(
