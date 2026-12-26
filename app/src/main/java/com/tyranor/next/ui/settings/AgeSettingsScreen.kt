@@ -4,61 +4,37 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Help
-import androidx.compose.material.icons.filled.Cancel
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import com.tyranor.next.R
 import com.tyranor.next.core.engine.external.AgeExternalEngineModule
-import com.tyranor.next.core.engine.external.ExternalEngineLauncher
-import com.tyranor.next.core.engine.external.ExternalEngineUpdate
-import com.tyranor.next.core.engine.external.ExternalEngineUpdateChecker
 import com.tyranor.next.core.settings.AgeSettings
 import com.tyranor.next.core.settings.EngineSettingsStore
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.theme.TopBarContentColor
 import com.tyranor.next.ui.common.AppSecondaryTopBar
-import com.tyranor.next.ui.common.NoRippleTextButton
 import com.tyranor.next.ui.common.SwitchPreference
 import com.tyranor.next.ui.common.TopBarIcon
-import com.tyranor.next.ui.common.motion.BlurCrossfade
-import com.tyranor.next.ui.common.motion.ExpandVisibility
 import com.tyranor.next.ui.common.motion.PressSquishDefaults
 import com.tyranor.next.ui.common.motion.pressSquish
 import com.tyranor.next.ui.common.motion.skipEntranceOnDrag
 import com.tyranor.next.ui.common.motion.staggeredEntrance
 import com.tyranor.next.ui.common.notice.AppNotice
-import com.tyranor.next.ui.common.rememberSharedVectorPainter
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -66,18 +42,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun AgeSettingsScreen() {
     val context = LocalContext.current
     var settings by remember { mutableStateOf(EngineSettingsStore.loadAge(context)) }
-    var moduleReady by remember {
-        mutableStateOf(ExternalEngineLauncher.isPackageInstalled(context, AgeExternalEngineModule))
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        moduleReady = ExternalEngineLauncher.isPackageInstalled(context, AgeExternalEngineModule)
-    }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val moduleUpdate by produceState<ExternalEngineUpdate?>(null, lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            value = ExternalEngineUpdateChecker.check(context, AgeExternalEngineModule)
-        }
-    }
 
     MiuixSettingsTheme {
         Scaffold(
@@ -115,31 +79,7 @@ internal fun AgeSettingsScreen() {
                 item {
                     Box(Modifier.staggeredEntrance(0)) {
                         EngineCard(stringResource(R.string.engine_settings_age_card)) {
-                            ExternalHostStatusRow(installed = moduleReady, update = moduleUpdate)
-                            ExpandVisibility(!moduleReady || moduleUpdate != null) {
-                                val actionLabel = if (moduleUpdate != null) {
-                                    R.string.engine_module_download_latest
-                                } else {
-                                    R.string.engine_settings_impacto_module_get
-                                }
-                                NoRippleTextButton(
-                                    text = stringResource(actionLabel),
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    onClick = {
-                                        val opened = moduleUpdate?.let {
-                                            ExternalEngineLauncher.openInstallPage(context, it.releasesUrl)
-                                        } ?: ExternalEngineLauncher.openInstallPage(context, AgeExternalEngineModule)
-                                        if (!opened) {
-                                            AppNotice.makeText(
-                                                context,
-                                                R.string.engine_open_download_failed,
-                                                Toast.LENGTH_SHORT,
-                                                kind = AppNotice.Kind.Failure,
-                                            ).show()
-                                        }
-                                    },
-                                )
-                            }
+                            ExternalHostStatusRow(AgeExternalEngineModule)
                         }
                     }
                 }
@@ -151,62 +91,6 @@ internal fun AgeSettingsScreen() {
                     }
                 }
             }
-        }
-    }
-}
-
-private enum class ExternalHostState { Ready, UpdateAvailable, Unavailable }
-
-/** 外置宿主安装与更新检测状态行（对齐 MAGES. 外置模块卡片样式），AGE 与 Minori 设置页共用。 */
-@Composable
-internal fun ExternalHostStatusRow(installed: Boolean, update: ExternalEngineUpdate?) {
-    val state = when {
-        update != null -> ExternalHostState.UpdateAvailable
-        installed -> ExternalHostState.Ready
-        else -> ExternalHostState.Unavailable
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                stringResource(R.string.engine_settings_impacto_module_status),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            BlurCrossfade(Triple(state, update?.installedVersion, update?.latestVersion)) { (currentState, curVer, latestVer) ->
-                val summary = when {
-                    currentState == ExternalHostState.UpdateAvailable && curVer != null && latestVer != null ->
-                        stringResource(R.string.engine_module_update_versions, curVer, latestVer)
-                    currentState == ExternalHostState.Ready ->
-                        stringResource(R.string.engine_module_installed)
-                    else ->
-                        stringResource(R.string.engine_module_install_or_update)
-                }
-                Text(
-                    summary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-        }
-        BlurCrossfade(state) { currentState ->
-            val icon = when (currentState) {
-                ExternalHostState.Ready -> Icons.Filled.CheckCircle
-                ExternalHostState.UpdateAvailable -> Icons.AutoMirrored.Filled.Help
-                ExternalHostState.Unavailable -> Icons.Filled.Cancel
-            }
-            val tint = when (currentState) {
-                ExternalHostState.Ready -> MiuixTheme.colorScheme.primary
-                ExternalHostState.UpdateAvailable -> MaterialTheme.colorScheme.tertiary
-                ExternalHostState.Unavailable -> MaterialTheme.colorScheme.error
-            }
-            Icon(
-                painter = rememberSharedVectorPainter(icon),
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                tint = tint,
-            )
         }
     }
 }

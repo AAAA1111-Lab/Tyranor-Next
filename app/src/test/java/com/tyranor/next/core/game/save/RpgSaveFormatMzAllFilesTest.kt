@@ -36,7 +36,8 @@ class RpgSaveFormatMzAllFilesTest {
     }
 
     private fun mzJson(key: String): ByteArray =
-        """{"version":1,"key":"$key","data":"payload-$key"}""".toByteArray()
+        if (key == "global") """[null,{"key":"global"}]""".toByteArray()
+        else """{"version":1,"key":"$key","data":"payload-$key"}""".toByteArray()
 
     @Test
     fun everyMzKeyMapsBothWays() {

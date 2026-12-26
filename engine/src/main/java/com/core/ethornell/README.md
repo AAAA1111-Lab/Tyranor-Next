@@ -3,7 +3,7 @@
 `EthornellActivity` is a fullscreen native game host, not an app management page.
 It consumes `LaunchContract.LAUNCH_MODE_ETHORNELL`, `ROOT_URI` (identity), `PATH`
 (absolute readable resource directory), `ETHORNELL_USER_DATA_DIR` (fixed game-local
-writable directory), `ETHORNELL_NLS` (scenario encoding fallback, `sjis`/`gbk`),
+writable directory), `ETHORNELL_NLS` (`auto` by default, or `gbk`/`utf8`/`big5`/`sjis`),
 `ETHORNELL_TEXT_HIDPI` (boolean, default false), optional `ETHORNELL_FONT_PATH`
 (imported private `files/fonts` file), and `UI_LANGUAGE_TAG` (host UI only).
 Same payload re-entry resumes the current session; changed payloads are rejected.
@@ -20,7 +20,7 @@ removing a library entry retains game-local saves.
 Upstream runtime implements hosted virtual roots and user-data read aliases, including
 Sys81 generic Header loading, BP frame-memory preservation across growth, and the
 modern Graph90:58 mismatched-bitmap transition handling. Local patches 0001–0003 and
-0006–0012 retain the game-local save policy, shared-storage writer lock, integer
+0006–0013 retain the game-local save policy, shared-storage writer lock, integer
 graph-text arguments, numeric host failure diagnostics, draw-time font-id fallback,
 cached descriptor-scoped directory lookups, BCS label/extension parsing, UTF-8
 translated BCS string pools (kept through the legacy Sys81:21 conversion), and
@@ -32,13 +32,13 @@ acceptance.
 
 The current bundled arm64-v8a runtime uses source revision `28c5294`.
 The provenance manifest records the exact library bytes and the applied patch chain.
-The Android C ABI remains v1 with 15 exports. The JNI bridge reuses the same
+Patch 0013 changes scenario encoding to ABI v2 and keeps all 15 exports. The JNI bridge reuses the same
 Application global reference and checks its identity on subsequent creates.
 Only `ETHORNELL_CONFIG_HIDPI_TEXT` (bit 3) is controlled by the HiDPI extra.
 When executable and resource profiles are inconclusive, the runtime validates
 `[game].api-set` against BP scripts. If unset, it uses automatic detection.
-Explicit `[game].nls` in game-root
-`config.toml` takes precedence over the host encoding fallback. `[game].system_nls`
+Manual selections override `[game].nls` in game-root `config.toml`.
+Auto mode keeps that setting unless at least eight distinct quoted lines in a script identify a different encoding and account for more than 80% of its valid quoted lines. Without a setting, the same vote selects a script default. Mixed dialogue can override it. `[game].system_nls`
 sets the code page for archive names and system strings. See the [runtime provenance](../../../../jniLibs/arm64-v8a/libethornell.provenance.json).
 
 On 2026-12-02, an earlier build of the same day was exercised on Pixel_Tablet AVD,
@@ -132,10 +132,10 @@ performance guarantees: slow-init/present injection tests and real-device measur
 must tune/validate them before release. Fault termination does not promise saved progress.
 
 JNI uses RegisterNatives, bounded standard UTF-8 conversion, shim registry handles,
-RTLD_NOW/LOCAL fixed SONAME loading, exact v1 structures, and explicit borrowed window
+RTLD_NOW/LOCAL fixed SONAME loading, ABI v2 with the original V1 structure layouts, and explicit borrowed window
 ownership. `engine/src/main/cpp/ethornell_android.h` is copied byte-for-byte from
 `ethornell-rs/platform/android/include/ethornell_android.h`; compare hashes whenever
-updating the runtime. ABI v1 retains ndk-context for the isolated process lifetime;
+updating the runtime. ABI v2 retains ndk-context for the isolated process lifetime;
 the shim retains one Application GlobalRef across session destroy/create failures,
 and releases it only on safe library unload or VM/process teardown.
 

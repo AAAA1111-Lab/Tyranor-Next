@@ -33,7 +33,7 @@ class MainEngineUpdateDeviceTest {
         val engineLabel = context.getString(R.string.nav_engine)
         val updateStatus = context.getString(R.string.engine_module_update_available)
         val requests = AtomicInteger()
-        val source = ImpactoExternalEngineModule.updateSource
+        val source = ImpactoExternalEngineModule.distribution.source
         testHttpRoundTrip = { url, _, _, _ ->
             if (url == "https://api.github.com/repos/${source.repository}/releases/latest") {
                 requests.incrementAndGet()
@@ -47,7 +47,7 @@ class MainEngineUpdateDeviceTest {
             compose.waitForIdle()
             assertEquals("The hidden engine tab must not check for updates", 0, requests.get())
 
-            compose.onNodeWithContentDescription(engineLabel).performClick()
+            clickEngineTab(engineLabel)
             compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("MAGES."))
             compose.waitUntil(5_000) {
                 compose.onAllNodesWithContentDescription(updateStatus).fetchSemanticsNodes().isNotEmpty()
@@ -58,6 +58,15 @@ class MainEngineUpdateDeviceTest {
             assertEquals(1, requests.get())
         } finally {
             testHttpRoundTrip = null
+        }
+    }
+
+    // 底栏与收起侧栏用图标语义，展开侧栏用文字标签。
+    private fun clickEngineTab(label: String) {
+        if (compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithContentDescription(label).performClick()
+        } else {
+            compose.onNodeWithText(label).performClick()
         }
     }
 }

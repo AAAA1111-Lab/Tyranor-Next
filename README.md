@@ -6,8 +6,6 @@
   一款安卓原生的多内核模拟器 - 具体功能与兼容边界见 <a href="SPEC.md">SPEC.md</a>。
 </p>
 
-圣诞版桌面名称为 Tyranor Xmas，默认使用圣诞图标，保留经典图标选项。升级后首次启动会临时展示「游戏画框」主题，下次冷启动恢复原配置。
-
 <p align="center">
   <img src="https://img.shields.io/badge/QQ%E7%BE%A4-364439133-1EBAFC" alt="QQ群">
   <a href="https://t.me/tyranornext"><img src="https://img.shields.io/badge/%E9%A3%9E%E6%9C%BA%E9%A2%91%E9%81%93-@tyranornext-26A5E4?logo=telegram&logoColor=white" alt="飞机频道"></a>
@@ -37,8 +35,6 @@
 </p>
 
 画面超分（共用画质滤镜链，历史配置截图；原理、接入范围与验证边界见 [画质滤镜说明](docs/graphics-filters.md)）
-
-SoftPAL、Ethornell / BGI、FVP 支持在引擎设置和单游戏设置中启用画质滤镜，默认关闭。SoftPAL 处理原始帧，保留整数倍缩放。BGI 和 FVP 处理引擎的窗口输出。窗口像素总数超过 1920×1080且启用 VN-SR 时，宿主会请求半宽半高的缓冲，再放大 2 倍，文字也会一起处理。
 
 <p align="center">
   <img src="screenshots/index6.png" alt="Tyranor Next" width="900" />
@@ -90,11 +86,13 @@ SoftPAL、Ethornell / BGI、FVP 支持在引擎设置和单游戏设置中启用
 | AGE                  | 根目录存在 `S4IC` 头的 `SYS4INI.BIN`（排除 `XSYS4`）；匹配宿主 `tyn/profiles.json`（回退内置 13 作品）或同目录含 `.alf` 封包 | 外置 APK 引擎模块 |
 | Majiro               | 游戏根目录有 Majiro V1/V2/V3 格式的 `.arc` 或 `start.mjo` | 外置 APK 引擎模块 |
 | Minori               | 根目录存在 `scr.paz` 与至少 2 个伴生核心 `.paz`（`bg/sys/bgm/voice/se/mov/st.paz`，忽略大小写），且全部通过 PAZ（v1+ 36 字节 / v0 4 字节）XOR 与 8 字节对齐头部校验 | 外置 APK 引擎模块 |
+| N2System             | 优先匹配宿主清单，未安装时使用内置表。具备脚本和配套资源的表外目录标注为未验证，可尝试启动，不保证可玩 | 外置 APK 引擎模块 |
+| AI5WIN               | 根目录存在 `AI5WIN.INI` / `AI5ENG.INI` / `syuusaku.ini` / `aiwin.ini`（忽略大小写）且同目录有 `.arc` / `.awd` 封包、`START.MES` 或 AI5 系 EXE；按 `[CONFIG]` 的 `TITLE`（含 Shift_JIS）推断 `--game` 档案（`yuno` / `yuno-eng` / `shuusaku` 等） | 外置 APK 引擎模块 |
 | PSP                  | `.pbp`、`.cso`、`.iso`、`.chd`                                         | 外置模拟器 |
 | Nintendo Switch      | `.nsp`、`.xci`、`.nca`、`.nro`                                         | 外置模拟器 |
 
 - **内置引擎**随应用提供，无需另行安装。
-- **外置 APK 引擎模块**需从引擎页条目内跳转下载单独安装对应的引擎模块。
+- **外置 APK 引擎模块**需单独安装。可从引擎页、模块设置或游戏操作打开外部下载链接，启动时缺少模块也会提供获取入口。支持更新检查的模块会显示「下载最新版本」，点击打开项目发布页。安装后返回应用会重新检查版本。
 - **外置模拟器**需单独安装，启动游戏时会跳转到对应的模拟器。
 
 ### 平台与文件要求
@@ -103,26 +101,9 @@ SoftPAL、Ethornell / BGI、FVP 支持在引擎设置和单游戏设置中启用
 - 当前原生引擎库仅提供 `arm64-v8a`，设备需为 64 位 ARM 架构。
 - 游戏目录需位于 Android 可访问的本地存储，并通过系统文件选择器（SAF）授权。需要直接读取共享存储的引擎会在权限不足时引导授权：Android 8–10 使用系统的应用存储权限，Android 11 及以上使用「所有文件访问」。Android 10 的「下载」入口可通过 MediaStore 解析已索引的本地游戏目录。
 - 实际兼容性取决于游戏使用的引擎版本、封包/加密方式和脚本特性；特殊修改版可能需要调整引擎设置或补丁。
-
-### 游戏名称语言
-
-在「应用设置 → 语言」下方选择「游戏名称语言」，默认为「本地名称」，通常是文件夹或文件名，部分引擎会读取游戏内的标题。也可以跟随应用语言，或选择简体中文、繁体中文、日文、英文、罗马音。本地名称、译名和自定义名称都能搜索，游戏文件夹不用改名。
-
-点开游戏 →「数据刮削」，选中封面时会一并保存该作品可用的多语言名称。游戏页的云朵按钮可批量刮削。两种操作都遵循「设置 → 刮削设置」中的「刮削封面时获取多语言名称」开关（默认开启）。
-
-使用「本地名称」也会获取译名，方便以后切换语言或搜索。批量刮削时，已有封面但没有在线名称的游戏也会补名；单款保存失败会计入失败数，其余游戏继续处理。
-
-「刮削设置 → 批量补全游戏名称」按每款游戏的显示语言判断缺失。想尽量补齐所有支持的语言（包括 Steam 的英文和繁体中文），请使用默认的「本地名称」。单游戏设置优先于全局设置：例如某款游戏单独指定了英文且已有英文名，即使缺少繁体中文名也会跳过。可在「名称修改」中将该游戏改回「跟随全局」或「本地名称」。
-
-未萌 NextMoe 有时会给同一种语言提供多个译名。单款游戏选好封面后，可以为每种有多个译名的语言选一个，再点「确定」。批量刮削会自动选择，其他译名也能搜到这款游戏。
-
-升级时保留原有名称。首次选择缺少名称的语言时可选择批量补全，也可以稍后到「设置 → 刮削设置」中单独补全或刷新名称。长按游戏 →「名称修改」（书架中为「管理 → 名称修改」）可查看刮削结果、单独指定显示语言、编辑或恢复各语言名称。自定义名称始终优先，清空后跟随语言设置。
+- **BGI 剧情乱码**时，在单游戏设置中将剧情文本编码改为「自动」或指定编码，退出游戏后重开。混排人名、回看和带英文标点的中文短句建议用自动。旧版全局 Shift-JIS 升级后按自动处理，GBK 和单游戏选择保留。需要固定 Shift-JIS 时，在新版重新选择并保存。
 
 ### 诊断日志
-
-游戏移动、改名或从库中移除后，多语言名称、时长、设置、封面、书笺和独立存档仍保留在「工具 → 游戏档案」。长按游戏选择「关联档案」（书架布局先打开游戏的书，再进「管理」）可以恢复到新位置的游戏，也可以在「游戏档案」中导出为 ZIP 或永久删除。若两边的名称资料不同，可选择保留哪一份，另一份会留在离线档案里。
-
-回退到旧版再升级时，应用会尝试从已保存的备份恢复名称。离线档案按档案 ID 和游戏资料核对，避免把同路径另一款游戏的译名带回来。
 
 在「工具 → 日志诊断工具」可查看近期应用错误、内置引擎故障和可用的崩溃记录。列表支持按来源、级别和时间筛选，启动诊断 ID 可串联同一次启动的记录。日志仅保存在本机，最多保留 7 天，应用私有诊断文件总上限为 32 MiB。可手动导出脱敏 ZIP 或清空记录；并发轮转导致列表无法完整读取时可重试，不会将读取失败显示为空记录。诊断不包含全量原生日志，外置播放器的运行期错误仍需由对应应用提供。 [诊断范围](SPEC.md#诊断日志)
 
@@ -158,7 +139,7 @@ SoftPAL、Ethornell / BGI、FVP 支持在引擎设置和单游戏设置中启用
 
 ## 构建
 
-Gradle 首次打包时自动从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases/tag/native-arm64-0c8aa82-10) 下载 arm64-v8a 的 `libkrkrwgpu3.so`，按[锁定的 SHA-256](gradle/krkrwgpu3.properties) 校验。可提前运行 `./gradlew fetchKrkrWgpu3Runtime`，详见[离线构建与更新](docs/standards/build-and-release.md#krkrwgpu3-运行库)。
+Gradle 每次在线构建都会自动从 [krkrwgpu3-android Release](https://github.com/SIRENA-Core/krkrwgpu3-android/releases) 解析最新发布的 Release（标签须为 `native-arm64-*`），下载 arm64-v8a 的 `libkrkrwgpu3.so` 并按该 Release 的 `SHA256SUMS` 校验；解析结果记录在 `build/krkrwgpu3-runtime/runtime.properties`。可提前运行 `./gradlew fetchKrkrWgpu3Runtime`；`--offline` 复用上次校验缓存。详见[离线构建与更新](docs/standards/build-and-release.md#krkrwgpu3-运行库)。
 
 SystemNNN 运行库按固定版本从 [SystemNNN-Emberfall Release](https://github.com/SIRENA-Core/SystemNNN-Emberfall/releases/tag/native-arm64-810a494-3) 下载 arm64-v8a 单库 `libsystemnnn.so`，按[锁定的 SHA-256](gradle/systemnnn.properties) 校验。可提前运行 `./gradlew fetchSystemNnnRuntime`，详见 [SystemNNN 运行库](docs/standards/build-and-release.md#systemnnn-运行库)。
 

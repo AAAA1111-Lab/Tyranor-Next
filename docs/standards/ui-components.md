@@ -265,6 +265,8 @@ Column(fillMaxSize)                                // 页面根
 
 - `onClick`：点击回调；传 `null` 表示不可用（整条变灰且不可点击）。
 
+- `onLongClick` / `onLongClickLabel`：可选长按回调与无障碍标签。仅提供长按时组件改用 `combinedClickable`，长按自带系统触觉反馈，不再叠加 `MotionHaptics`；`enabled = onClick != null || onLongClick != null`，提供长按时按压反馈 `pressSquish` 传 `charge = onLongClick != null`，弹窗内 `indication` 仍为 `null`。不传长按时保持原点击行为；`onClick` 仍可直接用尾随 lambda 传入。
+
 - 进入跳转的 icon 统一用共享的 `BoldChevronRight`（加粗），组件内置，调用方不传。
 
 - 设置类页面的 `ArrowPreference` 统一使用 `ui/common/ArrowPreference.kt`（Miuix 同名组件的加粗箭头版本），不要直接 import Miuix 的 `ArrowPreference`。

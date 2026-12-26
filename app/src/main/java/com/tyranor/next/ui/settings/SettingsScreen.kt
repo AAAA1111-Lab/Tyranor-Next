@@ -925,6 +925,10 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
         MajiroSettingsScreen()
         return
     }
+    if (kind == EngineSettingsKind.N2SYSTEM) {
+        N2SystemSettingsScreen()
+        return
+    }
     if (kind == EngineSettingsKind.YURIS) {
         YurisSettingsScreen()
         return
@@ -1171,7 +1175,7 @@ internal fun EngineSettingsDetailScreen(kind: EngineSettingsKind) {
             EngineSettingsKind.PPSSPP -> EngineSettingsStore.setPpssppVersion(ctx, ppssppVersion)
             EngineSettingsKind.ETHORNELL, EngineSettingsKind.RUFFLE, EngineSettingsKind.IMPACTO,
             EngineSettingsKind.EASYRPG, EngineSettingsKind.SHIINARIO, EngineSettingsKind.AGE,
-            EngineSettingsKind.MINORI, EngineSettingsKind.MAJIRO, EngineSettingsKind.YURIS,
+            EngineSettingsKind.MINORI, EngineSettingsKind.MAJIRO, EngineSettingsKind.N2SYSTEM, EngineSettingsKind.YURIS,
             EngineSettingsKind.CMVS, EngineSettingsKind.SYSTEMNNN,
             // SoftPAL 走独立设置页（SoftpalSettingsScreen），不经过本页保存模型
             EngineSettingsKind.SOFTPAL,
@@ -1476,6 +1480,7 @@ private fun LazyListPlaceholder(
     onWebShellPort: (Int) -> Unit,
 ) {
     val krSelectMap = krSelectOptions()
+    val context = LocalContext.current
     val krKernelMap = krKernelOptions()
     val krPatchOverlayMap = krPatchOverlayOptions()
     val krRendererMap = krRendererOptions()
@@ -1525,6 +1530,18 @@ private fun LazyListPlaceholder(
                 )
                 DropdownRow(stringResource(R.string.engine_settings_engine_version), krSelectMap, krVersion, onKrVersion)
                 DropdownRow(stringResource(R.string.engine_settings_engine_kernel), krKernelMap, krKernel, onKrKernel)
+                ExpandVisibility(visible = isWgpu3) {
+                    ArrowPreference(
+                        title = stringResource(R.string.krkrwgpu3_kernel_entry),
+                        summary = stringResource(R.string.krkrwgpu3_kernel_entry_summary),
+                        onClick = {
+                            startActivityWithPageTransition(
+                                context,
+                                KrkrWgpu3KernelActivity.createIntent(context),
+                            )
+                        },
+                    )
+                }
                 ExpandVisibility(visible = !isWgpu3) {
                     DropdownRow(stringResource(R.string.engine_settings_krkr_patch_overlay), krPatchOverlayMap, krPatchOverlayMode, onKrPatchOverlayMode)
                 }

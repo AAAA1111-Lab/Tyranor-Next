@@ -40,7 +40,7 @@
 
 ### krkrwgpu3（OpenGL，历史/内部实验构建）
 
-当前发布内核（`native-arm64-0c8aa82-10`，无 SDL3 原生单库）只向宿主提供 wgpu/software 渲染入口且不提供画质滤镜，以下 OpenGL 舞台输出仅适用于历史/内部实验构建；`GraphicsCapabilities.forRuntime` 已将 krkrwgpu3 的滤镜能力标记为不支持，`krkrwgpu3_graphics.cpp` 已从当前工作树删除。
+当前随包内核（构建时解析最新 `native-arm64-*` Release，原生单库）只向宿主提供 wgpu/software 渲染入口且不提供画质滤镜，以下 OpenGL 舞台输出仅适用于历史/内部实验构建；`GraphicsCapabilities.forRuntime` 已将 krkrwgpu3 的滤镜能力标记为不支持，`krkrwgpu3_graphics.cpp` 已从当前工作树删除。
 
 只支持历史固定 OpenGL 库；软件渲染和未知库身份保留原路径。OpenGL 模式下适配器不替换 Live2D 使用的呈现 Hook，也不读取渲染后端的私有纹理句柄；在完整舞台合成期间，将默认帧缓冲重定向到按游戏逻辑像素尺度建立的画布。
 

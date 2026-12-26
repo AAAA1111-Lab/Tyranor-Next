@@ -45,7 +45,7 @@ class AgeExternalEngineModuleTest {
             module.installUrl,
         )
         val release = JSONObject("""{"tag_name":"v0.1.0","assets":[{"name":"Tyranor-Next-AGE.apk"}]}""")
-        assertEquals("0.1.0", ExternalEngineUpdateChecker.versionFromRelease(module.updateSource, release))
+        assertEquals("0.1.0", ExternalEngineUpdateChecker.versionFromRelease(module.distribution.source, release))
         assertTrue(GameSaveManager.supportsFileSaves(EngineType.AGE, 36))
     }
 

@@ -1,4 +1,4 @@
-"""Check the pinned native KiriKiri pack and production JNI names in a final APK."""
+"""Check the resolved native KiriKiri pack and production JNI names in a final APK."""
 
 import hashlib
 import io
@@ -9,7 +9,7 @@ import sys
 from zipfile import ZipFile
 
 
-LOCK = Path(__file__).resolve().parents[1] / "gradle/krkrwgpu3.properties"
+METADATA = Path(__file__).resolve().parents[1] / "build/krkrwgpu3-runtime/runtime.properties"
 PACK = "assets/engine-runtime/krkrwgpu3.zip.xz"
 ENGINE = "libkrkrwgpu3.so"
 # Looked up via GetMethodID on the Activity by nativeHostAttach.
@@ -30,8 +30,9 @@ JNI = {
 
 def verify(apk, pins):
     if (set(pins) != {"release", ENGINE}
-            or not re.fullmatch(r"native-arm64-[0-9a-f]{7}-[0-9]+", pins["release"])):
-        raise SystemExit("Expected one native krkrwgpu3 release pin")
+            or not re.fullmatch(r"native-arm64-[0-9a-f]{7}-[0-9]+", pins["release"])
+            or not re.fullmatch(r"[0-9a-f]{64}", pins[ENGINE])):
+        raise SystemExit("Expected one resolved native krkrwgpu3 release")
     with ZipFile(apk) as package:
         names = package.namelist()
         libs = [name for name in names if Path(name).name in {ENGINE, "libkrkrwgpu3_graphics_bridge.so"}
@@ -67,8 +68,10 @@ def verify(apk, pins):
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         raise SystemExit("usage: check-krkrwgpu3-runtime.py APK [APK ...]")
+    if not METADATA.is_file():
+        raise SystemExit(f"Missing resolved runtime metadata: {METADATA}; run fetchKrkrWgpu3Runtime first")
     pins = {}
-    for line in LOCK.read_text().splitlines():
+    for line in METADATA.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue

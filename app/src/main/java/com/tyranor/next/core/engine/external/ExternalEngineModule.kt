@@ -15,8 +15,15 @@ interface ExternalEngineModule {
     val action: String
     val defaultAlias: String
     val supportedAliases: Set<String>
-    val installUrl: String?
-    val updateSource: ExternalEngineReleaseSource? get() = null
+    val distribution: ExternalEngineDistribution?
+    val installUrl: String? get() = distribution?.installUrl
+    val updateSource: ExternalEngineReleaseSource? get() = (distribution as? GitHubRelease)?.source
+
+    /**
+     * 可选：允许的安装包签名证书 SHA-256（小写十六进制）。非空时，安装状态与启动门禁在包名
+     * 和版本之外还要求已安装 APK 的签名证书至少匹配其一；空集合保持仅按包名与版本判定的既有行为。
+     */
+    val publisherCertificateSha256: Set<String> get() = emptySet()
 
     /** Minimum installed APK versionCode accepted by this module; zero means any version. */
     val minimumVersionCode: Long get() = 0L

@@ -19,8 +19,10 @@ object ShiinaRioExternalEngineModule : ExternalEngineModule {
     override val action = ShiinaRioHostContract.ACTION_LAUNCH
     override val defaultAlias = "internal.shiinario"
     override val supportedAliases = setOf("external.shiinario")
-    override val updateSource = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-ShiinaRio", "v")
-    override val installUrl = "${updateSource.releasesUrl}/latest/download/Tyranor-Next-ShiinaRio.apk"
+    override val distribution = GitHubRelease(
+        source = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-ShiinaRio", "v"),
+        assetName = "Tyranor-Next-ShiinaRio.apk",
+    )
     // v0.1.3 起宿主迁移旧档，并使用主应用管理的游戏内存档目录。
     override val minimumVersionCode = 4L
 
@@ -78,7 +80,11 @@ object ShiinaRioExternalEngineModule : ExternalEngineModule {
 
 internal object ShiinaRioHostContract {
     const val PACKAGE = ShiinaRioGameCatalog.HOST_PACKAGE
-    const val SAVE_DIRECTORY = ".tyranor/openshiina/scn"
+    /** 旧宿主的存档位置，也是宿主写下 [SAVE_MIGRATION_MARKER] 之前的有效位置。 */
+    const val LEGACY_SAVE_DIRECTORY = ".tyranor/openshiina/scn"
+    /** 位于游戏根的 `savedata/`（沿用已有大小写）之下。 */
+    const val SAVE_HOST_DIRECTORY = "ShiinaRio"
+    const val SAVE_MIGRATION_MARKER = ".migrated-savedata-v1"
     const val LAUNCH_ACTIVITY = "com.tyranor.next.shiinario.ShiinaRioLaunchActivity"
     const val ACTION_LAUNCH = "com.tyranor.next.action.LAUNCH_SHIINARIO"
     const val PROTOCOL_VERSION = 1

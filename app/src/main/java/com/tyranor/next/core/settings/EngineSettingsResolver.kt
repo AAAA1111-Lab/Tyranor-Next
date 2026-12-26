@@ -51,6 +51,13 @@ object EngineSettingsResolver {
     }
 
 
+    /** 游戏操作只读版本选择，避免加载与外置模块无关的整套设置。 */
+    internal fun renpyVersion(context: Context, overrides: JSONObject): String =
+        EffectiveEngineSettings.resolve(
+            overrideStr(overrides, PerGameSettingsStore.F_RENPY_VERSION),
+            EngineSettingsStore.getRenpyVersion(context),
+        )
+
     /** 解析单个游戏的生效引擎设置。 */
     fun resolve(context: Context, game: ScanGame, gameDir: String?): ResolvedEngineSettings {
         val app = context.applicationContext
@@ -237,10 +244,7 @@ object EngineSettingsResolver {
                 RPG_MZ_VERSIONS,
                 EngineSettingsStore.RPG_MZ_VERSION_DEFAULT,
             ),
-            renpyVersion = EffectiveEngineSettings.resolve(
-                str(PerGameSettingsStore.F_RENPY_VERSION),
-                EngineSettingsStore.getRenpyVersion(app),
-            ),
+            renpyVersion = renpyVersion(app, override),
             ppssppVersion = EffectiveEngineSettings.resolveAllowed(
                 str(PerGameSettingsStore.F_PPSSPP_VERSION),
                 EngineSettingsStore.getPpssppVersion(app),
@@ -424,6 +428,11 @@ object EngineSettingsResolver {
             } else {
                 MajiroSettings.Defaults
             },
+            n2system = if (game.engine == EngineType.N2SYSTEM) {
+                PerGameSettingsStore.toN2SystemOverride(override).withFallback(EngineSettingsStore.loadN2System(app))
+            } else {
+                N2SystemSettings.Defaults
+            },
             easyRpg = EffectiveEngineSettings.mergeEasyRpg(
                 EngineSettingsStore.loadEasyRpg(app),
                 PerGameSettingsStore.toEasyRpgOverride(override),
@@ -526,7 +535,7 @@ data class ResolvedEngineSettings(
     val fbNls: String,
     /** FVP 生效文本编码（sjis/gbk/utf8；创建引擎时固定，改动需重启本局）。 */
     val fvpNls: String,
-    /** Graphics text only, sjis/gbk; resource names and UI locale are independent. */
+    /** Scenario encoding (auto or a manual code page). Resource names and UI locale are independent. */
     val ethornellNls: String,
     val ethornellTextHidpi: Boolean,
     /** Empty = engine fallback; nonempty paths must pass the private-font launch preflight. */
@@ -597,6 +606,7 @@ data class ResolvedEngineSettings(
     val age: AgeSettings = AgeSettings.Defaults,
     val minori: MinoriSettings = MinoriSettings.Defaults,
     val majiro: MajiroSettings = MajiroSettings.Defaults,
+    val n2system: N2SystemSettings = N2SystemSettings.Defaults,
     val godot: GodotSettings = GodotSettings.Defaults,
 )
 

@@ -5,12 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.util.Log
 import com.tyranor.next.core.engine.graphics.GraphicsLaunchPolicy
 import com.tyranor.next.core.engine.graphics.putGraphicsExtras
 import kotlinx.coroutines.CancellationException
+import java.security.MessageDigest
+import java.util.Locale
 
 /** 外置 APK 引擎启动与安装状态检查。 */
 object ExternalEngineLauncher {
@@ -42,61 +45,97 @@ object ExternalEngineLauncher {
         internal class Ready(val request: ExternalEngineLaunchRequest) : PreparedLaunchRequest()
     }
 
-    fun isPackageInstalled(context: Context, module: ExternalEngineModule): Boolean =
-        checkInstallation(context, module) == null
+    internal data class InstalledPackage(
+        val code: Long,
+        val versionName: String?,
+        val signerCertificateSha256: Set<String> = emptySet(),
+    )
 
-    internal fun packageInfo(context: Context, module: ExternalEngineModule): PackageInfo {
-        val packageManager = context.applicationContext.packageManager
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.getPackageInfo(module.packageName, PackageManager.PackageInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(module.packageName, 0)
+    internal fun readPackage(context: Context, packageName: String): InstalledPackage? {
+        val manager = context.applicationContext.packageManager
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                manager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(signingQueryFlags().toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                manager.getPackageInfo(packageName, signingQueryFlags())
+            }
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            InstalledPackage(code, info.versionName, readSignerCertificateSha256(info))
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
         }
     }
 
-    /**
-     * 模块缺失或版本不匹配时返回类型化失败，可用时返回 null。
-     * 传入 [launchTarget] 时按该目标要求的最低版本（[ExternalEngineModule.minimumVersionCodeFor]）判定，
-     * 不传则只看模块级要求（引擎页、设置页的安装状态）。
-     */
+    private fun signingQueryFlags(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+
+    private fun readSignerCertificateSha256(info: PackageInfo): Set<String> {
+        val signatures: Array<Signature>? = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.let { signingInfo ->
+                    if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners else signingInfo.signingCertificateHistory
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                info.signatures
+            }
+        }.getOrNull()
+        return signatures.orEmpty().mapNotNull { signature ->
+            runCatching {
+                MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+                    .joinToString("") { byte -> "%02x".format(Locale.ROOT, byte.toInt() and 0xFF) }
+            }.getOrNull()
+        }.toSet()
+    }
+
+    /** 启动前即时读包，页面刷新则复用同一轮的包信息。 */
     fun checkInstallation(
         context: Context,
         module: ExternalEngineModule,
         launchTarget: String? = null,
+    ): ExternalEngineLaunchResult? = checkInstallation(ExternalModuleTarget(module, launchTarget)) {
+        readPackage(context, it)
+    }
+
+    internal fun checkInstallation(
+        target: ExternalModuleTarget,
+        lookup: (String) -> InstalledPackage?,
     ): ExternalEngineLaunchResult? {
+        val module = target.module
         module.unsupportedSystemMessage()?.let {
             return ExternalEngineLaunchResult.failure(ExternalEngineErrorCode.PREPARE_FAILED, messageRes = it)
         }
-        return try {
-            val packageInfo = packageInfo(context, module)
-            val installedVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                packageInfo.longVersionCode
-            } else {
-                @Suppress("DEPRECATION")
-                packageInfo.versionCode.toLong()
-            }
-            val versionError = versionCodeError(installedVersionCode, module, launchTarget)
-            if (versionError != null) {
-                ExternalEngineLaunchResult.failure(
-                    versionError,
-                    moduleNameRes = module.displayNameRes,
-                    moduleNameFallback = module.displayName,
-                    engineName = module.engine.displayName,
-                    installUrl = module.installUrl,
-                )
-            } else {
-                null
-            }
-        } catch (_: PackageManager.NameNotFoundException) {
-            ExternalEngineLaunchResult.failure(
-                ExternalEngineErrorCode.PACKAGE_NOT_INSTALLED,
-                moduleNameRes = module.displayNameRes,
-                moduleNameFallback = module.displayName,
-                engineName = module.engine.displayName,
-                installUrl = module.installUrl,
-            )
+        val installed = lookup(module.packageName)
+        val error = when {
+            installed == null -> ExternalEngineErrorCode.PACKAGE_NOT_INSTALLED
+            !publisherMatches(module, installed) -> ExternalEngineErrorCode.PACKAGE_PUBLISHER_MISMATCH
+            else -> versionCodeError(installed.code, module, target.launchTarget) ?: return null
         }
+        return ExternalEngineLaunchResult.failure(
+            error,
+            moduleNameRes = module.displayNameRes,
+            moduleNameFallback = module.displayName,
+            engineName = module.engine.displayName,
+            installTarget = target.takeIf { module.installUrl != null },
+        )
+    }
+
+    /** 发布者校验独立于版本检查：声明了签名证书的模块拒绝同包名的非官方宿主。 */
+    internal fun publisherMatches(module: ExternalEngineModule, installed: InstalledPackage): Boolean {
+        val expected = module.publisherCertificateSha256
+        if (expected.isEmpty()) return true
+        return installed.signerCertificateSha256.any { digest -> expected.any { it.equals(digest, ignoreCase = true) } }
     }
 
     internal fun isVersionCodeSupported(installed: Long, minimum: Long): Boolean =
@@ -158,7 +197,7 @@ object ExternalEngineLauncher {
                 ExternalEngineErrorCode.ACTIVITY_NOT_FOUND,
                 moduleNameRes = module.displayNameRes,
                 moduleNameFallback = module.displayName,
-                installUrl = module.installUrl,
+                installTarget = ExternalModuleTarget(module, request.launchTarget).takeIf { module.installUrl != null },
             )
         } catch (_: SecurityException) {
             ExternalEngineLaunchResult.failure(
@@ -234,16 +273,28 @@ object ExternalEngineLauncher {
             request.orientation
         }
 
-    fun openInstallPage(context: Context, module: ExternalEngineModule): Boolean =
-        module.unsupportedSystemMessage() == null && module.installUrl?.let { openInstallPage(context, it) } == true
+    /** 构造系统卸载 Intent；只接受注册表中的模块对象。 */
+    internal fun buildUninstallIntent(module: ExternalEngineModule): Intent {
+        require(module in ExternalEngineModuleRegistry.modules) { "Unregistered external engine module: ${module.id}" }
+        return Intent(Intent.ACTION_DELETE, Uri.fromParts("package", module.packageName, null))
+            .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+    }
 
-    fun openInstallPage(context: Context, url: String): Boolean {
-        if (url.isBlank()) return false
+    fun openInstallPage(context: Context, target: ExternalModuleTarget, action: ExternalModuleAction): Boolean =
+        target.url(action)?.let { openInstallPage(context, it) } == true
+
+    fun openInstallPage(context: Context, emulator: EmulatorTarget): Boolean =
+        openInstallPage(context, emulator.installUrl)
+
+    private fun openInstallPage(context: Context, url: String): Boolean {
+        if (!url.startsWith("https://")) return false
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             context.applicationContext.startActivity(intent)
             true
-        } catch (_: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
             false
         }
     }

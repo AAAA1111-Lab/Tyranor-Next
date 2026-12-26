@@ -142,6 +142,9 @@ private fun LaunchResult.Failure.toUserMessage(context: Context): String {
                 ExternalEngineErrorCode.PACKAGE_VERSION_MISMATCH ->
                     localized.getString(R.string.external_engine_module_version_mismatch, moduleName)
 
+                ExternalEngineErrorCode.PACKAGE_PUBLISHER_MISMATCH ->
+                    localized.getString(R.string.engine_module_publisher_mismatch)
+
                 ExternalEngineErrorCode.PREPARE_FAILED ->
                     result.messageRes?.let { localized.getString(it) }
                         ?: result.detail

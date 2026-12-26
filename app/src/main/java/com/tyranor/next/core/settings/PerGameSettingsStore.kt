@@ -369,6 +369,15 @@ object PerGameSettingsStore {
             put(GameOverridePartitions.KEY_MAJIRO_SETTINGS, values.takeIf { it.length() > 0 })
         }
     }
+    fun toN2SystemOverride(blob: JSONObject?): N2SystemSettings =
+        N2SystemSettings.fromJson(blob?.optJSONObject(GameOverridePartitions.KEY_N2SYSTEM_SETTINGS))
+
+    fun setN2SystemOverride(context: Context, gameId: String, settings: N2SystemSettings) {
+        val values = settings.toJson()
+        update(context, gameId) {
+            put(GameOverridePartitions.KEY_N2SYSTEM_SETTINGS, values.takeIf { it.length() > 0 })
+        }
+    }
 
     fun toAgeOverride(blob: JSONObject?): AgeSettings =
         AgeSettings.fromJson(blob?.optJSONObject(GameOverridePartitions.KEY_AGE_SETTINGS))

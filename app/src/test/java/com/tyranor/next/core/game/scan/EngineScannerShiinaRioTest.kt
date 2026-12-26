@@ -27,6 +27,22 @@ class EngineScannerShiinaRioTest {
     }
 
     @Test
+    fun inGameSaveDirectoriesDoNotAffectDetection() {
+        val root = temporaryFolder.newFolder()
+        for (path in listOf("ShiinaRio/.migrated-savedata-v1", "ShiinaRio/scn/Story/SYSTEM.DAT",
+            "MAGES/sg-pc/SYSTEM", "Minori/save.dat")) {
+            root.resolve("savedata/$path").apply { parentFile!!.mkdirs(); writeText("save") }
+        }
+        assertEquals(EngineType.UNKNOWN, EngineScanner.detectEngine(root).engine)
+        for (path in listOf("savedata", "savedata/ShiinaRio", "savedata/ShiinaRio/scn/Story", "savedata/MAGES/sg-pc", "savedata/Minori")) {
+            assertEquals(path, EngineType.UNKNOWN, EngineScanner.detectEngine(root.resolve(path)).engine)
+        }
+        root.resolve("RIO.INI").writeText("v2.49")
+        root.resolve("story.war").writeBytes(warcHeader("WARC 1.7"))
+        assertEquals(EngineType.SHIINARIO, EngineScanner.detectEngine(root).engine)
+    }
+
+    @Test
     fun ignoresWebArchivesAndIncompleteOrNestedGameLayouts() {
         val root = temporaryFolder.newFolder()
         root.resolve("RIO.INI").writeText("v2.49")

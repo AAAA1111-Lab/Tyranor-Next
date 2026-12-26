@@ -43,6 +43,7 @@ class EngineTypeAbbrTest {
         assertEquals("YR", EngineType.YURIS.abbr)
         assertEquals("ERP", EngineType.EASYRPG.abbr)
         assertEquals("AGE", EngineType.AGE.abbr)
+        assertEquals("AI5", EngineType.AI5WIN.abbr)
         assertEquals("PC", EngineType.PC.abbr)
         assertEquals("UNK", EngineType.UNKNOWN.abbr)
     }

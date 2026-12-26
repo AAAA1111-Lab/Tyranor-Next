@@ -51,9 +51,17 @@ adb -s '<serial>' shell am instrument -w \
 
 `SenaHostDeviceTest` 核对共用加载界面从挂载到游戏首帧绘制、退场的顺序，同时检查无效启动时可见的错误提示、时长结算和双返回退出。正常启动还覆盖留黑区触点释放（显示比例允许时）、重复 Intent 和最终游玩时长检查点。`SenaLifecycleDeviceTest` 检查后台和恢复。`SenaSnapshotDeviceTest`、`SenaTitleAdvanceDeviceTest` 生成画面证据，标题推进需要检查生成的截图。`SenaSettingsDeviceTest` 验证两处设置入口进入相应 Activity，使用截图核对 SoftPAL 选项。
 
+## 外置 APK 引擎模块获取入口
+
+`ExternalModuleEntryDeviceTest` 使用隔离包 `com.tyranor.next.ethornelltest`，运行时传入 `-e external_module_test true`，设备上需要缺少或未满足最低版本的 Godot 3 模块。用合成游戏记录检查游戏操作和启动失败弹窗发出的 `ACTION_VIEW`，仪器测试拦截外跳，不下载 APK。该检查不验证游戏兼容性。引擎页更新提示的设备用例见下节。
+
+`ExternalModuleUninstallDeviceTest` 使用隔离包 `com.tyranor.next.ethornelltest`，运行时传入 `-e external_module_uninstall_test true`，设备上需已安装满足最低版本的 EasyRPG 宿主 APK（独立宿主，不随隔离包附带）。用例直接渲染 `EngineScreen` 并打开 EasyRPG 模块弹窗，不经过 `MainScreen`，因此不需要 `MotionDeviceAcceptance` 参数；打开引擎页时通过 `core.net.testHttpRoundTrip` 模拟查更响应（404）避免真实网络。用例用 `ActivityMonitor` 拦截长按卸载发出的 `ACTION_DELETE`（返回 canceled，不实际卸载），断言 action、目标包 URI 与 `EXTRA_RETURN_RESULT`，并确认取消后弹窗仍在、条目仍为已安装。系统不支持与同包版本条目的门控由 JVM 用例覆盖。
+
+2026-12-24：TB375FC 真机（Android 16 / API 36）与 Pixel_10a 模拟器（Android 17 / API 37）各运行本类 2/2 通过；`MainEngineUpdateDeviceTest` 在平板侧栏（真机）与手机底栏（模拟器）各 1/1 通过。真机走查结论见[统一接入方案](../docs/外置APK引擎模块下载与更新统一接入方案.md)。
+
 ## 界面动效设备验收
 
-`MainEngineUpdateDeviceTest` 从新手引导已结束的主界面切换到引擎标签，验证 MAGES. 条目的更新状态与下载按钮。设备需安装使用数字版本名的 Impacto 宿主，测试通过模拟的 GitHub 响应提供新版本。使用本节的隔离包及 opt-in 参数运行。
+`MainEngineUpdateDeviceTest` 从新手引导已结束的主界面切换到引擎标签，验证 MAGES. 条目的更新状态与下载按钮。设备需安装使用数字版本名的 Impacto 宿主，测试通过模拟的 GitHub 响应提供新版本。使用本节的隔离包及 opt-in 参数运行；用例同时兼容手机底栏与平板侧栏导航（展开侧栏按文字标签点击，底栏与收起侧栏按图标语义点击）。
 
 `GameSheetShortWindowDeviceTest` 在真实抽屉窗口内限制内容为 100dp，覆盖 1.0/1.5 字体比例，滚动到底后验证启动文字不溢出并以真实触摸触发合成回调；常规高度另外验证启动按钮不随列表滚动。测试不会启动游戏。可与 `AppBottomSheetDeviceTest` 一起运行，复核下拉菜单及抽屉关闭守卫。
 
@@ -193,11 +201,11 @@ android --sdk=/tmp/androidsdk install --device='adb-AUUEUT3C22008394-f7wkhv._adb
   com.tyranor.next.ethornelltest.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-也应以 `-e encoding gbk` 重跑；该参数只证明配置分支，不证明对白编码/字形覆盖。
+也应以 `-e encoding auto`、`utf8`、`gbk`、`big5` 分别重跑；该参数只证明配置分支，不证明对白编码/字形覆盖。
 
 | 方法 | 必须观察的事实 |
 |---|---|
-| `loadAbiBuildInfoAndRejectInvalidTokens` | 对解压后的 `files/engine_runtime/ethornell/libethornell.so` 执行真实 `dlopen(RTLD_NOW\|RTLD_LOCAL)`、15 required exports（含 `request_payload`）、ABI=1、权威头尺寸/offset 静态断言、build_info buffer size-query/copy、设备 page size；生产 JNI invalid token 拒绝（含 `requestPayload`） |
+| `loadAbiBuildInfoAndRejectInvalidTokens` | 对解压后的 `files/engine_runtime/ethornell/libethornell.so` 执行真实 `dlopen(RTLD_NOW\|RTLD_LOCAL)`、15 required exports（含 `request_payload`）、ABI=2、权威头尺寸/offset 静态断言、build_info buffer size-query/copy、设备 page size；生产 JNI invalid token 拒绝（含 `requestPayload`） |
 | `supplementaryUtf8PathsAndWrongThreadAreSafe` | 带 🚀 / 𝄞 的真实资源/用户目录成功 create，证明标准 UTF8 跨 JNI；NUL/孤立 surrogate 明确拒绝；非 owner 调用抛异常且 owner 仍可用；destroy 后 token 拒绝 |
 | `gpuPresentDetachReattachAndGeneration` | 打包的原创 render fixture 经真实 VM 执行，1280×720 Surface 由独立 EGL consumer 取 buffer、应用 SurfaceTexture transform、采样至 RGBA framebuffer 后 `glReadPixels`；四色+黑底五个探针的全部3×3像素/四通道容差≤3；detach后停止、generation2再次匹配、旧detach/attach不破坏像素 |
 | `scriptExecutesNativeCloseAndProducesClosed` | 无 Java `requestClose`，仅真实 BP VM 执行 close mode + request-close 后 poll 收到 kind=3；收到 kind=2 按同 ID 仅应答一次（空 text 的整数应答）；kind=5 只取 payload 后显式 `{"accepted":false}` 取消，不按 kind2 应答、不伪造成功；fatal diagnostic 失败 |

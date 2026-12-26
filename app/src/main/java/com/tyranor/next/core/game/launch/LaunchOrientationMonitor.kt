@@ -29,10 +29,10 @@ import kotlin.math.roundToInt
 /**
  * 主进程方向监测与启动朝向判定器。
  *
- * 在主进程进入前台时监听设备物理倾角，仅在拉起引擎子进程前判定本次应锁定的单向横屏
- * （[ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE] 或 [ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE]），
- * 让子进程在初始化阶段即锁定该方向、运行期不再随传感器旋转。切入后台后自动停用监听，
- * 引擎子进程永不安装本监听器。
+ * 在主进程进入前台时监听设备物理倾角，仅在拉起引擎子进程前判定本次使用的单向横屏
+ * （[ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE] 或 [ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE]）。
+ * 该值供会话锁定宿主（Kirikiroid 1.3.9 / 1.3.4）与外置模块启动协议消费；横屏翻转宿主不消费该值，
+ * 按 `sensorLandscape` 随握持翻转。切入后台后自动停用监听，引擎子进程永不安装本监听器。
  *
  * 监听窗口与显示状态缓存取舍（P2-2/P3-8）：监听器随主进程前台（[ProcessLifecycleOwner]）
  * 启用、退后台停用，前台期间传感器回调以 SENSOR_DELAY_NORMAL 频率固定进入主线程；为避免

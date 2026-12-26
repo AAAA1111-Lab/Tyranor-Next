@@ -20,17 +20,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import com.tyranor.next.R
-import com.tyranor.next.core.engine.external.ExternalEngineLauncher
 import com.tyranor.next.core.engine.external.ShiinaRioExternalEngineModule
 import com.tyranor.next.core.settings.EngineSettingsStore
 import com.tyranor.next.core.settings.ShiinaRioSettings
 import com.tyranor.next.theme.MiuixSettingsTheme
 import com.tyranor.next.theme.TopBarContentColor
 import com.tyranor.next.ui.common.AppSecondaryTopBar
-import com.tyranor.next.ui.common.ArrowPreference
 import com.tyranor.next.ui.common.SwitchPreference
 import com.tyranor.next.ui.common.TopBarIcon
 import com.tyranor.next.ui.common.motion.PressSquishDefaults
@@ -44,12 +40,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun ShiinaRioSettingsScreen() {
     val context = LocalContext.current
     var settings by remember { mutableStateOf(EngineSettingsStore.loadShiinaRio(context)) }
-    var moduleReady by remember {
-        mutableStateOf(ExternalEngineLauncher.checkInstallation(context, ShiinaRioExternalEngineModule) == null)
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        moduleReady = ExternalEngineLauncher.checkInstallation(context, ShiinaRioExternalEngineModule) == null
-    }
 
     MiuixSettingsTheme {
         Scaffold(
@@ -81,17 +71,9 @@ internal fun ShiinaRioSettingsScreen() {
             ) {
                 item {
                     EngineCard(stringResource(R.string.external_shiinario_module_name)) {
-                        ArrowPreference(
-                            title = stringResource(
-                                if (moduleReady) R.string.engine_module_installed else R.string.engine_module_install_or_update,
-                            ),
-                            summary = stringResource(R.string.engine_settings_shiinario_module_description),
-                            enabled = !moduleReady,
-                            onClick = {
-                                if (!ExternalEngineLauncher.openInstallPage(context, ShiinaRioExternalEngineModule)) {
-                                    AppNotice.makeText(context, R.string.engine_open_download_failed, Toast.LENGTH_SHORT).show()
-                                }
-                            },
+                        ExternalHostStatusRow(
+                            ShiinaRioExternalEngineModule,
+                            description = stringResource(R.string.engine_settings_shiinario_module_description),
                         )
                     }
                 }

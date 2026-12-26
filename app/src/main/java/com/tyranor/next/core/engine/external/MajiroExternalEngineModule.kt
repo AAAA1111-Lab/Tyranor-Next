@@ -22,8 +22,10 @@ object MajiroExternalEngineModule : ExternalEngineModule {
     override val defaultAlias: String = EngineScanner.MAJIRO_MODULE_ALIAS
     override val supportedAliases: Set<String> = setOf("external.majiro")
 
-    override val updateSource = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-Majiro", "v")
-    override val installUrl: String = "${updateSource.releasesUrl}/latest/download/Tyranor-Next-Majiro.apk"
+    override val distribution = GitHubRelease(
+        source = ExternalEngineReleaseSource("SIRENA-Core/Tyranor-Next-Majiro", "v"),
+        assetName = "Tyranor-Next-Majiro.apk",
+    )
     override val minimumVersionCode: Long = MajiroHostContract.MINIMUM_VERSION_CODE
     override val requiresGameDirectoryPath: Boolean = true
     override fun unsupportedSystemMessage(sdk: Int): Int? =

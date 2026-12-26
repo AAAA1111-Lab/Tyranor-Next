@@ -14,6 +14,7 @@
 8. `0010-directory-name-cache.patch` 为描述符作用域的大小写不敏感路径解析缓存目录项（2 秒 TTL），在创建、写入、删除与改名后立即失效，避免 Android 共享存储上反复的缺失文件检查（如 BGI 存档槽位探测）每次逐级执行 `openat`/`getdents64` 目录枚举；最终打开仍逐级使用 `O_NOFOLLOW`。
 9. `0011-scenario-entry-and-bcs-extensions.patch`：BCS 的 F7 标签解析接受普通标识符名称（保留 `__` 形式），解析 BGI 1.678 的 `0x400`–`0x40F` 零内联操作数扩展指令以避免截断后续指令；在原生 UTF-8 文本模式下，对引用字符串池全部为有效 UTF-8 的非 ASCII 文本的 BCS 自动按 UTF-8 解码并记录一致的 guest 字符串编码，并让 `Sys81:21` 对已记录的 UTF-8 guest 字符串保持 UTF-8 转换（其余按上游 CP932 兼容语义）。上游 `1cb8996` 已自带 BP 帧增长保留复用区字节并覆盖对应测试，本补丁不再修改 `compact_bp.rs`。
 10. `0012-transition-bitmap-size-compat.patch`：mode-1 精灵过渡允许源位图尺寸不一致时按最小公共范围交叉淡化；Graph90:58 的不等尺寸处理已由上游 `1cb8996` 按原生语义提供（Modern 配置忽略该过渡，旧配置仍报错），本补丁不再覆盖该分支。
+11. `0013-android-scenario-encoding.patch`：Android ABI v2 支持剧情编码自动识别和手动指定，图像和音频参数中的 BCS 原始资源名沿用系统编码，BP 直接载入字面量时按操作数槽位保留资源名，动态字符串保留自身编码，修复混排人名、回看和缺字显示。识别规则见 [SPEC 第 10 节](../../../SPEC.md#10-实验能力与证据边界)。
 
 历史补丁 `0004-virtual-user-file-reads.patch` 和 `0005-amachoco-graph-startup-compat.patch` 仅用于旧基线。当前基线自带虚拟根、存档读取映射、Graph91:00 强制呈现、BP 帧复用保留与 Graph90:58 现代不等尺寸忽略实现。
 
@@ -30,9 +31,11 @@ git apply /path/to/TyranorNext/tools/ethornell/patches/0009-reserved-api-profile
 git apply /path/to/TyranorNext/tools/ethornell/patches/0010-directory-name-cache.patch
 git apply /path/to/TyranorNext/tools/ethornell/patches/0011-scenario-entry-and-bcs-extensions.patch
 git apply /path/to/TyranorNext/tools/ethornell/patches/0012-transition-bitmap-size-compat.patch
-cargo test -p ethornell-app --locked
-cargo test -p ethornell-vm --locked
+git apply /path/to/TyranorNext/tools/ethornell/patches/0013-android-scenario-encoding.patch
+cargo test --locked -p ethornell-vm -p ethornell-app -p ethornell-render -p ethornell-mobile --lib
 ```
+
+macOS 上 `ethornell-render` 的 `installed_face_is_found_by_family_name` 在未应用 0013 的基线也会失败。保留原断言，单独记录该失败，验收时与基线对照，见[验收记录](../../../docs/Ethornell测试验收记录.md)。
 
 补丁顺序必须与 provenance 的 `local_patches` 一致，每份补丁后记录所修改文件的哈希。来源清单按构建输入策略记录重放补丁后的文件哈希。
 

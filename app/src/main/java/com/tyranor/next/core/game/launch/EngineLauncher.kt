@@ -38,6 +38,7 @@ import com.tyranor.next.core.engine.external.ExternalEmulatorLauncher
 import com.tyranor.next.core.engine.external.ExternalEmulatorRegistry
 import com.tyranor.next.core.engine.external.ExternalEngineLaunchRequest
 import com.tyranor.next.core.engine.external.ExternalEngineLauncher
+import com.tyranor.next.core.engine.external.ExternalModuleTarget
 import com.tyranor.next.core.engine.external.WinlatorContract
 import com.tyranor.next.core.engine.external.ExternalEngineModuleRegistry
 import com.tyranor.next.core.engine.plugin.EnginePluginBootstrap
@@ -69,7 +70,7 @@ import com.tyranor.next.core.game.save.sync.SaveSyncRuntime
 import com.tyranor.next.core.game.save.sync.SaveSyncException
 import com.tyranor.next.core.game.save.sync.SaveSyncError
 import com.tyranor.next.core.game.save.sync.missingRequiredSaveKey
-import com.tyranor.next.core.game.save.sync.requiresPhysicalSaveHandoff
+import com.tyranor.next.core.game.save.sync.requiresPhysicalHostDirectory
 import com.tyranor.next.core.game.save.sync.storagePermissionCandidate
 import com.tyranor.next.core.game.save.sync.withSaveSyncLaunchAdmission
 import com.tyranor.next.core.game.storage.GameLibraryFacade
@@ -150,6 +151,8 @@ object EngineLauncher {
         EngineType.AGE,
         EngineType.MINORI,
         EngineType.MAJIRO,
+        EngineType.N2SYSTEM,
+        EngineType.AI5WIN,
         // YURIS 走外置宿主；CatSystem2 经外置 Winlator（GAL 分组），引擎页条目点击进入引擎专属弹窗
         EngineType.YURIS,
         EngineType.CATSYSTEM2,
@@ -456,11 +459,7 @@ object EngineLauncher {
         defaultModule?.let { defaultModule ->
             // 游戏自带的 script_version 比游戏库里的扫描记录新（接入 8.6 之前的扫描会把 8.6 游戏记成 8.x）；
             // 读不到（如尚未授予存储权限）时沿用扫描记录。
-            val scriptRenpyVersion = if (game.engine == EngineType.RENPY) {
-                path?.let { RenPyVersionDetector.detectFromScriptVersion(File(it)) }
-            } else {
-                null
-            }
+            val scriptRenpyVersion = scriptRenpyVersion(game, path)
             val configuredRenpyVersion = if (game.engine == EngineType.RENPY) settings.renpyVersion else null
             val module = ExternalEngineModuleRegistry.resolveModule(
                 game.engine,
@@ -1567,6 +1566,29 @@ object EngineLauncher {
         }
     }
 
+    private fun scriptRenpyVersion(game: ScanGame, path: String?): String? =
+        if (game.engine == EngineType.RENPY && path != null) {
+            RenPyVersionDetector.detectFromScriptVersion(File(path))
+        } else null
+
+    /** 游戏操作沿用启动时的版本优先级，只读已有授权能访问的数据，不发起权限请求。 */
+    internal fun externalModuleTarget(context: Context, game: ScanGame): ExternalModuleTarget? {
+        val renpy = game.engine == EngineType.RENPY
+        val configured = if (renpy) {
+            EngineSettingsResolver.renpyVersion(context, PerGameSettingsStore.load(context, game.uri))
+        } else null
+        val path = if (renpy) resolveGameDirectory(context, game) else null
+        val detected = scriptRenpyVersion(game, path)
+        // 未授权时旧扫描记录可能指向另一版本。留给启动流程申请权限，避免先推荐错误的包。
+        if (renpyModuleChoiceUnverified(game.engine, configured, detected) &&
+            (path == null || !File(path).canRead() || (needsAllFilesAccess(path) && AllFilesAccess.isMissing()))
+        ) return null
+        val module = ExternalEngineModuleRegistry.resolveModule(
+            game.engine, configured, detected ?: game.detectedRenpyVersion,
+        ) ?: return null
+        return ExternalModuleTarget(module, game.launchTarget)
+    }
+
     private fun resolveGameDirectory(context: Context, game: ScanGame): String? {
         val uriText = game.uri
         if (game.engine == EngineType.SYSTEMNNN) return SystemNnnGameDirectory.accessible(context, uriText)?.absolutePath
@@ -1595,7 +1617,10 @@ object EngineLauncher {
             }
         }
 
-        if (requiresPhysicalSaveHandoff(game.engine)) return GamePathUtils.resolveMajiroDirectory(context, uriText)
+        // N2System / AI5WIN 不托管 App 存档，但与 Majiro 一样允许宿主直接读写所选目录。
+        if (requiresPhysicalHostDirectory(game.engine)) {
+            return GamePathUtils.resolveMajiroDirectory(context, uriText)
+        }
         return GamePathUtils.resolveLocalDirectory(context, uriText, allowSafOnly = game.engine == EngineType.KIRIKIRI)
     }
 }

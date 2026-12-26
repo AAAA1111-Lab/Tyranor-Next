@@ -1,12 +1,15 @@
 package com.tyranor.next.core.game.save
 
 import com.tyranor.next.core.engine.EngineType
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.InflaterInputStream
 
 /**
  * MZ 存档同步的**全量**文件覆盖：`config` / `file0` / `file1` / `file2` / `global`。
@@ -37,12 +40,234 @@ class RpgSaveSyncMzAllFilesTest {
         return f
     }
 
+    @Test
+    fun unreadableLocalIndexCountsAsFailureWithoutReplacingIt() {
+        val (standard, tyranor) = dirs()
+        standard.resolve("file1.rmmzsave").writeBytes(pcBytes("{}"))
+        val index = tyranor.writeAt("global.bin", "broken", 1000)
+        val result = RpgSaveFormatConverter.convert(tyranor, listOf(standard), EngineType.RPG_MZ)
+        assertEquals(1, result.converted)
+        assertEquals(1, result.failed)
+        assertEquals("broken", index.readText())
+    }
+
+    @Test
+    fun skippedLocalSlotRecoversItsMissingIndexFromLocalProgress() {
+        val (standard, tyranor) = dirs()
+        standard.resolve("file1.rmmzsave").writeBytes(pcBytes("{}"))
+        val save = """{"system":{"_framesOnSave":7200},"party":{"_actors":[]}}"""
+        tyranor.resolve("file1.bin").writeText(save)
+        val result = RpgSaveFormatConverter.convert(tyranor, listOf(standard), EngineType.RPG_MZ)
+        assertEquals(1, result.skipped)
+        assertEquals(0, result.failed)
+        val index = JSONArray(tyranor.resolve("global.bin").readText())
+        assertEquals("00:02:00", index.getJSONObject(1).getString("playtime"))
+    }
+
+    @Test
+    fun brokenLocalSlotIsPreservedBeforeAutomaticRecoveryOnly() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        val bin = tyranor.writeAt("file1.bin", "broken", 1000)
+        val pc = standard.writeAt("file1.rmmzsave", "bad", 9000)
+        fun sync(manual: Boolean) = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g", manual)
+        assertEquals(1, sync(false).failed)
+        pc.writeBytes(pcBytes("{}"))
+        assertEquals(1, sync(true).failed)
+        assertEquals("broken", bin.readText())
+        assertEquals("{}", pc.readPc())
+        assertEquals(0, sync(false).failed)
+        assertEquals("{}", bin.readText())
+        assertEquals("broken", tyranor.resolve("original").listFiles()!!.single().readText())
+    }
+
+    @Test
+    fun newerLocalProgressReplacesAndArchivesBrokenStandardEvenAfterFirstSync() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        tyranor.writeAt("file1.bin", "{}", 9000)
+        fun sync() = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g")
+        assertEquals(0, sync().failed)
+        val pc = standard.writeAt("file1.rmmzsave", "broken", 1000)
+        assertEquals(1, sync().toStandard)
+        assertEquals("{}", pc.readPc())
+        assertEquals("broken", standard.resolve("deleted/file1.rmmzsave").readText())
+    }
+
+    @Test
+    fun manualSelectionNormalizesEveryEquivalentCopy() {
+        val (standard, tyranor) = dirs()
+        tyranor.writeAt("file1.bin", "{}", 9000)
+        val plain = standard.writeAt("file1.rmmzsave", "{}", 1000)
+        val raw = standard.resolve("file1_1.rmmzsave")
+        raw.writeBytes(pcBytes("{}").decodeToString().toByteArray(Charsets.ISO_8859_1))
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g", true)
+        assertEquals(0, result.failed)
+        assertEquals("{}", plain.readPc())
+        assertEquals("{}", raw.readPc())
+    }
+
+    @Test
+    fun indexOnlyRepairReportsChangeOnce() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        val json = """{"system":{},"party":{"_actors":[]}}"""
+        for ((key, value) in mapOf("file1" to json, "global" to "[]")) {
+            tyranor.resolve("$key.bin").writeText(value)
+            standard.resolve("$key.rmmzsave").writeBytes(pcBytes(value))
+        }
+        fun sync() = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g")
+        assertEquals(1, sync().changed)
+        assertEquals(0, sync().changed)
+    }
+
+    @Test
+    fun retryAfterPartialIndexCommitKeepsMergedPluginData() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        val merged = """[null,{"plugin":"merged"}]"""
+        val old = """[null,{"plugin":"old"}]"""
+        tyranor.writeAt("file1.bin", "{}", 3000)
+        standard.writeAt("file1.rmmzsave", pcBytes("{}").decodeToString(), 3000)
+        val local = tyranor.writeAt("global.bin", merged, 1000)
+        val pc = standard.writeAt("global.rmmzsave", pcBytes(old).decodeToString(), 9000)
+        val index = RpgMzGlobalInfo(pc, local)
+        index.select("file1", standardWins = false)
+        local.writeText(old)
+        val blocked = standard.resolve("blocked").apply { mkdir() }
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { index.repair(tyranor, blocked, state.pendingMzIndex("g")) }
+        assertEquals(merged, local.readText())
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g")
+        assertEquals(0, result.failed)
+        assertEquals(merged, pc.readPc())
+        assertEquals(merged, local.readText())
+    }
+
+    @Test
+    fun pendingIndexDoesNotOverwriteAnotherVersion() {
+        val (standard, tyranor) = dirs()
+        val pending = store().pendingMzIndex("g")
+        val local = tyranor.writeAt("global.bin", "[null,{}]", 1000)
+        val pc = standard.writeAt("global.rmmzsave", pcBytes("[]").decodeToString(), 9000)
+        val index = RpgMzGlobalInfo(pc, local)
+        index.select("file1", standardWins = false)
+        local.writeText("[]")
+        val blocked = standard.resolve("blocked").apply { mkdir() }
+        org.junit.Assert.assertThrows(java.io.IOException::class.java) { index.repair(tyranor, blocked, pending) }
+        val newer = """[null,{"plugin":"newer"}]"""
+        pc.writeBytes(pcBytes(newer))
+        assertTrue(!RpgMzGlobalInfo.resume(tyranor, pc, pending))
+        assertTrue(!pending.exists())
+        assertEquals(newer, pc.readPc())
+    }
+
+    @Test
+    fun oversizedDuplicateDoesNotDisplaceValidCanonicalSave() {
+        val (standard, tyranor) = dirs()
+        standard.resolve("file1.rmmzsave").writeBytes(pcBytes("{}"))
+        val duplicate = standard.resolve("file1_1.rmmzsave")
+        java.io.RandomAccessFile(duplicate, "rw").use { it.setLength(com.core.rpgmaker.RpgSaveLimits.MAX_SAVE_BYTES + 1) }
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g")
+        assertEquals(0, result.failed)
+        assertEquals("{}", tyranor.resolve("file1.bin").readText())
+    }
+
+    @Test
+    fun unrelatedFailureKeepsPluginDataForSuccessfulProgressAcrossRetry() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        fun sync() = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g")
+        val old = """[null,{"plugin":"old"}]"""
+        val fresh = """[null,{"plugin":"fresh"}]"""
+        tyranor.writeAt("file1.bin", "{}", 1000)
+        tyranor.writeAt("global.bin", old, 1000)
+        assertEquals(0, sync().failed)
+        tyranor.writeAt("file1.bin", """{"id":2}""", 6000)
+        tyranor.writeAt("global.bin", fresh, 6000)
+        val pc = standard.writeAt("global.rmmzsave", pcBytes(old).decodeToString(), 9000)
+        val bad = standard.writeAt("file2.rmmzsave", "broken", 9000)
+        assertEquals(1, sync().failed)
+        assertEquals("""{"id":2}""", standard.resolve("file1.rmmzsave").readPc())
+        bad.writeBytes(pcBytes("{}"))
+        assertEquals(0, sync().failed)
+        assertEquals(fresh, tyranor.resolve("global.bin").readText())
+        assertEquals(fresh, pc.readPc())
+        assertEquals(0, sync().changed)
+    }
+
+    @Test
+    fun restartBeforeGlobalOverwriteRestoresBothWinningEntries() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        val pending = state.pendingMzIndex("g")
+        val local = tyranor.writeAt("global.bin", """[null,{"id":1},{"id":0}]""", 1000)
+        val pc = standard.resolve("global.rmmzsave")
+        pc.writeBytes(pcBytes("""[null,{"id":0},{"id":2}]"""))
+        val index = RpgMzGlobalInfo(pc, local)
+        index.select("file1", standardWins = false)
+        index.select("file2", standardWins = true)
+        assertTrue(index.stageBeforeOverwrite(tyranor, pc, local, pending))
+        assertTrue(pending.isFile)
+        val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g")
+        assertEquals(0, result.failed)
+        assertEquals("""[null,{"id":1},{"id":2}]""", local.readText())
+        assertEquals(local.readText(), pc.readPc())
+        assertTrue(!pending.exists())
+    }
+
+    private fun slotJson(side: String, key: String): String {
+        val entry = """{"id":"$side-$key"}"""
+        return if (key == "global") "[null,$entry]" else entry
+    }
+
+    private fun pcBytes(json: String): ByteArray {
+        val buffer = java.io.ByteArrayOutputStream()
+        DeflaterOutputStream(buffer).use { it.write(json.encodeToByteArray()) }
+        return buffer.toString("ISO-8859-1").encodeToByteArray()
+    }
+
+    private fun File.readPc(): String =
+        InflaterInputStream(readText().toByteArray(Charsets.ISO_8859_1).inputStream()).use {
+            it.readBytes().decodeToString()
+        }
+
+    @Test
+    fun pcTextAndPlainJsonConvergeWithSparseIndex() {
+        val (standard, tyranor) = dirs()
+        val state = store()
+        val json = """{"system":{"_framesOnSave":3600},"party":{"_actors":[]},"map":{},"name":"测试"}"""
+        standard.resolve("file3.rmmzsave").writeBytes(pcBytes(json))
+        tyranor.resolve("global.bin").writeText("""[null,{"title":"游戏","plugin":42}]""")
+        tyranor.resolve("config.bin").writeText("""{"volume":80}""")
+        fun sync() = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, state, "g")
+        assertEquals(0, sync().failed)
+        assertEquals(json, tyranor.resolve("file3.bin").readText())
+        assertEquals("""{"volume":80}""", standard.resolve("config.rmmzsave").readPc())
+        val global = tyranor.resolve("global.bin").readText()
+        assertEquals(global, standard.resolve("global.rmmzsave").readPc())
+        val index = JSONArray(global)
+        assertEquals(42, index.getJSONObject(1).getInt("plugin"))
+        assertTrue(index.isNull(2))
+        assertEquals("00:01:00", index.getJSONObject(3).getString("playtime"))
+        val again = sync()
+        assertEquals(0, again.failed + again.toStandard + again.toTyranor + again.imported + again.exported)
+    }
+
+    @Test
+    fun damagedPcSaveDoesNotReplaceWorkingSlot() {
+        val (standard, tyranor) = dirs()
+        val bin = tyranor.writeAt("file1.bin", "{}", 1000)
+        standard.writeAt("file1.rmmzsave", "broken", 9000)
+        assertEquals(1, RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g").failed)
+        assertEquals("{}", bin.readText())
+    }
+
     /** 标准侧全部就位、Tyranor 侧为空：每个文件都要各自导入，且落到同名 `.bin`。 */
     @Test
     fun importsEveryMzFileIndependently() {
         val (standard, tyranor) = dirs()
         keys.forEachIndexed { index, key ->
-            standard.writeAt("$key.rmmzsave", "STD-$key", 1_000L + index)
+            standard.writeAt("$key.rmmzsave", slotJson("STD", key), 1_000L + index)
         }
 
         val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g")
@@ -52,7 +277,7 @@ class RpgSaveSyncMzAllFilesTest {
         for (key in keys) {
             val bin = tyranor.resolve("$key.bin")
             assertTrue("$key.bin 必须生成", bin.isFile)
-            assertEquals("$key 的内容必须对应自己的标准文件（不能被别的键覆盖）", "STD-$key", bin.readText())
+            assertEquals("$key 的内容必须对应自己的标准文件（不能被别的键覆盖）", slotJson("STD", key), bin.readText())
             // 标准侧保留，供 PC 使用
             assertTrue("$key.rmmzsave 必须留在标准侧", standard.resolve("$key.rmmzsave").isFile)
         }
@@ -63,7 +288,7 @@ class RpgSaveSyncMzAllFilesTest {
     fun exportsEveryMzFileIndependently() {
         val (standard, tyranor) = dirs()
         keys.forEachIndexed { index, key ->
-            tyranor.writeAt("$key.bin", "TYR-$key", 1_000L + index)
+            tyranor.writeAt("$key.bin", slotJson("TYR", key), 1_000L + index)
         }
 
         val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g")
@@ -73,7 +298,7 @@ class RpgSaveSyncMzAllFilesTest {
         for (key in keys) {
             val std = standard.resolve("$key.rmmzsave")
             assertTrue("$key.rmmzsave 必须生成", std.isFile)
-            assertEquals("$key 的内容必须对应自己的 Tyranor 文件", "TYR-$key", std.readText())
+            assertEquals("$key 的内容必须对应自己的 Tyranor 文件", slotJson("TYR", key), std.readPc())
             assertTrue("$key.bin 必须留在 Tyranor 侧", tyranor.resolve("$key.bin").isFile)
         }
     }
@@ -83,15 +308,15 @@ class RpgSaveSyncMzAllFilesTest {
     fun eachMzSlotResolvesIndependently() {
         val (standard, tyranor) = dirs()
         // config / file0 标准侧更新 → 导入；file1 / global Tyranor 侧更新 → 导出
-        standard.writeAt("config.rmmzsave", "STD-config", 9_000)
-        tyranor.writeAt("config.bin", "TYR-config", 1_000)
-        standard.writeAt("file0.rmmzsave", "STD-file0", 9_000)
-        tyranor.writeAt("file0.bin", "TYR-file0", 1_000)
+        standard.writeAt("config.rmmzsave", """{"id":"STD-config"}""", 9_000)
+        tyranor.writeAt("config.bin", """{"id":"TYR-config"}""", 1_000)
+        standard.writeAt("file0.rmmzsave", """{"id":"STD-file0"}""", 9_000)
+        tyranor.writeAt("file0.bin", """{"id":"TYR-file0"}""", 1_000)
 
-        tyranor.writeAt("file1.bin", "TYR-file1", 9_000)
-        standard.writeAt("file1.rmmzsave", "STD-file1", 1_000)
-        tyranor.writeAt("global.bin", "TYR-global", 9_000)
-        standard.writeAt("global.rmmzsave", "STD-global", 1_000)
+        tyranor.writeAt("file1.bin", """{"id":"TYR-file1"}""", 9_000)
+        standard.writeAt("file1.rmmzsave", """{"id":"STD-file1"}""", 1_000)
+        tyranor.writeAt("global.bin", slotJson("TYR", "global"), 9_000)
+        standard.writeAt("global.rmmzsave", slotJson("STD", "global"), 1_000)
 
         val result = RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g")
 
@@ -101,10 +326,10 @@ class RpgSaveSyncMzAllFilesTest {
         assertEquals("Tyranor 侧更新的两个槽位应被导出", 2, result.toStandard)
         assertEquals(0, result.failed)
 
-        assertEquals("STD-config", tyranor.resolve("config.bin").readText())
-        assertEquals("STD-file0", tyranor.resolve("file0.bin").readText())
-        assertEquals("TYR-file1", standard.resolve("file1.rmmzsave").readText())
-        assertEquals("TYR-global", standard.resolve("global.rmmzsave").readText())
+        assertEquals("""{"id":"STD-config"}""", tyranor.resolve("config.bin").readText())
+        assertEquals("""{"id":"STD-file0"}""", tyranor.resolve("file0.bin").readText())
+        assertEquals("""{"id":"TYR-file1"}""", standard.resolve("file1.rmmzsave").readPc())
+        assertEquals(slotJson("TYR", "global"), standard.resolve("global.rmmzsave").readPc())
     }
 
     /**
@@ -114,7 +339,7 @@ class RpgSaveSyncMzAllFilesTest {
     @Test
     fun deletingOneSlotDoesNotResurrectOrDisturbOthers() {
         val (standard, tyranor) = dirs()
-        keys.forEach { key -> tyranor.writeAt("$key.bin", "TYR-$key", 1_000) }
+        keys.forEach { key -> tyranor.writeAt("$key.bin", slotJson("TYR", key), 1_000) }
         RpgSaveSync.sync(standard, tyranor, EngineType.RPG_MZ, store(), "g")
 
         // 用户删掉第 2 存档位（两侧都删），再同步

@@ -20,6 +20,7 @@ enum class EngineSettingsKind(@param:StringRes val titleRes: Int) {
     AGE(R.string.engine_settings_age_title),
     MINORI(R.string.engine_settings_minori_title),
     MAJIRO(R.string.engine_settings_majiro_title),
+    N2SYSTEM(R.string.engine_settings_n2system_title),
     YURIS(R.string.engine_settings_yuris_title),
     SIGLUS(R.string.engine_settings_siglus_title),
     FRAMEBUFFER(R.string.engine_settings_framebuffer_title),
@@ -56,6 +57,7 @@ internal fun engineSettingsKindOf(engine: EngineType): EngineSettingsKind? = whe
     EngineType.AGE -> EngineSettingsKind.AGE
     EngineType.MINORI -> EngineSettingsKind.MINORI
     EngineType.MAJIRO -> EngineSettingsKind.MAJIRO
+    EngineType.N2SYSTEM -> EngineSettingsKind.N2SYSTEM
     EngineType.SIGLUS -> EngineSettingsKind.SIGLUS
     EngineType.REALLIVE, EngineType.AVG32, EngineType.UK2 -> EngineSettingsKind.FRAMEBUFFER
     EngineType.FVP -> EngineSettingsKind.FVP
@@ -72,6 +74,7 @@ internal fun engineSettingsKindOf(engine: EngineType): EngineSettingsKind? = whe
     EngineType.NINTENDO_SWITCH,
     EngineType.RUNTIME_MODULE,
     EngineType.ANDROID_APP,
+    EngineType.AI5WIN,
     EngineType.UNKNOWN,
     -> null
 }
@@ -110,6 +113,7 @@ internal fun EngineSettingsKind.graphicsFamily(): GraphicsFamily? = when (this) 
     EngineSettingsKind.AGE,
     EngineSettingsKind.MINORI,
     EngineSettingsKind.MAJIRO,
+    EngineSettingsKind.N2SYSTEM,
     EngineSettingsKind.CMVS,
     EngineSettingsKind.SYSTEMNNN,
     EngineSettingsKind.XSYS35,

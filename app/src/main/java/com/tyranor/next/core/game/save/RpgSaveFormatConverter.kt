@@ -93,6 +93,7 @@ object RpgSaveFormatConverter {
         if (!outputDir.exists() && !outputDir.mkdirs() && !outputDir.isDirectory) {
             throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE, detail = outputDir.absolutePath)
         }
+        val index = if (engine == EngineType.RPG_MZ) RpgMzGlobalInfo() else null
         var converted = 0
         var skipped = 0
         var failed = 0
@@ -140,6 +141,7 @@ object RpgSaveFormatConverter {
                     archived += invalid to backup
                 }
                 if (readableTargets.any { file -> effectiveNames.any { isEffectiveTarget(file, outputDir, it) } }) {
+                    index?.select(slot, standardWins = false)
                     var slotFailures = 0
                     ordered.forEachIndexed { index, source ->
                         if (preserve(source, engine)) {
@@ -178,11 +180,19 @@ object RpgSaveFormatConverter {
                 failed += ordered.size
                 return@slotLoop
             }
+            index?.select(slot, standardWins = true)
             converted++
             // 其余同槽位副本（含载荷不可用/目录不可写而回退掉的候选）只做留底归置
             ordered.filter { it != winner }.forEach { duplicate ->
                 if (preserve(duplicate, engine)) duplicates++ else failed++
             }
+        }
+        try {
+            index?.repair(outputDir)
+        } catch (_: IOException) {
+            failed++
+        } catch (_: SecurityException) {
+            failed++
         }
         return RpgSaveFormat.ConvertResult(converted, skipped, failed, detection.hashedCount, duplicates)
     }

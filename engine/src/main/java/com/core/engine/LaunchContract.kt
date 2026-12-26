@@ -70,6 +70,7 @@ object LaunchContract {
     const val LAUNCH_MODE = "launchMode"
     const val ORIGINAL_PROJECT_ROOT = "originalProjectRoot"
     const val TYPE = "type"
+    /** 启动期横屏方向：会话锁定宿主（Kirikiroid 1.3.9 / 1.3.4）与外部模块协议使用具体 `0` / `8`；翻转宿主转发时可携带 `SENSOR_LANDSCAPE`。 */
     const val ORIENTATION = "orientation"
     const val FOCUS = "focus"
     const val ORIGIN_MODE = "originMode"
@@ -211,7 +212,7 @@ object LaunchContract {
 
     // ---------- Ethornell / BGI ----------
 
-    /** Scenario encoding fallback: sjis (default) or gbk. ROOT_URI is identity; PATH is a real directory. */
+    /** Scenario encoding: auto (default), gbk, utf8, big5 or sjis. ROOT_URI is identity; PATH is a real directory. */
     const val ETHORNELL_NLS = "ETHORNELL_NLS"
     const val ETHORNELL_TEXT_HIDPI = "ETHORNELL_TEXT_HIDPI"
     /** Optional imported font inside the app-private files/fonts directory. */

@@ -142,65 +142,53 @@ object RpgSaveFormat {
      */
     fun needsPayloadTranscode(engine: EngineType): Boolean = engine == EngineType.RPG_MZ
 
-    /**
-     * 把 Tyranor 侧 MZ 载荷（**未压缩 JSON 文本**）转成 PC 版/JoiPlay 的 `.rmmzsave` 载荷
-     * （**zlib 容器内 deflate 流**）。
-     *
-     * 背景：Tyranor 的 `__hook_rmmz_managers.js` 走 web 模式自建桥，`saveObject` 在
-     * `objectToJson` 之后**跳过了 `jsonToZip`**，落盘的是明文 JSON；而 PC 版经
-     * `jsonToZip`（`pako.deflate(json, {to:"string", level:1})`）落盘的是二进制流。
-     * 互通因此不能只改名，必须在转换层补这一次压缩。
-     *
-     * 幂等：入参为空、已是 deflate 流或不是首尾配对的明文 JSON 时原样返回——避免把已经
-     * 转码过的文件再压一层（那会让 PC 版读出「压缩过的 JSON」而解析失败）。
-     *
-     * @return 转码后的字节；空输入原样返回空数组。
-     */
+    /** MZ 把 pako 的二进制字符串作为 UTF-8 文本写盘，而非直接写出 zlib 字节。 */
     fun encodeMzPayload(plainJson: ByteArray): ByteArray {
-        if (plainJson.isEmpty() || !looksLikePlainJson(plainJson)) return plainJson
-        val deflater = Deflater(Deflater.BEST_SPEED) // 对应 pako 的 level:1
+        if (!looksLikePlainJson(plainJson)) {
+            // 旧版导出的是裸 zlib；已是 PC 文本的文件不重复包装。
+            if (inflateMz(plainJson) == null) return plainJson
+            return plainJson.toString(Charsets.ISO_8859_1).encodeToByteArray()
+        }
+        val deflater = Deflater(Deflater.BEST_SPEED)
         return try {
             val out = ByteArrayOutputStream(plainJson.size / 2 + 64)
             DeflaterOutputStream(out, deflater).use { it.write(plainJson) }
-            out.toByteArray()
-        } catch (error: Throwable) {
-            // 压缩失败不是数据损坏：宁可原样落盘（PC 版读不出但 Tyranor 自己能读），也不产出坏文件
-            plainJson
+            out.toString("ISO-8859-1").encodeToByteArray()
         } finally {
             deflater.end()
         }
     }
 
-    /**
-     * 把 PC 版/JoiPlay 的 `.rmmzsave` 载荷（deflate 流）转成 Tyranor 侧可读的未压缩 JSON 文本。
-     *
-     * 幂等：入参若已是**完整**明文 JSON（对象/数组根节点且首尾配对），原样返回（用户从旧版
-     * Tyranor 导出的存档、或 B-2 落地前人工改名的文件都可能是这种）。
-     *
-     * @return 解压后的 JSON 文本字节；空载荷、截断明文或解压失败返回 null
-     *   （调用方应保留源文件并计失败）。
-     */
+    /** 兼容旧版互通留下的明文、裸 zlib 和标准 MZ 文本。 */
     fun decodeMzPayload(packed: ByteArray): ByteArray? {
-        // 0 字节不是合法 MZ 存档：旧实现原样返回空数组，会让转化把空目标当成功写出，
-        // 同槽位完好的副本反而被留底降级，引擎读到空档。
-        if (packed.isEmpty()) return null
         if (looksLikePlainJson(packed)) return packed
+        if (packed.firstOrNull() != 0x78.toByte()) return null
+        inflateMz(packed)?.let { return it }
+        val text = try {
+            packed.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            return null
+        }
+        if (text.any { it.code > 255 }) return null
+        return inflateMz(text.toByteArray(Charsets.ISO_8859_1))
+    }
+
+    private fun inflateMz(packed: ByteArray): ByteArray? {
+        if (packed.isEmpty()) return null
         val inflater = Inflater()
         return try {
             inflater.setInput(packed)
-            val out = ByteArrayOutputStream(packed.size * 4 + 64)
+            val out = ByteArrayOutputStream(minOf(packed.size, 64 * 1024))
             val buffer = ByteArray(16 * 1024)
             while (!inflater.finished()) {
                 val count = inflater.inflate(buffer)
-                if (count == 0) {
-                    if (inflater.needsInput() || inflater.needsDictionary()) return null
-                    continue
-                }
+                if (count == 0 && !inflater.finished()) return null
                 out.write(buffer, 0, count)
                 if (out.size() > MAX_DECODED_PAYLOAD_BYTES) return null
             }
-            out.toByteArray()
-        } catch (error: Throwable) {
+            if (inflater.remaining != 0) return null
+            out.toByteArray().takeIf(::isPlainJsonPayload)
+        } catch (_: java.util.zip.DataFormatException) {
             null
         } finally {
             inflater.end()

@@ -2,15 +2,8 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
-def krkrWgpu3PinFile = rootProject.layout.projectDirectory.file('gradle/krkrwgpu3.properties')
-// Resolve through a provider so Gradle configuration cache invalidates when the pin changes.
-def krkrWgpu3Sha = providers.fileContents(krkrWgpu3PinFile).asText.map { text ->
-    def pins = new Properties()
-    pins.load(new StringReader(text))
-    def value = pins.getProperty('libkrkrwgpu3.so', '')
-    if (!(value ==~ /[0-9a-f]{64}/)) throw new GradleException('Invalid krkrwgpu3 digest')
-    return value
-}.get()
+def fetchKrkrWgpu3Runtime = rootProject.tasks.named(
+        'fetchKrkrWgpu3Runtime', buildlogic.FetchKrkrWgpu3Runtime)
 
 def systemnnnPinFile = rootProject.layout.projectDirectory.file('gradle/systemnnn.properties')
 // Resolve through a provider so Gradle configuration cache invalidates when the pin changes.
@@ -46,7 +39,6 @@ android {
 
     defaultConfig {
         minSdk 26
-        buildConfigField 'String', 'KRKRWGPU3_RUNTIME_SHA256', "\"${krkrWgpu3Sha}\""
         buildConfigField 'String', 'SYSTEMNNN_RUNTIME_SHA256', "\"${systemnnnSha}\""
         consumerProguardFiles "consumer-rules.pro"
         externalNativeBuild {
@@ -109,6 +101,15 @@ dependencies {
     // （与 app 模块 GameOverridePartitionsTest 同一约定）
     testImplementation libs.json
     testImplementation libs.kxml2
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.kotlin?.addGeneratedSourceDirectory(
+                fetchKrkrWgpu3Runtime,
+                { task -> task.generatedSourceDirectory }
+        )
+    }
 }
 
 /**

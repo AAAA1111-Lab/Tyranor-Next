@@ -11,6 +11,57 @@ import org.junit.Test
 
 class ExternalEngineModuleRegistryTest {
     @Test
+    fun moduleIdsAreUniqueAndSamePackageVersionsNeverOverlap() {
+        val modules = ExternalEngineModuleRegistry.modules
+        assertEquals(modules.size, modules.distinctBy { it.id }.size)
+        modules.groupBy { it.packageName }.values.forEach { variants ->
+            variants.sortedBy { it.minimumVersionCode }.zipWithNext { older, newer ->
+                assertTrue(older.maximumVersionCode < newer.minimumVersionCode)
+            }
+        }
+    }
+
+    @Test
+    fun installAndUpdateKeepDistinctDestinations() {
+        val releases = mapOf(
+            ImpactoExternalEngineModule to ("MAGES" to "impacto-host-"),
+            EasyRpgExternalEngineModule to ("EasyRPG" to "easyrpg-host-"),
+            YurisExternalEngineModule to ("YU-RIS" to "yuris-host-"),
+            ShiinaRioExternalEngineModule to ("ShiinaRio" to "v"),
+            AgeExternalEngineModule to ("AGE" to "v"),
+            N2SystemExternalEngineModule to ("N2System" to "v"),
+            Ai5ExternalEngineModule to ("AI5WIN" to "v"),
+            MajiroExternalEngineModule to ("Majiro" to "v"),
+            MinoriExternalEngineModule to ("Minori" to "v"),
+        )
+        val modules = ExternalEngineModuleRegistry.modules
+        assertEquals(releases.keys, modules.filter { it.updateSource != null }.toSet())
+        modules.forEach { module ->
+            val target = ExternalModuleTarget(module)
+            val release = releases[module]
+            if (release == null) {
+                assertTrue(module.distribution is ExternalLink)
+                assertNull(target.url(ExternalModuleAction.Update))
+                assertEquals(module.installUrl, target.url(ExternalModuleAction.Install))
+            } else {
+                val (name, prefix) = release
+                val page = "https://github.com/SIRENA-Core/Tyranor-Next-$name/releases"
+                assertEquals(prefix, module.updateSource?.tagPrefix)
+                assertEquals(page, target.url(ExternalModuleAction.Update, sdk = 30))
+                assertEquals(
+                    "$page/latest/download/Tyranor-Next-$name.apk",
+                    target.url(ExternalModuleAction.Install, sdk = 30),
+                )
+            }
+        }
+        for (module in listOf(MajiroExternalEngineModule, N2SystemExternalEngineModule)) {
+            val unsupported = ExternalModuleTarget(module)
+            assertNull(unsupported.url(ExternalModuleAction.Install, sdk = 29))
+            assertNull(unsupported.url(ExternalModuleAction.Update, sdk = 29))
+        }
+    }
+
+    @Test
     fun resolvesRenPyByEngineAndAliases() {
         assertSame(RenPyExternalEngineModule, ExternalEngineModuleRegistry.moduleForEngine(EngineType.RENPY))
         assertSame(RenPyExternalEngineModule, ExternalEngineModuleRegistry.moduleForAlias("internal.renpy"))

@@ -15,7 +15,7 @@ internal sealed class GodotExternalEngineModule(
     override val engine: EngineType,
     override val id: String,
     override val minimumVersionCode: Long,
-    override val installUrl: String,
+    override val distribution: ExternalLink,
 ) : ExternalEngineModule {
     override val displayName: String get() = engine.displayName
     override val packageName: String = "cyou.joiplay.runtime.$id"
@@ -87,7 +87,7 @@ internal object Godot3ExternalEngineModule :
         engine = EngineType.GODOT3,
         id = "godot3",
         minimumVersionCode = 10060L,
-        installUrl = "https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/Godot3-Plugin-1.00.60.apk",
+        distribution = ExternalLink("https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/Godot3-Plugin-1.00.60.apk"),
     )
 
 internal object Godot4ExternalEngineModule :
@@ -95,5 +95,5 @@ internal object Godot4ExternalEngineModule :
         engine = EngineType.GODOT4,
         id = "godot4",
         minimumVersionCode = 10100L,
-        installUrl = "https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/Godot4-Plugin-1.01.00.apk",
+        distribution = ExternalLink("https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/Godot4-Plugin-1.01.00.apk"),
     )

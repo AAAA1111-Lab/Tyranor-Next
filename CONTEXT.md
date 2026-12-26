@@ -50,12 +50,18 @@ Siglus 之外同属一套底层运行库体系的三个软件渲染视觉小说�
 _Avoid_: 软渲染引擎、game_fb 引擎、siglus 族、siglus 引擎
 
 **外置 APK 引擎模块（External Engine Module）**:
-以独立 Android 应用形式分发、由用户另行安装的引擎运行时，用于承载 Ren'Py、RPG Maker RGSS、Ruffle（SWF / Flash）、MAGES.、AGE 与 Godot 3 / 4 等游戏，由固定包名与静态注册表管理，与动态发现的「第三方 APK 运行时模块」是两套体系。游戏由模块运行，主 App 管理扫描、安装状态、启动协议及 AGE、ShiinaRio、Majiro、YU-RIS、EasyRPG 和 Android 11 及以上 Ren’Py 的游戏目录存档；Ren’Py 8.5.0 与 8.5.3 为分别可选的同包名版本，设备上一次只能安装其中一版；Ren’Py 8.6 运行时也属于此类。
+以独立 Android 应用形式分发、由用户另行安装的引擎运行时，用于承载 Ren'Py、RPG Maker RGSS、Ruffle（SWF / Flash）、MAGES.、N2System、AI5WIN、AGE 与 Godot 3 / 4 等游戏，由固定包名与静态注册表管理，与动态发现的「第三方 APK 运行时模块」是两套体系。游戏由模块运行，主 App 管理扫描、安装状态、启动协议及 AGE、ShiinaRio、Majiro、YU-RIS、EasyRPG 和 Android 11 及以上 Ren’Py 的游戏目录存档；Ren’Py 8.5.0 与 8.5.3 为分别可选的同包名版本，设备上一次只能安装其中一版；Ren’Py 8.6 运行时也属于此类。
 _Avoid_: 插件、引擎 DLC、第三方 APK 运行时模块（另一体系）
 
 **Godot 游戏包（Godot PCK）**:
 Tyranor 扫描的独立 Godot 游戏包，以游戏目录根部的单个小写 `.pck` 文件为入口，根据包头大版本交给对应的 JoiPlay 外置 APK 引擎模块。
 _Avoid_: Godot 项目源码、带内嵌 PCK 的可执行文件
+
+**N2System 引擎（EngineType.N2SYSTEM）**:
+由独立宿主 `com.tyranor.next.n2system` 运行，优先按其 `tyn/profiles.json` 清单识别。表外指未精确命中清单但具备典型脚本和资源的目录，标为未验证，允许尝试启动，不代表可玩。
+
+**AI5WIN 引擎（EngineType.AI5WIN）**:
+elf 的 AI5 Windows 引擎；由独立宿主 `com.tyranor.next.ai5`（上游 `nunuhara/ai5-sdl2`）运行。扫描按根目录 `AI5WIN.INI` / `AI5ENG.INI` / `syuusaku.ini` / `aiwin.ini` 与封包特征识别，并以 ai5-sdl2 的 `--game` 档案（如 `yuno`、`shuusaku`）选择作品。
 
 **MAGES. 引擎（EngineType.IMPACTO）**:
 MAGES.（前 5pb.）的视觉小说引擎（SC3 脚本，如 Memories Off 6、Chaos;Child、Robotics;Notes 等）；Tyranor 通过外置 Impacto 宿主 APK 承载其开源重新实现 impacto 来运行这类游戏。「impacto」是项目 / 宿主名，不是引擎名；`EngineType.IMPACTO` 等代码标识沿用项目名。
@@ -480,7 +486,7 @@ _Avoid_: SD 卡存档互通、自动迁移、ZIP 存档镜像
 _Avoid_: 备份
 
 **标准存档格式 / Tyranor 存档格式（RPG Maker MV/MZ）**:
-同一份存档内容的两种文件名形态：标准格式（JoiPlay/PC 兼容，`global|config|fileN` + `.rpgsave`/`.rmmzsave`）与 Tyranor 格式。MV 的 Tyranor 格式为引擎确定性哈希名 `key_<sha256(键)>.bin`（键如 `RPG File3`）；legacy 名 `RPG FileN.bin` 引擎读取时优先但仍兼容。MZ 的键为纯 ASCII（`fileN`），引擎固定读写 `fileN.bin`，**不能**用哈希名。二者在 MV 下内容字节级一致、仅文件名不同；MZ 的标准侧是 deflate 流而引擎侧是明文 JSON（启动转化时解压，导出标准格式 ZIP 时反向编码为 deflate）。哈希名键空间有限，导出可反解回标准名。同一槽位的副本名（`file1_1.rpgsave` 等 `_N` 后缀，由转化/同步留底产生）仍属该槽位，不是新的存档位。
+同一份存档内容的两种文件名形态：标准格式（JoiPlay/PC 兼容，`global|config|fileN` + `.rpgsave`/`.rmmzsave`）与 Tyranor 格式。MV 的 Tyranor 格式为引擎确定性哈希名 `key_<sha256(键)>.bin`（键如 `RPG File3`）；legacy 名 `RPG FileN.bin` 引擎读取时优先但仍兼容。MZ 的键为纯 ASCII（`fileN`），引擎固定读写 `fileN.bin`，**不能**用哈希名。二者在 MV 下内容字节级一致、仅文件名不同；MZ 的标准侧是以 UTF-8 保存的 zlib 二进制字符串，引擎侧是明文 JSON。哈希名键空间有限，导出可反解回标准名。同一槽位的副本名（`file1_1.rpgsave` 等 `_N` 后缀，由转化/同步留底产生）仍属该槽位，不是新的存档位。
 _Avoid_: 编码
 
 **存档格式转化（RPG Maker MV/MZ）**:
@@ -488,7 +494,7 @@ _Avoid_: 编码
 _Avoid_: 转码、迁移（迁移专指目录位置变更）、写死 `<游戏根>/savedata`（独立存档默认开启，写死会让功能在默认配置下失效）
 
 **存档互通（Save Interop）**:
-开启后 MV/MZ 的存档在「标准侧 `<内容根>/save`」与「Tyranor 侧生效存档目录」（独立存档开关决定，检测/转化/同步三处同源）间双向自动同步：启动前与回到前台各同步一次（退出后 500ms 强杀进程、无回调，故以前台兜底并等待会话进程退出）。标准侧兼容 `save` / `Save` 两种拼写（同槽位内容一致视为等价副本；跨目录的两个规范名内容不一致时把未选中那份隔离进 `deleted/`）；`_N` 副本按同槽位识别，代表文件取规范名优先、无规范名时取较新副本，同步后会在标准侧补一份规范名（PC/JoiPlay 只按规范名读档）；常规双向同步下同目录内内容不同的副本保留原位、不当作跨目录冲突隔离（手动选择版本时对齐仍会覆盖并留底），Tyranor 侧删除槽位时标准侧该槽位的全部副本归入 `deleted/`。导入压缩包会剥掉外层文件夹包装。逐槽位较新者胜，mtime 相同须内容哈希一致才跳过；Tyranor 侧已删除的槽位把标准侧该槽位全部副本移入 `<标准侧>/deleted/`；标准侧缺失则重新导出。以应用私有同步清单区分「新建」与「已删除」，清单损坏即中止同步（不做任何文件改动）；清单同时记录生效存档目录，独立存档开关切换后按新目录首次同步（导入而非删除）。同步不转码：MZ 从标准侧写入引擎的 deflate 目标需再走一次转化才可读，引擎明文导出到标准侧的 `.rmmzsave` 也需「导出标准格式 ZIP」才能被 PC 读取。由全局/单游戏开关控制，默认关。
+开启后 MV/MZ 的存档在「标准侧 `<内容根>/save`」与「Tyranor 侧生效存档目录」（独立存档开关决定，检测/转化/同步三处同源）间双向自动同步：启动前与回到前台各同步一次（退出后 500ms 强杀进程、无回调，故以前台兜底并等待会话进程退出）。标准侧兼容 `save` / `Save` 两种拼写（同槽位内容一致视为等价副本；跨目录的两个规范名内容不一致时把未选中那份隔离进 `deleted/`）；`_N` 副本按同槽位识别，代表文件取规范名优先、无规范名时取较新副本，同步后会在标准侧补一份规范名（PC/JoiPlay 只按规范名读档）；常规双向同步下同目录内内容不同的副本保留原位、不当作跨目录冲突隔离（手动选择版本时对齐仍会覆盖并留底），Tyranor 侧删除槽位时标准侧该槽位的全部副本归入 `deleted/`。导入压缩包会剥掉外层文件夹包装。逐槽位较新者胜，mtime 相同须内容哈希一致才跳过；Tyranor 侧已删除的槽位把标准侧该槽位全部副本移入 `<标准侧>/deleted/`；标准侧缺失则重新导出。以应用私有同步清单区分「新建」与「已删除」，清单损坏即中止同步（不做任何文件改动）；清单同时记录生效存档目录，独立存档开关切换后按新目录首次同步（导入而非删除）。MZ 互通双向转码，按解码后内容比较，并按进度槽位补全缺失的基础索引。由全局/单游戏开关控制，默认关。
 _Avoid_: 备份（与存档镜像不同）
 
 **存档版本（Save Version）**:

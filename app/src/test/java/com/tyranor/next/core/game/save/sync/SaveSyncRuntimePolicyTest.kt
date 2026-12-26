@@ -16,7 +16,8 @@ class SaveSyncRuntimePolicyTest {
             assertFalse(missingRequiredSaveKey(engine, "directory"))
             assertEquals(required, requiresDurableLaunch(engine, null))
             assertTrue(requiresDurableLaunch(engine, "third.party"))
-            assertEquals(if (required) "mapped" else null, storagePermissionCandidate(engine, null) { "mapped" })
+            val needsMapping = required || engine == EngineType.N2SYSTEM || engine == EngineType.AI5WIN
+            assertEquals(if (needsMapping) "mapped" else null, storagePermissionCandidate(engine, null) { "mapped" })
             assertEquals("resolved", storagePermissionCandidate(engine, "resolved") { error("unexpected mapping") })
         }
     }
@@ -29,6 +30,15 @@ class SaveSyncRuntimePolicyTest {
         assertTrue(supportsManagedSave(EngineType.MAJIRO, 30))
         assertTrue(requiresExternalSaveExitConfirmation(EngineType.MAJIRO, 30))
         assertFalse(migratesSavesOnExternalLaunch(EngineType.EASYRPG))
+        for (engine in listOf(EngineType.IMPACTO, EngineType.MINORI)) {
+            assertTrue(migratesSavesOnExternalLaunch(engine))
+            assertTrue(supportsManagedSave(engine, 30))
+            assertTrue(requiresExternalSaveExitConfirmation(engine, 30))
+        }
+        assertEquals(
+            setOf(EngineType.SHIINARIO, EngineType.IMPACTO, EngineType.MINORI),
+            EngineType.entries.filter(::restoresInterruptedImportOnLaunch).toSet(),
+        )
     }
 
     @Test
