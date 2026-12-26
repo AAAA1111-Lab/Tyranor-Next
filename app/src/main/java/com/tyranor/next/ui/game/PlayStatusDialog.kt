@@ -338,6 +338,7 @@ private fun <T> rememberPlayStatusSourceRead(
     gameUri: String,
     boundId: String?,
     sessionEpoch: Long,
+    isPlaytimeConfirmed: (T) -> Boolean = { true },
     readStatus: (String) -> T,
 ): PlayStatusSourceHandle<T> {
     val resultState = remember(gameUri, boundId, sessionEpoch) { mutableStateOf<Result<T>?>(null) }
@@ -380,7 +381,10 @@ private fun <T> rememberPlayStatusSourceRead(
             handle.result = loaded
             if (loaded.isSuccess) {
                 handle.pendingConfirmReread = false
-                handle.awaitingPlaytimeConfirm = false
+                // 仅当回读返回有效可确认的时长证据时才解除确认门控，避免畸形字段误解锁
+                if (isPlaytimeConfirmed(loaded.getOrThrow())) {
+                    handle.awaitingPlaytimeConfirm = false
+                }
             }
         }
     }
@@ -427,10 +431,22 @@ internal fun PlayStatusDialog(
     val vndbState = rememberPlayStatusSourceRead(context, game.uri, game.vndbId, vndbSessionEpoch) { id ->
         PlayStatusService.readVndbStatus(context, id)
     }
-    val hikarinagiState = rememberPlayStatusSourceRead(context, game.uri, game.hikarinagiId, hikarinagiSessionEpoch) { id ->
+    val hikarinagiState = rememberPlayStatusSourceRead(
+        context,
+        game.uri,
+        game.hikarinagiId,
+        hikarinagiSessionEpoch,
+        isPlaytimeConfirmed = { it.timeToFinishConfirmed },
+    ) { id ->
         PlayStatusService.readHikarinagiStatus(context, id)
     }
-    val nextmoeState = rememberPlayStatusSourceRead(context, game.uri, game.nextmoeId, nextmoeSessionEpoch) { id ->
+    val nextmoeState = rememberPlayStatusSourceRead(
+        context,
+        game.uri,
+        game.nextmoeId,
+        nextmoeSessionEpoch,
+        isPlaytimeConfirmed = { !it.playtimeMalformed },
+    ) { id ->
         PlayStatusService.readNextMoeStatus(context, id)
     }
     var pickSource by rememberSaveable(game.uri) { mutableStateOf<String?>(null) }
@@ -1178,7 +1194,21 @@ private fun PlayStatusPickHost(
         AppSettingsStore.COVER_SOURCE_NEXTMOE -> nextmoeState.awaitingPlaytimeConfirm
         else -> false
     }
-    val playtimeReadReady = playtimeReadResult?.isSuccess == true && !playtimeAwaitingConfirm
+    val playtimePendingReread = when (source) {
+        AppSettingsStore.COVER_SOURCE_HIKARINAGI -> hikarinagiState.pendingConfirmReread
+        AppSettingsStore.COVER_SOURCE_NEXTMOE -> nextmoeState.pendingConfirmReread
+        else -> false
+    }
+    val hikarinagiPlaytimeUnconfirmed = source == AppSettingsStore.COVER_SOURCE_HIKARINAGI &&
+        hikarinagiResult?.getOrNull()?.let { !it.timeToFinishConfirmed } == true
+    val nextmoePlaytimeMalformed = source == AppSettingsStore.COVER_SOURCE_NEXTMOE &&
+        nextmoeResult?.getOrNull()?.playtimeMalformed == true
+    val playtimeUnconfirmedRetryable = (playtimeAwaitingConfirm && !playtimePendingReread) ||
+        hikarinagiPlaytimeUnconfirmed ||
+        nextmoePlaytimeMalformed
+    val playtimeReadReady = playtimeReadResult?.isSuccess == true &&
+        !playtimeAwaitingConfirm &&
+        !hikarinagiPlaytimeUnconfirmed
     val playtimeTitle = when (source) {
         AppSettingsStore.COVER_SOURCE_HIKARINAGI -> stringResource(R.string.game_playtime_row_hikarinagi_title)
         AppSettingsStore.COVER_SOURCE_NEXTMOE -> stringResource(R.string.game_playtime_row_nextmoe_title)
@@ -1192,12 +1222,14 @@ private fun PlayStatusPickHost(
     val playtimeSummary = if (playtimeTitle != null) {
         when {
             playtimeReadResult == null -> stringResource(R.string.common_loading)
-            // 确认回读失败时提示时长暂锁，引导用户点击重试后再修改
-            playtimeAwaitingConfirm && playtimeReadResult.isFailure ->
+            // 确认回读失败或回读返回未确认/畸形时长时提示暂锁，引导用户点击重试后再修改
+            playtimeAwaitingConfirm && (playtimeReadResult.isFailure || !playtimePendingReread) ->
                 stringResource(R.string.game_playtime_confirm_reread_failed)
             // 读失败时顶部 statusHint 已展示完整错误文案，时长行不再重复渲染相同长报错
             playtimeReadResult.isFailure -> null
             playtimeAwaitingConfirm -> stringResource(R.string.common_loading)
+            hikarinagiPlaytimeUnconfirmed -> stringResource(R.string.game_playtime_confirm_reread_failed)
+            nextmoePlaytimeMalformed -> stringResource(R.string.game_playtime_remote_malformed_hint)
             remoteMinutes != null && localPlaytimeMinutes != null -> stringResource(
                 R.string.game_playtime_row_remote_and_local,
                 formatPlaytimeMinutesCompact(context, remoteMinutes),
@@ -1232,9 +1264,11 @@ private fun PlayStatusPickHost(
         else -> false
     }
     val onRetry: (() -> Unit)? = when {
-        source == AppSettingsStore.COVER_SOURCE_NEXTMOE && statusHintIsError -> ({ nextmoeState.refreshNonce++ })
+        source == AppSettingsStore.COVER_SOURCE_NEXTMOE && (statusHintIsError || playtimeUnconfirmedRetryable) ->
+            ({ nextmoeState.refreshNonce++ })
         source == AppSettingsStore.COVER_SOURCE_VNDB && statusHintIsError -> ({ vndbState.refreshNonce++ })
-        source == AppSettingsStore.COVER_SOURCE_HIKARINAGI && statusHintIsError -> ({ hikarinagiState.refreshNonce++ })
+        source == AppSettingsStore.COVER_SOURCE_HIKARINAGI && (statusHintIsError || playtimeUnconfirmedRetryable) ->
+            ({ hikarinagiState.refreshNonce++ })
         else -> null
     }
     PlayStatusPickDialog(

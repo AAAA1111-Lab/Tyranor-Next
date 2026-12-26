@@ -448,11 +448,18 @@ internal fun parseHikarinagiRateStatus(json: JSONObject?): PlayStatusService.Hik
     val data = payload.optJSONObject("data")
         ?: throw PlayStatusException(PlayStatusError.HIKARINAGI_NETWORK, "rate read invalid data")
     val status = data.optNonBlankString("status")
-    val timeToFinishMinutes = parseOptionalMinutesField(data, "time_to_finish_minutes", treatZeroAsNull = true)
+    val timeToFinishConfirmed = !data.has("time_to_finish_minutes") ||
+        hasValidOptionalMinutesField(data, "time_to_finish_minutes")
+    val timeToFinishMinutes = if (timeToFinishConfirmed) {
+        parseOptionalMinutesField(data, "time_to_finish_minutes", treatZeroAsNull = true)
+    } else {
+        null
+    }
     return PlayStatusService.HikarinagiStatus(
         exists = true,
         status = status,
         timeToFinishMinutes = timeToFinishMinutes,
+        timeToFinishConfirmed = timeToFinishConfirmed,
     )
 }
 

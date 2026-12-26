@@ -367,7 +367,8 @@ internal fun PlaytimeSyncDialog(
                 ),
             )
             if (isNextMoe && onClearNextMoe != null) {
-                val clearVisible = readReady && remoteMinutes != null
+                // 聚合时长子块畸形时仍允许清除本应用自身上报，避免用户失去撤销入口
+                val clearVisible = readReady && (remoteMinutes != null || remotePlaytimeMalformed)
                 add(
                     DialogActionButton(
                         text = stringResource(R.string.game_playtime_nextmoe_clear),

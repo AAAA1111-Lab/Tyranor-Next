@@ -513,6 +513,32 @@ class PlayStatusMappingTest {
             parseHikarinagiRateStatus(nullStatus),
         )
 
+        // 评分 GET 返回非 null 的畸形 time_to_finish_minutes 时，保留五态并标记 timeToFinishConfirmed = false
+        val malformedMinutesGet = JSONObject()
+            .put("success", true)
+            .put("data", JSONObject().put("status", "COMPLETED").put("time_to_finish_minutes", "bad"))
+        assertEquals(
+            PlayStatusService.HikarinagiStatus(
+                exists = true,
+                status = "COMPLETED",
+                timeToFinishMinutes = null,
+                timeToFinishConfirmed = false,
+            ),
+            parseHikarinagiRateStatus(malformedMinutesGet),
+        )
+        val negativeMinutesGet = JSONObject()
+            .put("success", true)
+            .put("data", JSONObject().put("status", "COMPLETED").put("time_to_finish_minutes", -5))
+        assertEquals(
+            PlayStatusService.HikarinagiStatus(
+                exists = true,
+                status = "COMPLETED",
+                timeToFinishMinutes = null,
+                timeToFinishConfirmed = false,
+            ),
+            parseHikarinagiRateStatus(negativeMinutesGet),
+        )
+
         val errNull = assertThrows(PlayStatusException::class.java) {
             parseHikarinagiRateStatus(null)
         }

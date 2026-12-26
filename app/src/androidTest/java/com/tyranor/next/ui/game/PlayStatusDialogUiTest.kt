@@ -337,7 +337,7 @@ class PlayStatusDialogUiTest {
         }
         composeRule.onNode(hasSetTextAction()).performTextReplacement("60001")
         composeRule.onNodeWithText(submitLabel).performClick()
-        val invalidHint = context.getString(R.string.game_playtime_input_invalid, 0, 60_000)
+        val invalidHint = AppLocaleController.wrap(context).getString(R.string.game_playtime_input_invalid, 0, 60_000)
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(hasText(invalidHint)).fetchSemanticsNodes().isNotEmpty()
         }
