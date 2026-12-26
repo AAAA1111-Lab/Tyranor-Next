@@ -120,7 +120,7 @@ internal class ExternalSaveLaunchStore(
                 if (!key.matches(KEY_PATTERN)) continue
                 if (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) continue
                 val decoded = try {
-                    decode(key, disk.states.load(key))
+                    decode(key, disk.states.inspect(key))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

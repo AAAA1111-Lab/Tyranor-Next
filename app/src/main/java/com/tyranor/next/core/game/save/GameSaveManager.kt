@@ -12,6 +12,7 @@ import com.tyranor.next.core.engine.EngineType
 import com.tyranor.next.core.engine.external.AgeExternalEngineModule
 import com.tyranor.next.core.engine.external.MajiroExternalEngineModule
 import com.tyranor.next.core.engine.external.MinoriExternalEngineModule
+import com.tyranor.next.core.engine.external.QlieExternalEngineModule
 import com.tyranor.next.core.engine.external.ShiinaRioExternalEngineModule
 import com.tyranor.next.core.engine.external.ShiinaRioHostContract
 import com.tyranor.next.core.game.launch.CmvsLaunchFiles
@@ -202,8 +203,8 @@ class GameSaveManager(private val context: Context) {
     }
 
     /** Library-wide lock discovery must not initialize every game's legacy saves. */
-    internal fun directoryForIdentity(game: ScanGame): File? {
-        if (game.engine != EngineType.KIRIKIRI) return resolveSaveLocation(game).directory
+    internal fun directoryForIdentity(game: ScanGame, qlieRedirectOverride: Boolean? = null): File? {
+        if (game.engine != EngineType.KIRIKIRI) return resolveSaveLocation(game, qlieRedirectOverride).directory
         val root = resolveGameDirectory(game) ?: return null
         val settings = EngineSettingsResolver.resolve(appContext, game, root)
         return KrSaveDirectories.location(appContext, game, root, settings.krScopedSaveDir)
@@ -271,6 +272,19 @@ class GameSaveManager(private val context: Context) {
             val sdkInt = Build.VERSION.SDK_INT
             val root = if (supportsFileSaves(game.engine, sdkInt)) resolveGameDirectory(game)?.let(::File) else null
             return renpySaveLocation(root, sdkInt)
+        }
+        // QLIE：关闭外置存档重定向时直接返回无文件存档接口（即使目录当前不可解析）；开启时管理 <GAME_DIR>/SaveData/。
+        if (game.engine == EngineType.QLIE) {
+            val redirect = qlieRedirectOverride
+                ?: (EngineSettingsResolver.resolve(appContext, game, null).qlie.externalSaveRedirect != false)
+            val root = if (redirect) resolveGameDirectory(game)?.let(::File) else null
+            return qlieSaveLocation(
+                root,
+                redirect,
+                game.uri,
+                ::checkedSyncDirectory,
+                QlieExternalEngineModule::isValidGameDirectory,
+            )
         }
         // CMVS: the engine writes saveNNN.dat/system.dat into the private user dir,
         // independent of whether the shared-storage game root can be resolved.
@@ -351,9 +365,9 @@ class GameSaveManager(private val context: Context) {
                 }
             }
             EngineType.VN, EngineType.WEB_OTHER, EngineType.RPGMAKER,
-            // AGE、ShiinaRio、Majiro、MAGES.、Minori 和 Ren'Py 在前面解析外置宿主的游戏内存档。
+            // AGE、ShiinaRio、Majiro、MAGES.、Minori、Ren'Py 和 QLIE 在前面解析外置宿主的游戏内存档。
             EngineType.AGE, EngineType.SHIINARIO, EngineType.MAJIRO, EngineType.IMPACTO, EngineType.MINORI,
-            EngineType.RENPY,
+            EngineType.RENPY, EngineType.QLIE,
             // RUFFLE 在函数开头已提前返回（外置模块无 App 可管理的文件存档接口），此分支仅为 when 完备性
             EngineType.RUFFLE, EngineType.GODOT3, EngineType.GODOT4, EngineType.N2SYSTEM, EngineType.AI5WIN,
             // 第三方运行时模块无统一存档接口，此分支仅为 when 完备性
@@ -441,11 +455,6 @@ class GameSaveManager(private val context: Context) {
             )
             // EasyRPG：外置宿主 APK 启动前创建 <GAME_DIR>/saves 并以 --save-path 写入，直接纳入统一存档管理
             EngineType.EASYRPG -> easyRpgSaveLocation(File(root))
-            // QLIE：开启外置存档重定向（默认）时写 <GAME_DIR>/SaveData/ 并纳入统一存档管理；关闭时写宿主私有目录
-            EngineType.QLIE -> qlieSaveLocation(
-                File(root),
-                qlieRedirectOverride ?: (settings.qlie.externalSaveRedirect != false),
-            )
             EngineType.SYSTEMNNN -> {
                 val directory = try {
                     SystemNnnHost.saveDirectory(appContext, File(root))
@@ -520,7 +529,7 @@ class GameSaveManager(private val context: Context) {
         expectedDirectory: File? = null,
     ): List<File> {
         val resolved = location.directory ?: return emptyList()
-        val strictPaths = strict || migratesSavesOnExternalLaunch(game.engine)
+        val strictPaths = strict || game.engine == EngineType.QLIE || migratesSavesOnExternalLaunch(game.engine)
         val directory = if (strictPaths) checkedSyncDirectory(resolved) else resolved
         if (expectedDirectory != null && directory != checkedSyncDirectory(expectedDirectory)) {
             throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
@@ -601,7 +610,9 @@ class GameSaveManager(private val context: Context) {
                         throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
                     }
                     if (SaveSyncRuntime.isGameRunning(appContext, game)) throw GameSaveException(SaveErrorCode.ENGINE_RUNNING)
-                    if (game.engine == EngineType.XSYS4 || migratesSavesOnExternalLaunch(game.engine)) {
+                    if (game.engine == EngineType.XSYS4 || game.engine == EngineType.QLIE ||
+                        migratesSavesOnExternalLaunch(game.engine)
+                    ) {
                         SaveSyncRuntime.requireLaunchAvailable(appContext, key)
                     }
                     val result = if (runtimeBefore != null) {
@@ -711,8 +722,7 @@ class GameSaveManager(private val context: Context) {
         }
         val location = resolveSaveLocation(game)
         val resolved = location.directory ?: throw GameSaveException(SaveErrorCode.RESOLVE_SAVE_DIR_FAILED)
-        val strictPaths = strict || game.engine == EngineType.RUNTIME_MODULE ||
-            migratesSavesOnExternalLaunch(game.engine)
+        val strictPaths = usesStrictSavePaths(game.engine, strict)
         val source = if (strictPaths) checkedSyncDirectory(resolved) else resolved
         if (expectedDirectory != null && source != checkedSyncDirectory(expectedDirectory)) {
             throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
@@ -1644,22 +1654,47 @@ class GameSaveManager(private val context: Context) {
             else -> SaveLocation(File(gameRoot, "saves"), R.string.save_location_engine_game_dir, true)
         }
 
-        internal fun qlieSaveLocation(gameRoot: File?, externalSaveRedirect: Boolean): SaveLocation {
+        internal fun usesStrictSavePaths(engine: EngineType, strict: Boolean = false): Boolean =
+            strict || engine == EngineType.RUNTIME_MODULE ||
+                engine == EngineType.QLIE || migratesSavesOnExternalLaunch(engine)
+
+        internal fun qlieSaveLocation(
+            gameRoot: File?,
+            externalSaveRedirect: Boolean,
+            gameUri: String = "",
+            checkRoot: (File) -> File = { SavePathSafety.requireSafeRoot(it) },
+            validateRoot: (String) -> Boolean = { File(it).isAbsolute },
+        ): SaveLocation {
             if (!externalSaveRedirect) {
                 return SaveLocation(null, R.string.save_location_engine_no_file_interface, false)
             }
-            if (gameRoot == null) {
+            if (gameRoot == null || !validateRoot(gameRoot.path)) {
                 return SaveLocation(null, R.string.save_error_resolve_game_dir, false)
             }
-            val children = gameRoot.listFiles()?.sortedBy { it.name }.orEmpty()
-            val existing = children.firstOrNull { it.name == "SaveData" }
-                ?: children.firstOrNull { it.name.equals("SaveData", ignoreCase = true) }
-            if (existing != null && !existing.isDirectory) {
-                return SaveLocation(null, R.string.save_location_engine_no_file_interface, false)
+            val (root, saveDir) = try {
+                val checkedRoot = checkRoot(gameRoot)
+                if (!validateRoot(checkedRoot.path)) {
+                    return SaveLocation(null, R.string.save_error_resolve_game_dir, false)
+                }
+                val selectedName = if (checkedRoot.isDirectory) {
+                    saveDirectoryName(checkedRoot, "SaveData", gameUri)
+                } else {
+                    "SaveData"
+                }
+                val candidate = File(checkedRoot, selectedName)
+                if (candidate.exists() && !Files.isSymbolicLink(candidate.toPath()) && !candidate.isDirectory) {
+                    return SaveLocation(null, R.string.save_location_engine_no_file_interface, false)
+                }
+                checkedRoot to SavePathSafety.requireSafeRoot(candidate, checkedRoot)
+            } catch (_: IOException) {
+                return SaveLocation(null, R.string.save_error_save_dir_unavailable, false)
+            } catch (_: GameSaveException) {
+                return SaveLocation(null, R.string.save_error_save_dir_unavailable, false)
+            } catch (_: SecurityException) {
+                return SaveLocation(null, R.string.save_error_save_dir_unavailable, false)
             }
-            val saveDir = existing ?: File(gameRoot, "SaveData")
-            val writable = gameRoot.isDirectory && gameRoot.canWrite() &&
-                (!saveDir.exists() || (saveDir.isDirectory && saveDir.canWrite()))
+            val writable = root.isDirectory && root.canRead() && root.canExecute() && root.canWrite() &&
+                (!saveDir.exists() || (saveDir.isDirectory && saveDir.canRead() && saveDir.canExecute() && saveDir.canWrite()))
             return SaveLocation(saveDir, R.string.save_location_engine_game_dir, writable)
         }
 
@@ -2075,7 +2110,7 @@ class GameSaveManager(private val context: Context) {
                 if (exclude.skips(child)) return@forEach
                 if (strict && Files.isSymbolicLink(child.toPath())) throw GameSaveException(SaveErrorCode.SAVE_DIR_UNAVAILABLE)
                 if (child.isDirectory) {
-                    if (strict) SavePathSafety.requireSafeRoot(child)
+                    if (strict) SavePathSafety.requireSafeRoot(child, root)
                     written += writeZipContents(
                         root, child, zip, entries, exclude.inside(child), rename, mirrorForced, strict,
                         encodePayload, shouldEncode, markTyranorSaveRoot,

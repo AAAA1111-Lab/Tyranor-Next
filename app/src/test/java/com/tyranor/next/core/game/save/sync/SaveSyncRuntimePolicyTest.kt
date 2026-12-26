@@ -36,7 +36,7 @@ class SaveSyncRuntimePolicyTest {
             assertTrue(requiresExternalSaveExitConfirmation(engine, 30))
         }
         assertEquals(
-            setOf(EngineType.SHIINARIO, EngineType.IMPACTO, EngineType.MINORI),
+            setOf(EngineType.SHIINARIO, EngineType.IMPACTO, EngineType.MINORI, EngineType.QLIE),
             EngineType.entries.filter(::restoresInterruptedImportOnLaunch).toSet(),
         )
     }

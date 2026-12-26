@@ -53,7 +53,8 @@ internal fun migratesSavesOnExternalLaunch(engine: EngineType): Boolean =
  * 因此交接前先把备份移回。
  */
 internal fun restoresInterruptedImportOnLaunch(engine: EngineType): Boolean =
-    engine == EngineType.SHIINARIO || engine == EngineType.IMPACTO || engine == EngineType.MINORI
+    engine == EngineType.SHIINARIO || engine == EngineType.IMPACTO ||
+        engine == EngineType.MINORI || engine == EngineType.QLIE
 
 /** 启动前须确认物理目录、恢复交换并持久化运行标记。其他宿主保留既有交接策略。 */
 internal fun requiresPhysicalSaveHandoff(engine: EngineType): Boolean = engine == EngineType.MAJIRO

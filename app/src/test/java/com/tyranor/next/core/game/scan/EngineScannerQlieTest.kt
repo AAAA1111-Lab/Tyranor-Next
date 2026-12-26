@@ -100,6 +100,28 @@ class EngineScannerQlieTest {
         krkr.resolve("data.xp3").writeBytes("XP3\r\n \n\u001a\u008b\u0067\u0001".toByteArray(Charsets.ISO_8859_1) + ByteArray(64))
         krkr.resolve("data0.pack").writeBytes(syntheticPack("FilePackVer3.1", 2L, 8L, 64))
         assertEquals(EngineType.KIRIKIRI, EngineScanner.detectEngine(krkr).engine)
+
+        // Existing exclusive external engines (Majiro / N2System / AI5WIN) retain priority over QLIE.
+        val majiro = temporaryFolder.newFolder("majiro_with_pack")
+        majiro.resolve("start.mjo").writeBytes(ByteArray(16))
+        majiro.resolve("data0.pack").writeBytes(syntheticPack("FilePackVer3.1", 2L, 8L, 64))
+        assertEquals(EngineType.MAJIRO, EngineScanner.detectEngine(majiro).engine)
+
+        val n2 = temporaryFolder.newFolder("n2_with_pack")
+        for (rel in listOf("nss/boot.nss", "cg.npa", "system.npa", "bgm.afs", "voice.afs")) {
+            n2.resolve(rel).apply {
+                parentFile?.mkdirs()
+                createNewFile()
+            }
+        }
+        n2.resolve("data0.pack").writeBytes(syntheticPack("FilePackVer3.1", 2L, 8L, 64))
+        assertEquals(EngineType.N2SYSTEM, EngineScanner.detectEngine(n2).engine)
+
+        val ai5 = temporaryFolder.newFolder("ai5_with_pack")
+        ai5.resolve("AI5WIN.INI").writeText("[CONFIG]\r\nTITLE=DOUKYUSEI\r\nSTARTMES=start.mes\r\n")
+        ai5.resolve("MES.ARC").createNewFile()
+        ai5.resolve("data0.pack").writeBytes(syntheticPack("FilePackVer3.1", 2L, 8L, 64))
+        assertEquals(EngineType.AI5WIN, EngineScanner.detectEngine(ai5).engine)
     }
 
     @Test

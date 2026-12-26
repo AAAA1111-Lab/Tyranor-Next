@@ -2150,10 +2150,6 @@ object EngineScanner {
         if (isMinori) {
             return Detection(EngineType.MINORI, 95, LAUNCH_TARGET_GAME_DIR, MINORI_MODULE_ALIAS)
         }
-        // QLIE（FilePack 1.0/2.0/3.0/3.1）：通用档案尾标识别，检查根目录或 GameData/ 下的 .pack 尾标。
-        if (isQlie) {
-            return Detection(EngineType.QLIE, 95, LAUNCH_TARGET_GAME_DIR, QLIE_MODULE_ALIAS)
-        }
         if (isMajiro) {
             return Detection(EngineType.MAJIRO, 95, LAUNCH_TARGET_GAME_DIR, MAJIRO_MODULE_ALIAS)
         }
@@ -2174,6 +2170,11 @@ object EngineScanner {
                 profile ?: LAUNCH_TARGET_GAME_DIR,
                 AI5WIN_MODULE_ALIAS,
             )
+        }
+        // QLIE（FilePack 1.0/2.0/3.0/3.1）：排在所有既有内置及专属特征引擎之后，
+        // 避免混合目录抢占 Majiro / N2System / AI5WIN 等既有引擎；网页与 Ruffle 的 !isQlie 护栏保留在上方。
+        if (isQlie) {
+            return Detection(EngineType.QLIE, 95, LAUNCH_TARGET_GAME_DIR, QLIE_MODULE_ALIAS)
         }
         return UNKNOWN_DETECTION
     }

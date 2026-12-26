@@ -42,6 +42,16 @@ class QlieExternalEngineModuleTest {
         assertEquals("com.tyranor.next.qlie.action.RUN", module.action)
         assertEquals("com.tyranor.next.qlie.QlieLaunchActivity", QlieHostContract.LAUNCH_ACTIVITY)
         assertEquals(1L, module.minimumVersionCode)
+        assertEquals(QlieHostContract.PUBLISHER_CERT_SHA256, module.publisherCertificateSha256)
+        assertEquals(64, QlieHostContract.PUBLISHER_CERT_SHA256.single().length)
+        assertFalse(module.grantsLaunchUriPermissions)
+        assertFalse(module.acceptsGraphicsExtras)
+        assertTrue(module.supportsExitCallback)
+        assertTrue(
+            ExternalEngineModuleRegistry.modules
+                .filter { it != module }
+                .none { it.supportsExitCallback },
+        )
         assertEquals(ExternalEngineErrorCode.PACKAGE_OUTDATED, ExternalEngineLauncher.versionCodeError(0L, module))
         assertNull(ExternalEngineLauncher.versionCodeError(1L, module))
         assertEquals(
@@ -60,8 +70,20 @@ class QlieExternalEngineModuleTest {
     fun validatesSharedAbsolutePathAndRejectsRestrictedDirectories() {
         val module = QlieExternalEngineModule
         assertTrue(module.isValidGameDirectory("/storage/emulated/0/Games/SampleQlie"))
+        assertTrue(module.isValidGameDirectory("/storage/1234-5678/Games/SampleQlie"))
         assertFalse(module.isValidGameDirectory(""))
         assertFalse(module.isValidGameDirectory("/"))
+        assertFalse(module.isValidGameDirectory("/storage"))
+        assertFalse(module.isValidGameDirectory("/storage/"))
+        assertFalse(module.isValidGameDirectory("/storage/emulated"))
+        assertFalse(module.isValidGameDirectory("/storage/emulated/0"))
+        assertFalse(module.isValidGameDirectory("/storage/emulated/0/"))
+        assertFalse(module.isValidGameDirectory("/storage//emulated//0"))
+        assertFalse(module.isValidGameDirectory("/storage/emulated/10"))
+        assertFalse(module.isValidGameDirectory("/storage/self/primary"))
+        assertFalse(module.isValidGameDirectory("/storage/1234-5678"))
+        assertFalse(module.isValidGameDirectory("/data/local/tmp/qlie"))
+        assertFalse(module.isValidGameDirectory("C:\\Games\\SampleQlie"))
         assertFalse(module.isValidGameDirectory("content://example/tree/path"))
         assertFalse(module.isValidGameDirectory("/storage/emulated/0/../qlie"))
         assertFalse(module.isValidGameDirectory("/storage/emulated/0/./qlie"))
@@ -77,25 +99,47 @@ class QlieExternalEngineModuleTest {
     }
 
     @Test
-    fun rejectsInvalidLaunchDirectories() {
+    fun rejectsInvalidAndOutsideStorageLaunchDirectories() {
         val regularFile = temporaryFolder.newFile("not_a_dir.pack")
+        val nonStorageDir = temporaryFolder.newFolder("outside_storage_qlie")
         listOf(
             "",
             regularFile.path,
+            nonStorageDir.path,
             temporaryFolder.root.resolve("does_not_exist").path,
+            "/storage",
+            "/storage/emulated/0",
+            "/data/data/com.tyranor.next/files",
             "/storage/emulated/0/Android/data/foo",
         ).forEach { path ->
             assertEquals(
+                path,
                 ExternalEngineErrorCode.INVALID_GAME_PATH,
                 QlieExternalEngineModule.validateGameDirectoryForLaunch(path)?.error,
             )
         }
+        // Valid canonical shared-storage directory passes launch gate.
+        assertNull(
+            QlieExternalEngineModule.validateGameDirectoryForLaunch(
+                rawPath = "/storage/emulated/0/Games/SampleQlie/",
+                resolveCanonical = { it },
+                isDirectory = { true },
+            ),
+        )
+        // Symlink resolving outside /storage/ is rejected after canonicalization.
+        assertEquals(
+            ExternalEngineErrorCode.INVALID_GAME_PATH,
+            QlieExternalEngineModule.validateGameDirectoryForLaunch(
+                rawPath = "/storage/emulated/0/Games/SymlinkOut",
+                resolveCanonical = { "/data/data/com.tyranor.next/files" },
+                isDirectory = { true },
+            )?.error,
+        )
     }
 
     @Test
     fun buildsLaunchIntentSpecWithExactProtocolExtrasAndSettingsJson() {
         val dir = temporaryFolder.newFolder("sample_qlie")
-        assertNull(QlieExternalEngineModule.validateGameDirectoryForLaunch(dir.path))
 
         val spec = QlieExternalEngineModule.buildLaunchIntentSpec(
             request = request(dir.path, title = "  Sample QLIE  "),
@@ -255,6 +299,44 @@ class QlieExternalEngineModuleTest {
         assertFalse(missingRoot.available)
         assertNull(missingRoot.directory)
         assertEquals(R.string.save_error_resolve_game_dir, missingRoot.descriptionRes)
+    }
+
+    @Test
+    fun qlieSaveLocationPreservesPendingBackupCaseAndRecoversOnLaunch() {
+        val root = temporaryFolder.newFolder("qlie_pending_case").canonicalFile
+        val original = File(root, "savedata").apply { mkdir() }
+        val backup = File(root, "savedata.import_backup")
+        val staging = File(root, "savedata.import_staging").apply { mkdir() }
+        File(original, "SystemData.dat").writeText("previous-qlie-save")
+
+        val tx = com.tyranor.next.core.game.save.SaveImportTransaction(original, "qlie-game-uri")
+        tx.prepare(staging)
+        assertTrue(original.renameTo(backup))
+        assertFalse(original.exists())
+
+        val resolved = GameSaveManager.qlieSaveLocation(root, externalSaveRedirect = true, gameUri = "qlie-game-uri")
+        assertTrue(resolved.available)
+        val resolvedDir = requireNotNull(resolved.directory)
+        assertEquals("savedata", resolvedDir.name)
+        assertEquals(original, resolvedDir)
+
+        com.tyranor.next.core.game.save.SaveImportTransaction(
+            resolvedDir,
+            "qlie-game-uri",
+            physicalIdentity = true,
+        ).restoreMissingForLaunch()
+        assertEquals("previous-qlie-save", File(original, "SystemData.dat").readText())
+        assertFalse(backup.exists())
+
+        // Corrupt sidecar with backup blocks save resolution safely instead of silently switching to SaveData.
+        val corruptRoot = temporaryFolder.newFolder("qlie_corrupt_tx").canonicalFile
+        File(corruptRoot, "savedata.import_backup").mkdir()
+        File(corruptRoot, "savedata.import_transaction").writeText("{corrupt")
+        val blocked = GameSaveManager.qlieSaveLocation(corruptRoot, externalSaveRedirect = true, gameUri = "qlie-game-uri")
+        assertFalse(blocked.available)
+        assertNull(blocked.directory)
+        assertEquals(R.string.save_error_save_dir_unavailable, blocked.descriptionRes)
+        assertTrue(GameSaveManager.usesStrictSavePaths(EngineType.QLIE, strict = false))
     }
 
     @Test

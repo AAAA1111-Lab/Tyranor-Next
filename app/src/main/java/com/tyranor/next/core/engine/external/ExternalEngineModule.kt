@@ -57,6 +57,9 @@ interface ExternalEngineModule {
     val grantsLaunchUriPermissions: Boolean get() = true
     val acceptsGraphicsExtras: Boolean get() = true
 
+    /** 是否支持通过显式 Intent 接收 `EXIT_TOKEN` 并在会话结束时广播退出回执。 */
+    val supportsExitCallback: Boolean get() = false
+
     fun prepareForLaunch(context: Context, request: ExternalEngineLaunchRequest): ExternalEngineLaunchResult? = null
 
     fun buildLaunchIntent(context: Context, request: ExternalEngineLaunchRequest): Intent

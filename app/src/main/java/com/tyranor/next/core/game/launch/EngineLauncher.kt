@@ -311,7 +311,17 @@ object EngineLauncher {
         var dispatched = false
         try {
             ticket = try {
-                admission?.let { SaveSyncRuntime.prepareLaunch(context, game, it.key, it.exclusiveMutation) }
+                admission?.let {
+                    SaveSyncRuntime.prepareLaunch(
+                        context,
+                        game,
+                        it.key,
+                        it.exclusiveMutation,
+                        qlieRedirectOverride = qlieSettingsSnapshot?.let { snapshot ->
+                            snapshot.externalSaveRedirect != false
+                        },
+                    )
+                }
             } catch (failure: SaveSyncException) {
                 return LaunchResult.Failure.SavePreparationFailed(failure.code)
             }
@@ -595,7 +605,7 @@ object EngineLauncher {
                     gameDirectoryPath = path.orEmpty(),
                     launchTarget = game.launchTarget,
                     resolvedSettings = settings,
-                    exitToken = externalExitToken,
+                    exitToken = if (module.supportsExitCallback) externalExitToken else null,
                 ),
                 orientationResolver = { LaunchOrientationMonitor.resolvePlayerOrientation(context) },
                 cancellationCheck = { launchContext.ensureActive() },

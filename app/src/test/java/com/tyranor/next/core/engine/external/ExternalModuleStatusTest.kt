@@ -79,6 +79,39 @@ class ExternalModuleStatusTest {
     }
 
     @Test
+    fun qlieRequiresOfficialPublisherCertificateAndChecksUpdatesAfterInstallation() = runBlocking {
+        val target = ExternalModuleTarget(QlieExternalEngineModule)
+        val missing = externalModuleStatuses(
+            listOf(target),
+            lookup = { assertEquals("com.tyranor.next.qlie", it); null },
+            check = { _, _ -> error("uninstalled host must not check for updates") },
+        ).toList().single().getValue(QlieExternalEngineModule.id)
+        assertTrue(missing.canInstall)
+        assertEquals(target, missing.failure?.installTarget)
+
+        val snapshots = externalModuleStatuses(
+            listOf(target),
+            lookup = { InstalledPackage(1, "0.1.0", QlieHostContract.PUBLISHER_CERT_SHA256) },
+            check = { source, installed ->
+                assertEquals(QlieExternalEngineModule.distribution.source, source)
+                ExternalEngineUpdate(installed, "0.2.0")
+            },
+        ).toList().map { it.getValue(QlieExternalEngineModule.id) }
+        assertTrue(snapshots.first().ready)
+        assertNull(snapshots.first().update)
+        assertEquals(ExternalEngineUpdate("0.1.0", "0.2.0"), snapshots.last().update)
+        assertTrue(snapshots.last().ready)
+
+        val spoofed = externalModuleStatuses(
+            listOf(target),
+            lookup = { InstalledPackage(1, "0.1.0", setOf("00".repeat(32))) },
+            check = { _, _ -> null },
+        ).toList().single().getValue(QlieExternalEngineModule.id)
+        assertEquals(ExternalEngineErrorCode.PACKAGE_PUBLISHER_MISMATCH, spoofed.failure?.error)
+        assertTrue(spoofed.canInstall)
+    }
+
+    @Test
     fun samePackageHasOneLookupButSeparateVersionDecisionsEvenWhenMissing() = runBlocking {
         val old = ExternalModuleTarget(RenPyExternalEngineModule)
         val current = ExternalModuleTarget(RenPy853ExternalEngineModule)

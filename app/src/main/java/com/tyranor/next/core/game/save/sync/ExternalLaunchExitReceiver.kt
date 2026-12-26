@@ -43,7 +43,7 @@ class ExternalLaunchExitReceiver : BroadcastReceiver() {
         if (!QlieHostContract.isValidGameId(uri)) return
         if (!QlieHostContract.isValidExitToken(token)) return
         val appContext = context.applicationContext
-        val pendingResult = goAsync()
+        val pendingResult = goAsync() ?: return
         dispatchExitAck(
             scope = scope,
             broadcastTimeoutMs = ACK_TIMEOUT_MS,
@@ -86,7 +86,7 @@ class ExternalLaunchExitReceiver : BroadcastReceiver() {
                     onError(failure)
                 }
             }
-            scope.launch {
+            scope.launch(Dispatchers.Default) {
                 try {
                     withTimeoutOrNull(broadcastTimeoutMs) { ackJob.join() }
                 } finally {

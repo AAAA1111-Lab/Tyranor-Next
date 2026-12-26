@@ -35,14 +35,24 @@ object QlieExternalEngineModule : ExternalEngineModule {
         assetName = "Tyranor-Next-QLIE.apk",
     )
     override val minimumVersionCode: Long = QlieHostContract.MINIMUM_VERSION_CODE
+
+    /** 只接受官方发布签名证书签名的同包名 APK，拒绝占用包名的非官方宿主。 */
+    override val publisherCertificateSha256: Set<String> = QlieHostContract.PUBLISHER_CERT_SHA256
     override val requiresGameDirectoryPath: Boolean = true
+    override val grantsLaunchUriPermissions = false
+    override val acceptsGraphicsExtras = false
+    override val supportsExitCallback = true
 
     override fun prepareForLaunch(
         context: Context,
         request: ExternalEngineLaunchRequest,
     ): ExternalEngineLaunchResult? = validateGameDirectoryForLaunch(request.gameDirectoryPath)
 
-    internal fun validateGameDirectoryForLaunch(rawPath: String): ExternalEngineLaunchResult? {
+    internal fun validateGameDirectoryForLaunch(
+        rawPath: String,
+        resolveCanonical: (String) -> String? = ::resolveCanonicalGameDirectory,
+        isDirectory: (String) -> Boolean = { File(it).isDirectory },
+    ): ExternalEngineLaunchResult? {
         val normalized = normalizeGameDirectory(rawPath)
         if (normalized.isBlank() || !isValidGameDirectory(normalized)) {
             return ExternalEngineLaunchResult.failure(
@@ -50,8 +60,8 @@ object QlieExternalEngineModule : ExternalEngineModule {
                 engineName = displayName,
             )
         }
-        val canonical = resolveCanonicalGameDirectory(normalized)
-        if (canonical == null || !isValidGameDirectory(canonical) || !File(canonical).isDirectory) {
+        val canonical = resolveCanonical(normalized)
+        if (canonical == null || !isValidGameDirectory(canonical) || !isDirectory(canonical)) {
             return ExternalEngineLaunchResult.failure(
                 ExternalEngineErrorCode.INVALID_GAME_PATH,
                 engineName = displayName,
@@ -117,15 +127,19 @@ object QlieExternalEngineModule : ExternalEngineModule {
 
     internal fun isValidGameDirectory(folder: String): Boolean {
         if (folder.isEmpty() || folder == "/" || folder.any { it == '\u0000' || it.isISOControl() }) return false
-        val isAbsoluteUnix = folder.startsWith('/')
-        val isAbsoluteWindows = folder.length >= 3 &&
-            folder[0].isLetter() &&
-            folder[1] == ':' &&
-            (folder[2] == '/' || folder[2] == '\\')
-        if (!isAbsoluteUnix && !isAbsoluteWindows) return false
+        if (!folder.startsWith("/storage/")) return false
         val segments = folder.split('/', '\\')
         if (segments.any { it == "." || it == ".." }) return false
         val normalizedSegments = segments.filter { it.isNotEmpty() }.map { it.lowercase(Locale.ROOT) }
+        // 至少位于 /storage/<volume>/<dir>；拦截 /storage、/storage/emulated、/storage/<volume> 根，
+        // 以及 /storage/emulated/<uid>（主用户/工作资料/多用户）与 /storage/self/primary 根。
+        if (normalizedSegments.size < 3 || normalizedSegments[0] != "storage") return false
+        if (normalizedSegments.size == 3 &&
+            ((normalizedSegments[1] == "emulated" && normalizedSegments[2].all(Char::isDigit)) ||
+                (normalizedSegments[1] == "self" && normalizedSegments[2] == "primary"))
+        ) {
+            return false
+        }
         for (i in 0 until normalizedSegments.size - 1) {
             if (normalizedSegments[i] == "android" &&
                 (normalizedSegments[i + 1] == "data" || normalizedSegments[i + 1] == "obb")
@@ -149,10 +163,13 @@ object QlieExternalEngineModule : ExternalEngineModule {
         return normalized
     }
 
-    internal fun resolveCanonicalGameDirectory(folder: String): String? =
-        runCatching { File(folder).canonicalFile.path }
-            .map(::normalizeGameDirectory)
-            .getOrNull()
+    internal fun resolveCanonicalGameDirectory(folder: String): String? = try {
+        normalizeGameDirectory(File(folder).canonicalFile.path)
+    } catch (_: java.io.IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
 
     internal fun canonicalGameDirectory(folder: String): String =
         resolveCanonicalGameDirectory(folder) ?: folder
@@ -167,6 +184,11 @@ internal object QlieHostContract {
     const val PROTOCOL_VERSION = 1
     const val MINIMUM_VERSION_CODE = 1L
     const val MAX_TITLE_LENGTH = 200
+
+    /** Tyranor-Next-QLIE 当前固定发布签名证书 SHA-256（v0.1.0 正式发布证书）；更换宿主签名密钥时须同步更新。 */
+    val PUBLISHER_CERT_SHA256: Set<String> = setOf(
+        "b82f9a11b7ed8656f40b55350cdae5b680fa731ed4ea4997760e314dfaafa88c",
+    )
 
     const val EXTRA_PROTOCOL_VERSION = "com.tyranor.next.extra.PROTOCOL_VERSION"
     const val EXTRA_ENGINE = "com.tyranor.next.extra.ENGINE"

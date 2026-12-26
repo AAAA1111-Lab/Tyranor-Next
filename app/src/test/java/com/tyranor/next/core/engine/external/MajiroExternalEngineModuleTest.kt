@@ -28,7 +28,12 @@ class MajiroExternalEngineModuleTest {
         val graphics = com.tyranor.next.core.engine.graphics.GraphicsLaunchPolicy.disabledExtras()
         assertEquals(5, graphics.size)
         for (module in ExternalEngineModuleRegistry.modules) {
-            val standard = module.engine in setOf(EngineType.MAJIRO, EngineType.N2SYSTEM, EngineType.AI5WIN)
+            val standard = module.engine in setOf(
+                EngineType.MAJIRO,
+                EngineType.N2SYSTEM,
+                EngineType.AI5WIN,
+                EngineType.QLIE,
+            )
             assertEquals(if (standard) 0x10000000 else 0x10000003, ExternalEngineLauncher.dispatchFlags(module))
             val present = setOf(graphics.keys.first())
             assertEquals(if (standard) emptyMap() else graphics - present,

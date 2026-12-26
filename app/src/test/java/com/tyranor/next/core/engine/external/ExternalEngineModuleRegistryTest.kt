@@ -33,6 +33,7 @@ class ExternalEngineModuleRegistryTest {
             Ai5ExternalEngineModule to ("AI5WIN" to "v"),
             MajiroExternalEngineModule to ("Majiro" to "v"),
             MinoriExternalEngineModule to ("Minori" to "v"),
+            QlieExternalEngineModule to ("QLIE" to "v"),
         )
         val modules = ExternalEngineModuleRegistry.modules
         assertEquals(releases.keys, modules.filter { it.updateSource != null }.toSet())
