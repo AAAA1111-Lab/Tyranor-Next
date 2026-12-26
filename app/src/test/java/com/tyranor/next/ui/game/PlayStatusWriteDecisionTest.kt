@@ -570,4 +570,53 @@ class PlayStatusWriteDecisionTest {
         assertFalse(isAmbiguousPlaytimeMutationError(PlayStatusError.HIKARINAGI_TOKEN_PERMISSION))
         assertFalse(isAmbiguousPlaytimeMutationError(PlayStatusError.AUTH_SESSION_CHANGED))
     }
+
+    @Test
+    fun mergeHikarinagiStatusReadPreservesLastKnownMinutesOnlyOnUnconfirmedRead() {
+        val known = PlayStatusService.HikarinagiStatus(
+            exists = true,
+            status = HikarinagiStatuses.COMPLETED,
+            timeToFinishMinutes = 360,
+            timeToFinishConfirmed = true,
+        )
+
+        // 未确认/畸形回读：保留最近已知 360 分钟并维持 timeToFinishConfirmed = false（不解锁门禁）
+        val unconfirmedRead = PlayStatusService.HikarinagiStatus(
+            exists = true,
+            status = HikarinagiStatuses.GOING,
+            timeToFinishMinutes = null,
+            timeToFinishConfirmed = false,
+        )
+        val preserved = mergeHikarinagiStatusRead(previous = known, loaded = unconfirmedRead)
+        assertEquals(HikarinagiStatuses.GOING, preserved.status)
+        assertEquals(360, preserved.timeToFinishMinutes)
+        assertFalse(preserved.timeToFinishConfirmed)
+
+        // 有效回读显式清空（null/0）：正常清空分钟值并保持已确认
+        val confirmedClear = PlayStatusService.HikarinagiStatus(
+            exists = true,
+            status = HikarinagiStatuses.COMPLETED,
+            timeToFinishMinutes = null,
+            timeToFinishConfirmed = true,
+        )
+        val cleared = mergeHikarinagiStatusRead(previous = known, loaded = confirmedClear)
+        assertNull(cleared.timeToFinishMinutes)
+        assertTrue(cleared.timeToFinishConfirmed)
+
+        // 有效回读更新新时长：正常替换
+        val confirmedUpdated = PlayStatusService.HikarinagiStatus(
+            exists = true,
+            status = HikarinagiStatuses.COMPLETED,
+            timeToFinishMinutes = 540,
+            timeToFinishConfirmed = true,
+        )
+        val updated = mergeHikarinagiStatusRead(previous = known, loaded = confirmedUpdated)
+        assertEquals(540, updated.timeToFinishMinutes)
+        assertTrue(updated.timeToFinishConfirmed)
+
+        // 初次读即为畸形（无先前已知值）：保持 null 与未确认
+        val firstMalformed = mergeHikarinagiStatusRead(previous = null, loaded = unconfirmedRead)
+        assertNull(firstMalformed.timeToFinishMinutes)
+        assertFalse(firstMalformed.timeToFinishConfirmed)
+    }
 }

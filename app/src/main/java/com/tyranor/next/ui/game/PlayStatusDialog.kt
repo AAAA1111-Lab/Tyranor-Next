@@ -296,6 +296,7 @@ private inline fun <T> statusResult(block: () -> T): Result<T> =
 
 private class PlayStatusSourceHandle<T>(
     private val resultState: MutableState<Result<T>?>,
+    private val lastKnownValueState: MutableState<T?>,
     private val opEpochState: MutableIntState,
     private val refreshNonceState: MutableIntState,
     private val pendingConfirmRereadState: MutableState<Boolean>,
@@ -304,7 +305,12 @@ private class PlayStatusSourceHandle<T>(
 ) {
     var result: Result<T>?
         get() = resultState.value
-        set(value) { resultState.value = value }
+        set(value) {
+            resultState.value = value
+            value?.getOrNull()?.let { lastKnownValueState.value = it }
+        }
+    val lastKnownValue: T?
+        get() = lastKnownValueState.value
     var opEpoch: Int
         get() = opEpochState.intValue
         set(value) { opEpochState.intValue = value }
@@ -350,9 +356,11 @@ private fun <T> rememberPlayStatusSourceRead(
     boundId: String?,
     sessionEpoch: Long,
     isPlaytimeConfirmed: (T) -> Boolean = { true },
+    mergeReadResult: (previous: T?, loaded: T) -> T = { _, loaded -> loaded },
     readStatus: (String) -> T,
 ): PlayStatusSourceHandle<T> {
     val resultState = remember(gameUri, boundId, sessionEpoch) { mutableStateOf<Result<T>?>(null) }
+    val lastKnownValueState = remember(gameUri, boundId, sessionEpoch) { mutableStateOf<T?>(null) }
     val opEpochState = remember(gameUri) { mutableIntStateOf(0) }
     val refreshNonceState = remember(gameUri) { mutableIntStateOf(0) }
     val pendingConfirmRereadState = remember(gameUri, boundId, sessionEpoch) { mutableStateOf(false) }
@@ -361,6 +369,7 @@ private fun <T> rememberPlayStatusSourceRead(
     val readTokenState = remember(gameUri, boundId, sessionEpoch) { mutableIntStateOf(0) }
     val handle = remember(
         resultState,
+        lastKnownValueState,
         opEpochState,
         refreshNonceState,
         pendingConfirmRereadState,
@@ -369,6 +378,7 @@ private fun <T> rememberPlayStatusSourceRead(
     ) {
         PlayStatusSourceHandle(
             resultState = resultState,
+            lastKnownValueState = lastKnownValueState,
             opEpochState = opEpochState,
             refreshNonceState = refreshNonceState,
             pendingConfirmRereadState = pendingConfirmRereadState,
@@ -397,11 +407,21 @@ private fun <T> rememberPlayStatusSourceRead(
                 }
             }
             if (handle.opEpoch == opEpoch) {
-                handle.result = loaded
-                if (loaded.isSuccess) {
+                val merged = if (loaded.isSuccess) {
+                    Result.success(
+                        mergeReadResult(
+                            handle.result?.getOrNull() ?: handle.lastKnownValue,
+                            loaded.getOrThrow(),
+                        ),
+                    )
+                } else {
+                    loaded
+                }
+                handle.result = merged
+                if (merged.isSuccess) {
                     handle.pendingConfirmReread = false
                     // 仅当回读返回有效可确认的时长证据时才解除确认门控，避免畸形字段误解锁
-                    if (isPlaytimeConfirmed(loaded.getOrThrow())) {
+                    if (isPlaytimeConfirmed(merged.getOrThrow())) {
                         handle.awaitingPlaytimeConfirm = false
                     }
                 }
@@ -461,6 +481,7 @@ internal fun PlayStatusDialog(
         game.hikarinagiId,
         hikarinagiSessionEpoch,
         isPlaytimeConfirmed = { it.timeToFinishConfirmed },
+        mergeReadResult = ::mergeHikarinagiStatusRead,
     ) { id ->
         PlayStatusService.readHikarinagiStatus(context, id)
     }
@@ -469,6 +490,7 @@ internal fun PlayStatusDialog(
         game.uri,
         game.nextmoeId,
         nextmoeSessionEpoch,
+        isPlaytimeConfirmed = { !it.playtimeMalformed },
     ) { id ->
         PlayStatusService.readNextMoeStatus(context, id)
     }
@@ -803,7 +825,7 @@ internal fun PlayStatusDialog(
         )
     }
 
-    /** 纵深读回就绪守卫：远端未就绪或确认回读在途时禁止时长写入/清除，防伪造 completion 与旧值覆盖。 */
+    /** 纵深上传就绪守卫：远端未就绪、确认回读在途或时长畸形未确认时禁止上传覆盖，防旧值或畸形聚合覆写。 */
     fun ensurePlaytimeReadReady(source: String): Boolean {
         val ready = when (source) {
             AppSettingsStore.COVER_SOURCE_HIKARINAGI ->
@@ -811,9 +833,29 @@ internal fun PlayStatusDialog(
                     !hikarinagiState.awaitingPlaytimeConfirm &&
                     hikarinagiState.result?.getOrNull()?.timeToFinishConfirmed == true
             AppSettingsStore.COVER_SOURCE_NEXTMOE ->
-                nextmoeState.result?.isSuccess == true && !nextmoeState.awaitingPlaytimeConfirm
+                nextmoeState.result?.isSuccess == true &&
+                    !nextmoeState.awaitingPlaytimeConfirm &&
+                    nextmoeState.result?.getOrNull()?.playtimeMalformed != true
             else -> false
         }
+        if (!ready) {
+            AppNotice.makeText(
+                context,
+                AppLocaleController.wrap(context).getString(R.string.game_playtime_read_pending),
+                Toast.LENGTH_SHORT,
+                AppNotice.Kind.Limit,
+            ).show()
+        }
+        return ready
+    }
+
+    /** 未萌本应用清除守卫：与跨应用聚合上传门禁分离，聚合子块畸形但记录可读且无在途回读时仍允许清除本应用上报。 */
+    fun ensureNextMoeClearReady(): Boolean {
+        val loaded = nextmoeState.result?.getOrNull()
+        val ready = nextmoeState.result?.isSuccess == true &&
+            !nextmoeState.pendingConfirmReread &&
+            !nextmoeState.reading &&
+            (!nextmoeState.awaitingPlaytimeConfirm || loaded?.playtimeMalformed == true)
         if (!ready) {
             AppNotice.makeText(
                 context,
@@ -960,7 +1002,7 @@ internal fun PlayStatusDialog(
     fun clearNextMoePlaytime() {
         val source = AppSettingsStore.COVER_SOURCE_NEXTMOE
         if (writingSource != null) return
-        if (!ensurePlaytimeReadReady(source)) return
+        if (!ensureNextMoeClearReady()) return
         launchSourceMutation<Unit>(
             source = source,
             onMissingBinding = { closePlaytimeDialog() },
@@ -1141,16 +1183,20 @@ internal fun PlayStatusDialog(
             }
             AppSettingsStore.COVER_SOURCE_NEXTMOE -> {
                 val result = nextmoeState.result
+                val loaded = result?.getOrNull()
                 when {
                     result == null -> PlaytimeRemoteReadState.Loading
                     result.isFailure -> PlaytimeRemoteReadState.Failed(nextmoeStatusLine(context, game.nextmoeId, result))
                     nextmoeState.awaitingPlaytimeConfirm && nextmoeState.pendingConfirmReread ->
                         PlaytimeRemoteReadState.Loading
+                    loaded?.playtimeMalformed == true ->
+                        // 畸形聚合不解除上传门禁（PlaytimeSyncDialog 禁用写入），仅保留清除本应用上报入口
+                        PlaytimeRemoteReadState.Ready(null)
                     nextmoeState.awaitingPlaytimeConfirm ->
                         PlaytimeRemoteReadState.Failed(
                             AppLocaleController.wrap(context).getString(R.string.game_playtime_confirm_reread_failed),
                         )
-                    else -> PlaytimeRemoteReadState.Ready(result.getOrNull()?.playtimeMinutes)
+                    else -> PlaytimeRemoteReadState.Ready(loaded?.playtimeMinutes)
                 }
             }
             else -> PlaytimeRemoteReadState.Loading
@@ -1299,10 +1345,16 @@ private fun PlayStatusPickHost(
             nextmoePlaytimeMalformed
         )
     val playtimeRetrying = playtimeReading && playtimeUnconfirmedRetryable
+    val nextmoeClearOnlyAllowed = source == AppSettingsStore.COVER_SOURCE_NEXTMOE &&
+        nextmoePlaytimeMalformed &&
+        !playtimePendingReread &&
+        !playtimeReading
     val playtimeReadReady = playtimeReadResult?.isSuccess == true &&
-        !playtimeAwaitingConfirm &&
-        !hikarinagiPlaytimeUnconfirmed &&
-        !playtimeRetrying
+        !playtimeRetrying &&
+        (
+            (!playtimeAwaitingConfirm && !hikarinagiPlaytimeUnconfirmed) ||
+                nextmoeClearOnlyAllowed
+            )
     val playtimeTitle = when (source) {
         AppSettingsStore.COVER_SOURCE_HIKARINAGI -> stringResource(R.string.game_playtime_row_hikarinagi_title)
         AppSettingsStore.COVER_SOURCE_NEXTMOE -> stringResource(R.string.game_playtime_row_nextmoe_title)
@@ -1318,14 +1370,18 @@ private fun PlayStatusPickHost(
             playtimeReadResult == null -> stringResource(R.string.common_loading)
             // 畸形/未确认回读重试在途时在时长行显示加载态，保留成功结果以免阻断五态操作
             playtimeRetrying -> stringResource(R.string.common_loading)
-            // 确认回读失败或回读返回未确认/畸形时长时提示暂锁，引导用户点击重试后再修改
-            playtimeAwaitingConfirm && (playtimeReadResult.isFailure || !playtimePendingReread) ->
+            // 确认回读失败：失败分支会保留 pendingConfirmReread 供后续写入承接，须优先提示失败而非误显加载态
+            playtimeAwaitingConfirm && playtimeReadResult.isFailure ->
                 stringResource(R.string.game_playtime_confirm_reread_failed)
-            // 读失败时顶部 statusHint 已展示完整错误文案，时长行不再重复渲染相同长报错
-            playtimeReadResult.isFailure -> null
-            playtimeAwaitingConfirm -> stringResource(R.string.common_loading)
-            hikarinagiPlaytimeUnconfirmed -> stringResource(R.string.game_playtime_confirm_reread_failed)
+            // 确认回读尚在途（未失败且 pendingConfirmReread 为真）：显示加载态
+            playtimeAwaitingConfirm && playtimePendingReread -> stringResource(R.string.common_loading)
+            // 未萌聚合子块畸形：保留重试与进入弹窗清除本应用上报的入口，但弹窗内禁止上传覆盖
             nextmoePlaytimeMalformed -> stringResource(R.string.game_playtime_remote_malformed_hint)
+            // 确认回读已完成但仍未获得有效时长证据时提示暂锁，引导用户点击重试后再修改
+            playtimeAwaitingConfirm -> stringResource(R.string.game_playtime_confirm_reread_failed)
+            // 普通读失败时顶部 statusHint 已展示完整错误文案，时长行不再重复渲染相同长报错
+            playtimeReadResult.isFailure -> null
+            hikarinagiPlaytimeUnconfirmed -> stringResource(R.string.game_playtime_confirm_reread_failed)
             remoteMinutes != null && localPlaytimeMinutes != null -> stringResource(
                 R.string.game_playtime_row_remote_and_local,
                 formatPlaytimeMinutesCompact(context, remoteMinutes),
@@ -1890,6 +1946,21 @@ internal fun SubjectBindDialog(
             ),
         ),
     )
+}
+
+/**
+ * 合并 Hikarinagi 回读结果：
+ * 仅当回读携带已确认的时长证据（`timeToFinishConfirmed == true`，含显式 `null` 或 `0` 清空）时
+ * 替换分钟值；若回读返回未确认的畸形 `time_to_finish_minutes`（`timeToFinishConfirmed == false`），
+ * 保留最近已知的分钟值并维持 `timeToFinishConfirmed = false`，避免来源摘要丢失最近已知耗时。
+ */
+internal fun mergeHikarinagiStatusRead(
+    previous: PlayStatusService.HikarinagiStatus?,
+    loaded: PlayStatusService.HikarinagiStatus,
+): PlayStatusService.HikarinagiStatus = if (!loaded.timeToFinishConfirmed && previous?.timeToFinishMinutes != null) {
+    loaded.copy(timeToFinishMinutes = previous.timeToFinishMinutes)
+} else {
+    loaded
 }
 
 internal data class HikarinagiStatusWriteFallback(

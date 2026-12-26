@@ -475,7 +475,10 @@ class PlayStatusDialogUiTest {
             }
         }
 
-        val malformedHint = context.getString(R.string.game_playtime_remote_malformed_hint)
+        val wrapped = AppLocaleController.wrap(context)
+        val malformedHint = wrapped.getString(R.string.game_playtime_remote_malformed_hint)
+        val submitLabel = wrapped.getString(R.string.game_playtime_sync_submit)
+        val clearLabel = wrapped.getString(R.string.game_playtime_nextmoe_clear)
         // 未就绪时不展示异常提示
         composeRule.onNodeWithText(malformedHint).assertDoesNotExist()
 
@@ -484,6 +487,9 @@ class PlayStatusDialogUiTest {
             composeRule.onAllNodes(hasText(malformedHint)).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText(malformedHint).assertIsDisplayed()
+        // 畸形聚合回读不得放行上传，但保留本应用清除入口
+        composeRule.onNodeWithText(submitLabel).assertIsNotEnabled()
+        composeRule.onNodeWithText(clearLabel).assertIsDisplayed()
     }
 
     @Test
@@ -784,6 +790,7 @@ class PlayStatusDialogUiTest {
         val wrapped = AppLocaleController.wrap(context)
         val nextmoeTitle = wrapped.getString(R.string.cover_source_nextmoe)
         val nextmoePlaytimeRow = wrapped.getString(R.string.game_playtime_row_nextmoe_title)
+        val submitLabel = wrapped.getString(R.string.game_playtime_sync_submit)
         val clearLabel = wrapped.getString(R.string.game_playtime_nextmoe_clear)
         val malformedHint = wrapped.getString(R.string.game_playtime_remote_malformed_hint)
         val remoteEmptyText = wrapped.getString(R.string.game_playtime_sync_remote_empty)
@@ -800,7 +807,7 @@ class PlayStatusDialogUiTest {
         }
         composeRule.onNodeWithText(clearLabel).performClick()
 
-        // 回读为畸形聚合后：外层展示格式异常提示与重试入口，但仍允许再次进入时长弹窗并保留清除入口
+        // 回读为畸形聚合后：外层展示格式异常提示与重试入口，进入时长弹窗仍保留清除入口但禁止上传覆盖
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodes(hasText(malformedHint)).fetchSemanticsNodes().isNotEmpty()
         }
@@ -811,6 +818,92 @@ class PlayStatusDialogUiTest {
         assertTrue(
             composeRule.onAllNodes(hasText(malformedHint)).fetchSemanticsNodes().size >= 2,
         )
+        composeRule.onNodeWithText(submitLabel).assertIsNotEnabled()
         composeRule.onNodeWithText(remoteEmptyText).assertDoesNotExist()
+    }
+
+    @Test
+    fun hikarinagiUnconfirmedRereadPreservesLastKnownMinutesAndKeepsGateLocked() {
+        val future = System.currentTimeMillis() + 3_600_000L
+        assertTrue(HikarinagiAuthStore.saveTokens(context, "hkn_tok", "hkn_ref", future))
+
+        val game = ScanGame(
+            title = "Sakura",
+            uri = "content://games/ui_hikarinagi_preserve_known_minutes",
+            engine = EngineType.KIRIKIRI,
+            launchTarget = "data.xp3",
+            hikarinagiId = "hkn-99",
+        )
+        GameLibraryFacade.seedGamesForTest(listOf(game))
+
+        val getCount = AtomicInteger(0)
+        testHttpRoundTrip = { url, method, _, _ ->
+            when {
+                url.contains("api.hikarinagi.org/v3/user/me/rates/galgames/hkn-99") && method == "GET" -> {
+                    if (getCount.getAndIncrement() == 0) {
+                        HttpJsonResult(
+                            200,
+                            JSONObject()
+                                .put("success", true)
+                                .put(
+                                    "data",
+                                    JSONObject()
+                                        .put("status", "COMPLETED")
+                                        .put("time_to_finish_minutes", 360),
+                                ),
+                        )
+                    } else {
+                        // 确认回读返回畸形分钟：必须保留先前已知的 360 分钟并维持确认门禁锁定
+                        HttpJsonResult(
+                            200,
+                            JSONObject()
+                                .put("success", true)
+                                .put(
+                                    "data",
+                                    JSONObject()
+                                        .put("status", "COMPLETED")
+                                        .put("time_to_finish_minutes", "bad"),
+                                ),
+                        )
+                    }
+                }
+                url.contains("api.hikarinagi.org/v3/user/me/rates/galgames/hkn-99") && method == "PUT" ->
+                    HttpJsonResult(200, JSONObject().put("success", true).put("data", true))
+                else -> HttpJsonResult(404, null)
+            }
+        }
+
+        composeRule.setContent {
+            TyranorNextTheme {
+                PlayStatusDialog(
+                    game = game,
+                    onDismiss = {},
+                    onBindingUpdated = { _, _ -> },
+                )
+            }
+        }
+
+        val wrapped = AppLocaleController.wrap(context)
+        val playtimeRowTitle = wrapped.getString(R.string.game_playtime_row_hikarinagi_title)
+        val submitLabel = wrapped.getString(R.string.game_playtime_sync_submit)
+        val lockedSubtitle = wrapped.getString(R.string.game_playtime_confirm_reread_failed)
+
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText("6h", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Hikarinagi").performClick()
+        val statusList = composeRule.onNode(hasScrollToIndexAction())
+        statusList.performScrollToNode(hasText(playtimeRowTitle))
+        composeRule.onNodeWithText(playtimeRowTitle).performClick()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("420")
+        composeRule.onNodeWithText(submitLabel).performClick()
+
+        // 畸形回读完成后：时长入口保持锁定且展示确认失败提示，来源摘要仍保留最近已知的 6h
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasText(lockedSubtitle)).fetchSemanticsNodes().isNotEmpty() &&
+                getCount.get() >= 2
+        }
+        composeRule.onNodeWithText(playtimeRowTitle).assertIsNotEnabled()
+        composeRule.onNode(hasText("6h", substring = true)).assertIsDisplayed()
     }
 }

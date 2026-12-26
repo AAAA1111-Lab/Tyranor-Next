@@ -163,20 +163,21 @@ internal fun PlaytimeSyncDialog(
     val readyState = readState as? PlaytimeRemoteReadState.Ready
     val remoteMinutes = readyState?.remoteMinutes
     val readReady = readyState != null
+    val canSubmit = readReady && !remotePlaytimeMalformed
     val stateKey = "${game.uri}|$source|$boundId|$sessionEpoch"
 
     var inputText by rememberSaveable(stateKey) {
-        mutableStateOf(preferredPlaytimeInputText(readReady, remoteMinutes, localPlaytimeMinutes, maxMinutes))
+        mutableStateOf(preferredPlaytimeInputText(canSubmit, remoteMinutes, localPlaytimeMinutes, maxMinutes))
     }
     var userEdited by rememberSaveable(stateKey) { mutableStateOf(false) }
     var showValidationError by rememberSaveable(stateKey) { mutableStateOf(false) }
     var rejectCount by remember(stateKey) { mutableIntStateOf(0) }
     val latestWriting by rememberUpdatedState(writing)
-    val latestReadReady by rememberUpdatedState(readReady)
+    val latestCanSubmit by rememberUpdatedState(canSubmit)
 
-    // 用户尚未手动编辑且远端读回已就绪时，同步最新远端/本地默认预填（加载期不闪变覆写）
-    LaunchedEffect(stateKey, readReady, remoteMinutes, localPlaytimeMinutes) {
-        if (!userEdited && readReady) {
+    // 用户尚未手动编辑且远端读回已确认可写时，同步最新远端/本地默认预填（加载或畸形期不闪变覆写）
+    LaunchedEffect(stateKey, canSubmit, remoteMinutes, localPlaytimeMinutes) {
+        if (!userEdited && canSubmit) {
             inputText = preferredPlaytimeInputText(
                 readReady = true,
                 remoteMinutes = remoteMinutes,
@@ -189,7 +190,7 @@ internal fun PlaytimeSyncDialog(
     val parsedMinutes = parsePlaytimeMinutesInput(inputText, minMinutes, maxMinutes)
 
     fun submit() {
-        if (latestWriting || !latestReadReady) return
+        if (latestWriting || !latestCanSubmit) return
         val value = parsePlaytimeMinutesInput(inputText, minMinutes, maxMinutes)
         if (value == null) {
             showValidationError = true
@@ -279,7 +280,7 @@ internal fun PlaytimeSyncDialog(
                                     localWithTotal
                                 },
                                 summaryMaxLines = Int.MAX_VALUE,
-                                onClick = if (writing || !readReady) null else ({
+                                onClick = if (writing || !canSubmit) null else ({
                                     userEdited = true
                                     inputText = clampedLocal.toString()
                                     showValidationError = false
@@ -320,7 +321,7 @@ internal fun PlaytimeSyncDialog(
                             },
                         ),
                         textStyle = MaterialTheme.typography.bodyMedium,
-                        enabled = !writing && readReady,
+                        enabled = !writing && canSubmit,
                         modifier = Modifier.shakeOnTrigger(rejectCount, amplitude = 6.dp),
                     )
                 }
@@ -359,7 +360,7 @@ internal fun PlaytimeSyncDialog(
                 DialogActionButton(
                     text = stringResource(R.string.game_playtime_sync_submit),
                     role = DialogActionRole.Primary,
-                    enabled = !writing && readReady,
+                    enabled = !writing && canSubmit,
                     onClick = { submit() },
                 ),
             )
