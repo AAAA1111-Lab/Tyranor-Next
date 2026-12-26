@@ -1791,22 +1791,18 @@ object EngineLauncher {
         if (!expectedSaveDirectoryKey.startsWith(com.tyranor.next.core.game.save.sync.SAVE_DIRECTORY_KEY_PREFIX)) {
             return false
         }
-        val savePath = expectedSaveDirectoryKey
+        val rawSavePath = expectedSaveDirectoryKey
             .removePrefix(com.tyranor.next.core.game.save.sync.SAVE_DIRECTORY_KEY_PREFIX)
-        if (savePath.isBlank() || gameDirectoryPath.isBlank()) return false
-        val canonicalGame = com.tyranor.next.core.engine.external.QlieExternalEngineModule
-            .resolveCanonicalGameDirectory(gameDirectoryPath) ?: return false
-        val canonicalSave = try {
-            File(savePath).canonicalFile
-        } catch (_: java.io.IOException) {
-            return false
-        } catch (_: SecurityException) {
-            return false
-        }
-        val parent = canonicalSave.parentFile?.path ?: return false
+        if (rawSavePath.isBlank() || gameDirectoryPath.isBlank()) return false
+        val normalizedSavePath = com.tyranor.next.core.engine.external.QlieExternalEngineModule
+            .normalizeGameDirectory(rawSavePath)
+        val saveFile = File(normalizedSavePath)
+        val parent = saveFile.parent ?: return false
         val normalizedParent = com.tyranor.next.core.engine.external.QlieExternalEngineModule
             .normalizeGameDirectory(parent)
-        return normalizedParent == canonicalGame && canonicalSave.name.equals("SaveData", ignoreCase = true)
+        val canonicalGame = com.tyranor.next.core.engine.external.QlieExternalEngineModule
+            .resolveCanonicalGameDirectory(gameDirectoryPath) ?: return false
+        return normalizedParent == canonicalGame && saveFile.name.equals("SaveData", ignoreCase = true)
     }
 }
 

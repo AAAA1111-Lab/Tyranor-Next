@@ -431,6 +431,14 @@ class QlieExternalEngineModuleTest {
                 gameA.path,
             ),
         )
+        val symlinkGameA = File(temporaryFolder.root.canonicalFile, "qlie_game_a_symlink")
+        java.nio.file.Files.createSymbolicLink(symlinkGameA.toPath(), gameB.toPath())
+        assertFalse(
+            com.tyranor.next.core.game.launch.EngineLauncher.qlieSaveDirectoryMatchesGameRoot(
+                "save-directory:${File(symlinkGameA, "SaveData").path}",
+                symlinkGameA.path,
+            ),
+        )
     }
 
     private fun request(
